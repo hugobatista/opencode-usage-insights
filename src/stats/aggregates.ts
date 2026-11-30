@@ -522,12 +522,18 @@ export type GapReport = {
   samples: number
 }
 
-/** Idle-gap buckets, coarse enough to read at a glance. */
+/**
+ * Idle-gap buckets. The cache cliff sits in the 15–60m window, so that hour is
+ * split in four: the coarse buckets would fold a TTL boundary into one row.
+ */
 export const GAP_BUCKETS: ReadonlyArray<readonly [string, number, number | undefined]> = [
   ["<1m", 0, 60_000],
   ["1–5m", 60_000, 5 * 60_000],
   ["5–15m", 5 * 60_000, 15 * 60_000],
-  ["15–60m", 15 * 60_000, 60 * 60_000],
+  ["15–20m", 15 * 60_000, 20 * 60_000],
+  ["20–30m", 20 * 60_000, 30 * 60_000],
+  ["30–45m", 30 * 60_000, 45 * 60_000],
+  ["45–60m", 45 * 60_000, 60 * 60_000],
   ["1–6h", 60 * 60_000, 6 * 60 * 60_000],
   [">6h", 6 * 60 * 60_000, undefined],
 ]

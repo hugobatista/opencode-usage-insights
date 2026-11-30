@@ -121,7 +121,7 @@ claude-opus-4.6                      1      119.8k        96k      11k    80.1% 
 
 cache survival against idle time
 gap          pairs      kept     drops       lost
-15–60m           1      100%         0          0
+20–30m           1      100%         0          0
 >6h              1        0%         1     607.6k
 
 observed cache TTL bounds
