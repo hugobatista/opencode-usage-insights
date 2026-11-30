@@ -10,6 +10,7 @@ import {
   formatLine,
   formatLineSegments,
   formatMoney,
+  formatSessionLine,
   formatSpend,
   formatTokens,
   isNoiseDrop,
@@ -510,6 +511,30 @@ describe("formatCost", () => {
     // A value that cannot be money at all is not printed as `$NaN`.
     expect(formatCost(Number.NaN)).toBe("$0")
     expect(formatCost(Number.POSITIVE_INFINITY)).toBe("$0")
+  })
+})
+
+describe("formatSessionLine", () => {
+  const session: Totals = {
+    input: 2_100_000,
+    cached: 12_400_000,
+    output: 88_000,
+    reasoning: 0,
+    cacheWrite: 0,
+    cost: 1.9,
+    listCost: 0,
+    steps: 9,
+  }
+
+  test("renders the session segment alone", () => {
+    expect(formatSessionLine(session)).toBe("sess in 2.1M (14.5M), cached 12.4M, out 88k, cost $1.90")
+  })
+
+  test("keeps charged and estimated money apart, and hides estimates when asked", () => {
+    const covered: Totals = { ...session, cost: 0.12, listCost: 3.4 }
+    expect(formatSessionLine(covered)).toContain("cost $0.1200 + ≈ $3.40")
+    expect(formatSessionLine(covered, { estimates: false })).toContain("cost $0.1200")
+    expect(formatSessionLine(covered, { estimates: false })).not.toContain("≈")
   })
 })
 

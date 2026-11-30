@@ -187,11 +187,12 @@ shows the finished turn's spend (`$0.0210` or `≈$0.0210`):
 $0.0210
 ```
 
-Hovering shows the full telemetry line. Clicking it opens **Turns insights**.
-The badge follows the TUI line and hides while a turn is running; it reappears
-with the final amount. The `fields`, `labels`, `turnTotals` and `pricing`
-options apply to the line, badge tooltip and panel; `fields.cost: false` hides
-the badge as well.
+Hovering shows the full telemetry line. While a turn runs the badge shows the
+session's accumulated spend instead (`≈$1.90`) and returns to the turn's
+spend when it ends. Clicking it opens **Turns insights**. The `fields`, `labels`,
+`turnTotals` and `pricing` options apply to the line, badge tooltip and panel;
+`fields.cost: false` hides the badge, and `fields.session: false` keeps it
+hidden while a turn runs.
 
 ### Usage insights and Turns insights
 

@@ -1,6 +1,16 @@
-import { computeTurn, formatSpend, type LineFields, type LineLabels, type TurnStats, type TurnTotalsView } from "../core"
+import {
+  computeTurn,
+  formatSessionLine,
+  formatSpend,
+  type LineFields,
+  type LineLabels,
+  type Totals,
+  type TurnStats,
+  type TurnTotalsView,
+} from "../core"
 import { lineParts, lineText, sessionTotals, toTranscriptTail, type LinePart, type RuntimeMessage, type RuntimeSessionInfo } from "../line"
 import type { PriceFn } from "../pricing"
+import { sanitizeLabel } from "../text"
 
 /**
  * Pure view helpers for the desktop badge. The line is computed from the
@@ -13,6 +23,12 @@ export type GuiLineOptions = {
   fields?: Partial<LineFields> | undefined
   turnTotals?: TurnTotalsView | undefined
   estimates: boolean
+}
+
+/** What the header badge renders: the label plus the full line as hover text. */
+export type GuiBadge = {
+  label: string
+  title: string
 }
 
 export type GuiLineInput = {
@@ -30,14 +46,8 @@ export function lineFor(input: GuiLineInput): TurnStats | undefined {
   return computeTurn(toTranscriptTail(input.messages, 2, input.price), session)
 }
 
-/**
- * The header badge's view of a mounted session. Status is checked before the
- * transcript and catalog are read: the host publishes the message list as a
- * store, so this runs on every streamed delta, and a running turn has no badge
- * to update. Reading the transcript first would make every delta scan the
- * session history for a line that is hidden.
- */
-export type GuiSessionLineInput = {
+/** The inputs of the header badge: one mounted session, read lazily. */
+export type GuiBadgeInput = {
   status: "idle" | "running" | undefined
   messages: () => readonly RuntimeMessage[]
   info: () => RuntimeSessionInfo | undefined
@@ -45,21 +55,53 @@ export type GuiSessionLineInput = {
   price?: (() => PriceFn | undefined) | undefined
 }
 
-export function lineForSession(input: GuiSessionLineInput): TurnStats | undefined {
-  if (input.status !== undefined && input.status !== "idle") return undefined
-  return lineFor({
+/**
+ * The header badge for a mounted session. A running turn has no final numbers,
+ * so the badge reports the session's accumulated spend instead — read from the
+ * session row and the cached estimate, never from the transcript. Status is
+ * checked before the transcript and catalog are read: the host publishes the
+ * message list as a store, so this runs on every streamed delta.
+ */
+export function badgeForSession(input: GuiBadgeInput, options: GuiLineOptions): GuiBadge | undefined {
+  if (options.fields?.cost === false) return undefined
+  if (input.status !== undefined && input.status !== "idle") {
+    // The session segment is the opt-out for session-wide figures.
+    if (options.fields?.session === false) return undefined
+    const session = sessionTotals(input.info(), input.listCost)
+    if (session === undefined) return undefined
+    return {
+      label: formatSpend(session.cost, options.estimates ? session.listCost : 0),
+      title: sessionTextFor(session, options),
+    }
+  }
+  const stats = lineFor({
     messages: input.messages(),
     info: input.info(),
     listCost: input.listCost,
     status: input.status,
     price: input.price?.(),
   })
+  if (stats === undefined) return undefined
+  const label = badgeLabel(stats, options)
+  if (label === undefined) return undefined
+  return { label, title: lineTextFor(stats, options) }
 }
 
 /** The badge's cost-only label, or undefined when the cost field is off. */
 export function badgeLabel(stats: TurnStats | undefined, options: GuiLineOptions): string | undefined {
   if (stats === undefined || options.fields?.cost === false) return undefined
-  return formatSpend(stats.totals.cost, stats.totals.listCost)
+  return formatSpend(stats.totals.cost, options.estimates ? stats.totals.listCost : 0)
+}
+
+/** The running badge's tooltip: the session segment on its own. */
+export function sessionTextFor(totals: Totals, options: GuiLineOptions): string {
+  return sanitizeLabel(
+    formatSessionLine(totals, {
+      labels: options.labels,
+      fields: options.fields,
+      estimates: options.estimates,
+    }),
+  )
 }
 
 export function linePartsFor(stats: TurnStats | undefined, options: GuiLineOptions): LinePart[] {

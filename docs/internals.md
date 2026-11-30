@@ -384,6 +384,9 @@ TUI line and the Desktop header badge. The rules it keeps are:
   request, and the worker runs the query off the server's event loop. The
   panel's and the history's rows are shared; the file's own numbers (`dbInfo`)
   are only asked for by the `db` view.
+- **The Desktop badge reads the session mid-turn.** While a turn runs it reads
+  the host's session cost and tokens plus the cached list estimate, both O(1),
+  and never the transcript; only an idle badge walks the transcript tail.
 - **The panel's cost is the range it shows.** A view folds the steps of its
   range — in SQLite where the answer is a sum or a count, in JavaScript where it
   is a percentile or a comparison between consecutive steps. That is why the

@@ -16,7 +16,7 @@ import {
 } from "@opencode/plugin/gui"
 import { Schema } from "effect"
 import { Suspense, createMemo, createSignal, lazy, onCleanup } from "solid-js"
-import type { LineFields, LineLabels, TurnStats, TurnTotalsView } from "./core"
+import type { LineFields, LineLabels, TurnTotalsView } from "./core"
 import { clampTurnsLimit } from "./limits"
 import {
   CLIENT_VIEWS,
@@ -31,7 +31,7 @@ import {
 import { costOf, priceTable, type PriceFn, type PriceTable } from "./pricing"
 import { usageApi } from "./rpc-client"
 import type { RuntimeMessage, RuntimeSessionInfo } from "./line"
-import { lineForSession, type GuiLineOptions } from "./gui/line"
+import { badgeForSession, type GuiBadge, type GuiLineOptions } from "./gui/line"
 import { UsageBadge } from "./gui/badge"
 import css from "./gui/usage.css?inline"
 import icon from "./gui/icons/usage.svg?raw"
@@ -203,15 +203,18 @@ export default Plugin.define({
       })),
     )
 
-    function lineForMounted(session: MountedSession): TurnStats | undefined {
+    function badgeForMounted(session: MountedSession): GuiBadge | undefined {
       try {
-        return lineForSession({
-          status: session.server.data.session.status(session.id),
-          messages: () => session.server.data.session.message.list(session.id) as unknown as RuntimeMessage[],
-          info: () => session.server.data.session.get(session.id) as unknown as RuntimeSessionInfo | undefined,
-          listCost: listCostFor(session),
-          price: () => priceFor(session),
-        })
+        return badgeForSession(
+          {
+            status: session.server.data.session.status(session.id),
+            messages: () => session.server.data.session.message.list(session.id) as unknown as RuntimeMessage[],
+            info: () => session.server.data.session.get(session.id) as unknown as RuntimeSessionInfo | undefined,
+            listCost: listCostFor(session),
+            price: () => priceFor(session),
+          },
+          lineOptions(),
+        )
       } catch {
         return undefined
       }
@@ -374,8 +377,7 @@ export default Plugin.define({
       order: 90,
       render: (input) => (
         <UsageBadge
-          line={() => lineForMounted(input.session)}
-          options={lineOptions()}
+          view={() => badgeForMounted(input.session)}
           icon={ctx.icons.usage}
           compact={input.compact}
           panelEnabled={panelEnabled}

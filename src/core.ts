@@ -610,6 +610,21 @@ function totalsText(
 }
 
 /**
+ * The session totals as the line's `sess` segment alone. The Desktop badge
+ * shows this while a turn is running: the turn has no final numbers yet, so
+ * the badge reports the session's accumulated spend and this is its tooltip.
+ */
+export function formatSessionLine(
+  totals: Totals,
+  options?: { labels?: Partial<LineLabels>; fields?: Partial<LineFields>; estimates?: boolean },
+): string {
+  const labels = { ...DEFAULT_LABELS, ...options?.labels }
+  const fields = { ...DEFAULT_FIELDS, ...options?.fields }
+  const estimates = options?.estimates !== false
+  return totalsText(labels.session, totals, labels, fields, 0, totals.cost, totals.listCost, estimates)
+}
+
+/**
  * Render the telemetry line as toned segments. The caller maps tones onto
  * theme colors; `formatLine` joins the segments as plain text.
  */

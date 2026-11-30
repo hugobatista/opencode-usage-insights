@@ -1,26 +1,25 @@
 /** @jsxImportSource solid-js */
 import { Show, createMemo } from "solid-js"
 import { usePlugin, type IconName } from "@opencode/plugin/gui"
-import type { TurnStats } from "../core"
-import { badgeLabel, lineTextFor, type GuiLineOptions } from "./line"
+import type { GuiBadge } from "./line"
 
 /**
  * The usage insights chip in the session header, next to the peak/off-peak
- * badge. It shows the finished turn's spend; the full telemetry line is the
- * hover title, and a click opens the Turns insights tab.
+ * badge. It shows the finished turn's spend, or the session's accumulated spend
+ * while a turn runs; the full telemetry line is the hover title, and a click
+ * opens the Turns insights tab.
  */
 export function UsageBadge(props: {
-  readonly line: () => TurnStats | undefined
-  readonly options: GuiLineOptions
+  readonly view: () => GuiBadge | undefined
   readonly icon: IconName
   readonly compact: boolean
   readonly panelEnabled: boolean
   readonly open: () => void
 }) {
   const ctx = usePlugin()
-  const stats = createMemo(() => props.line())
-  const label = createMemo(() => badgeLabel(stats(), props.options))
-  const title = createMemo(() => lineTextFor(stats(), props.options))
+  const view = createMemo(() => props.view())
+  const label = createMemo(() => view()?.label)
+  const title = createMemo(() => view()?.title ?? "")
 
   const content = () => (
     <>
