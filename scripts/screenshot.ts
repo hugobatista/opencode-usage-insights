@@ -231,7 +231,7 @@ const panelInput = {
 }
 for (const view of ["overview", "providers", "cache"] as const) {
   const command = harness.command("usage-insights.stats")
-  if (command === undefined) throw new Error("the plugin did not register the /usage command")
+  if (command === undefined) throw new Error("the plugin did not register the /usage-insights command")
   command.run(view)
   results.push(
     writeImage(`panel-${view}`, await renderSvg(() => panelClaim.render(panelInput as never), { width: 104, height: 40 }, THEME.raised)),

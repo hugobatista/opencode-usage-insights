@@ -1,12 +1,12 @@
 /** @jsxImportSource solid-js */
-import { For, Show, createMemo, createSignal } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { createLatest, usePanel, usePlugin, type MountedSession } from "@opencode/plugin/gui"
 import {
   GRANULARITIES,
-  PANEL_VIEWS,
   RANGE_KEYS,
   SORT_KEYS,
   defaultSort,
+  desktopViewOrder,
   filterSummary,
   formatCount,
   sanitizeSettings,
@@ -16,14 +16,18 @@ import {
   type RangeKey,
   type Granularity,
 } from "../panel-data"
+import { QUOTA_POLL_MS, QUOTA_VIEW } from "../quota"
+import { fetchGoQuota } from "../quota-client"
 import { usageApi } from "../rpc-client"
 import type { FiltersOutput, PanelInput } from "../rpc"
+import { GoQuotaView, subscriptionName } from "./go"
 import { toneClass } from "./line"
 
 /**
- * The desktop `/usage` panel. The server formats the rows exactly as it does
- * for the TUI; this component adds the desktop controls (selects, filters,
- * maintenance buttons) and keeps the previous rows while a new query runs.
+ * The desktop `/usage-insights` panel. The database views are formatted by the
+ * server exactly as they are for the TUI; this component adds the desktop
+ * controls. The `go` view is client-side: the host's live allowance is drawn
+ * as current-versus-forecast bars and never travels through the usage RPC.
  */
 
 type Props = {
@@ -34,6 +38,9 @@ type Props = {
   readonly bump: () => void
   readonly pricing: boolean
   readonly maintenance: boolean
+  readonly views: readonly PanelView[]
+  readonly quotaEnabled: boolean
+  readonly quotaName?: string | undefined
 }
 
 function errorMessage(cause: unknown): string {
@@ -48,14 +55,15 @@ export function UsagePanel(props: Props) {
   const [detail, setDetail] = createSignal<PanelRow | undefined>(undefined)
   const [busy, setBusy] = createSignal(false)
 
-  const settings = createMemo(() => sanitizeSettings(props.settings()))
+  const settings = createMemo(() => sanitizeSettings(props.settings(), props.views))
+  const subscription = createMemo(() => subscriptionName(props.session, props.quotaName))
   const view = (): PanelView => settings().view
   const width = (): number => (panel.placement() === "mobile" ? 48 : 72)
   const api = () => usageApi(props.session.server.client, { directory: props.session.directory })
 
   const request = createMemo<PanelInput | undefined>(() => {
     props.refresh()
-    if (!panel.visible()) return undefined
+    if (!panel.visible() || view() === QUOTA_VIEW) return undefined
     const current = settings()
     return {
       sessionID: props.session.id,
@@ -75,6 +83,32 @@ export function UsagePanel(props: Props) {
   const result = createLatest(source, (value, signal) =>
     usageApi(value.client, { directory: value.directory }).panel(value.input, signal),
   )
+
+  // The quota view is live host state, not a database row. Poll only while the
+  // view is visible; the manual Refresh button bumps the same tick.
+  const [quotaTick, setQuotaTick] = createSignal(0)
+  createEffect(() => {
+    if (!props.quotaEnabled || !panel.visible() || view() !== QUOTA_VIEW) return
+    const timer = setInterval(() => setQuotaTick((value) => value + 1), QUOTA_POLL_MS)
+    onCleanup(() => clearInterval(timer))
+  })
+  const quotaSource = createMemo(() => {
+    if (!props.quotaEnabled || !panel.visible() || view() !== QUOTA_VIEW) return undefined
+    return {
+      client: props.session.server.client,
+      directory: props.session.directory,
+      tick: quotaTick(),
+    }
+  })
+  const quota = createLatest(quotaSource, (value, signal) =>
+    fetchGoQuota(value.client, { directory: value.directory }, signal),
+  )
+  const quotaError = createMemo(() => (quota.error === undefined ? undefined : errorMessage(quota.error)))
+  const refresh = (): void => {
+    props.bump()
+    if (props.quotaEnabled && view() === QUOTA_VIEW) setQuotaTick((value) => value + 1)
+  }
+
   const lines = createMemo(() =>
     (result.latest?.lines ?? []).filter(
       (line) =>
@@ -292,68 +326,70 @@ export function UsagePanel(props: Props) {
   const filter = (): string | undefined => filterSummary(settings())
   const sortKeys = (): readonly string[] => SORT_KEYS[view()] ?? []
   const detailTitle = (): string => lines()[0]?.text ?? ""
+  const subtitle = (): string =>
+    view() === QUOTA_VIEW
+      ? `${subscription()} · live`
+      : `${rangeLabel()}${filter() !== undefined ? ` · ${filter()}` : ""}${result.loading ? " · …" : ""}`
 
   return (
     <div data-component="oui-panel">
       <div data-slot="oui-header">
         <div data-slot="oui-title-row">
           <span data-slot="oui-title">{ctx.t("panel.title")}</span>
-          <span data-slot="oui-subtitle">
-            {rangeLabel()}
-            {filter() !== undefined ? ` · ${filter()}` : ""}
-            {result.loading ? " · …" : ""}
-          </span>
+          <span data-slot="oui-subtitle">{subtitle()}</span>
         </div>
         <div data-slot="oui-controls">
           <ctx.ui.Select
             label={ctx.t("panel.view")}
             value={view()}
-            options={PANEL_VIEWS.map((name) => ({ value: name, label: ctx.t(`view.${name}`) }))}
+            options={desktopViewOrder(props.views).map((name) => ({ value: name, label: ctx.t(`view.${name}`) }))}
             onChange={(value) => setView(value as PanelView)}
           />
-          <ctx.ui.Select
-            label={ctx.t("panel.range")}
-            value={settings().range}
-            options={RANGE_KEYS.map((key) => ({ value: key, label: ctx.t(`range.${key}`) }))}
-            onChange={(value) => setRange(value as RangeKey)}
-          />
-          <Show when={sortKeys().length > 0}>
+          <Show when={view() !== QUOTA_VIEW}>
             <ctx.ui.Select
-              label={ctx.t("panel.sort")}
-              value={settings().sort === "" ? defaultSort(view()) : settings().sort}
-              options={sortKeys().map((key) => ({ value: key, label: ctx.t(`sort.${key}`) }))}
-              onChange={setSort}
+              label={ctx.t("panel.range")}
+              value={settings().range}
+              options={RANGE_KEYS.map((key) => ({ value: key, label: ctx.t(`range.${key}`) }))}
+              onChange={(value) => setRange(value as RangeKey)}
             />
-            <ctx.ui.Button size="small" variant="ghost" onClick={toggleDirection}>
-              {settings().sortDesc ? "↓" : "↑"}
+            <Show when={sortKeys().length > 0}>
+              <ctx.ui.Select
+                label={ctx.t("panel.sort")}
+                value={settings().sort === "" ? defaultSort(view()) : settings().sort}
+                options={sortKeys().map((key) => ({ value: key, label: ctx.t(`sort.${key}`) }))}
+                onChange={setSort}
+              />
+              <ctx.ui.Button size="small" variant="ghost" onClick={toggleDirection}>
+                {settings().sortDesc ? "↓" : "↑"}
+              </ctx.ui.Button>
+            </Show>
+            <ctx.ui.Button size="small" variant="ghost" onClick={() => void pickFilter("model")}>
+              {settings().modelID === "" ? ctx.t("panel.model") : settings().modelID}
             </ctx.ui.Button>
+            <ctx.ui.Button size="small" variant="ghost" onClick={() => void pickFilter("provider")}>
+              {settings().providerID === "" ? ctx.t("panel.provider") : settings().providerID}
+            </ctx.ui.Button>
+            <Show when={view() === "turns"}>
+              <ctx.ui.Select
+                label={ctx.t("panel.scope")}
+                value={settings().turnsScope}
+                options={[
+                  { value: "session", label: ctx.t("panel.thisSession") },
+                  { value: "all", label: ctx.t("panel.allSessions") },
+                ]}
+                onChange={(value) => setScope(value as "session" | "all")}
+              />
+            </Show>
+            <Show when={view() === "periods"}>
+              <ctx.ui.Select
+                label={ctx.t("panel.granularity")}
+                value={settings().granularity}
+                options={GRANULARITIES.map((value) => ({ value, label: ctx.t(`granularity.${value}`) }))}
+                onChange={(value) => setGranularity(value as Granularity)}
+              />
+            </Show>
           </Show>
-          <ctx.ui.Button size="small" variant="ghost" onClick={() => void pickFilter("model")}>
-            {settings().modelID === "" ? ctx.t("panel.model") : settings().modelID}
-          </ctx.ui.Button>
-          <ctx.ui.Button size="small" variant="ghost" onClick={() => void pickFilter("provider")}>
-            {settings().providerID === "" ? ctx.t("panel.provider") : settings().providerID}
-          </ctx.ui.Button>
-          <Show when={view() === "turns"}>
-            <ctx.ui.Select
-              label={ctx.t("panel.scope")}
-              value={settings().turnsScope}
-              options={[
-                { value: "session", label: ctx.t("panel.thisSession") },
-                { value: "all", label: ctx.t("panel.allSessions") },
-              ]}
-              onChange={(value) => setScope(value as "session" | "all")}
-            />
-          </Show>
-          <Show when={view() === "periods"}>
-            <ctx.ui.Select
-              label={ctx.t("panel.granularity")}
-              value={settings().granularity}
-              options={GRANULARITIES.map((value) => ({ value, label: ctx.t(`granularity.${value}`) }))}
-              onChange={(value) => setGranularity(value as Granularity)}
-            />
-          </Show>
-          <ctx.ui.Button size="small" variant="ghost" onClick={() => props.bump()}>
+          <ctx.ui.Button size="small" variant="ghost" onClick={refresh}>
             {ctx.t("panel.refresh")}
           </ctx.ui.Button>
         </div>
@@ -371,34 +407,50 @@ export function UsagePanel(props: Props) {
       </Show>
 
       <div data-slot="oui-body" data-scrollable>
-        <Show when={result.latest !== undefined} fallback={
-          <Show when={result.error !== undefined} fallback={<div data-slot="oui-loading">{ctx.t("panel.loading")}</div>}>
-            <div data-slot="oui-error" title={errorMessage(result.error)}>{ctx.t("panel.unavailable")}</div>
-          </Show>
-        }>
-          <Show when={lines().length === 0}>
-            <div data-slot="oui-empty">{ctx.t("panel.empty")}</div>
-          </Show>
-          <div data-slot="oui-lines" style={{ "font-family": ctx.appearance.font("mono") }}>
-            <For each={lines()}>
-              {(line) => (
-                <Show
-                  when={line.row !== undefined}
-                  fallback={<div data-slot="oui-line" class={toneClass(line.tone)}>{line.text}</div>}
-                >
-                  <button
-                    type="button"
-                    data-slot="oui-line"
-                    data-selectable="true"
-                    class={toneClass(line.tone)}
-                    onClick={() => drill(line.row!)}
-                  >
-                    {line.text}
-                  </button>
-                </Show>
-              )}
-            </For>
-          </div>
+        <Show
+          when={view() === QUOTA_VIEW}
+          fallback={
+            <Show when={result.latest !== undefined} fallback={
+              <Show when={result.error !== undefined} fallback={<div data-slot="oui-loading">{ctx.t("panel.loading")}</div>}>
+                <div data-slot="oui-error" title={errorMessage(result.error)}>{ctx.t("panel.unavailable")}</div>
+              </Show>
+            }>
+              <Show when={lines().length === 0}>
+                <div data-slot="oui-empty">{ctx.t("panel.empty")}</div>
+              </Show>
+              <div data-slot="oui-lines" style={{ "font-family": ctx.appearance.font("mono") }}>
+                <For each={lines()}>
+                  {(line) => (
+                    <Show
+                      when={line.row !== undefined}
+                      fallback={<div data-slot="oui-line" class={toneClass(line.tone)}>{line.text}</div>}
+                    >
+                      <button
+                        type="button"
+                        data-slot="oui-line"
+                        data-selectable="true"
+                        class={toneClass(line.tone)}
+                        onClick={() => drill(line.row!)}
+                      >
+                        {line.text}
+                      </button>
+                    </Show>
+                  )}
+                </For>
+              </div>
+            </Show>
+          }
+        >
+          <GoQuotaView
+            state={quota.latest}
+            loading={quota.loading}
+            error={quotaError()}
+            name={subscription()}
+            now={() => {
+              quotaTick()
+              return Date.now()
+            }}
+          />
         </Show>
       </div>
 

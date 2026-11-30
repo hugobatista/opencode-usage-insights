@@ -538,6 +538,13 @@ describe("view plumbing", () => {
     expect([...PANEL_VIEWS]).toEqual(["overview", "models", "providers", "cache", "periods", "latency", "sessions", "turns", "db"])
   })
 
+  test("explains the client-only Go view instead of querying the database", () => {
+    const db = seed()
+    const lines = buildPanel(request(db, { view: "go" }))
+    expect(text(lines)).toContain("TUI and Desktop")
+    db.close()
+  })
+
   test("cycles the sort keys of a view", () => {
     const keys = sortKeys("models")
     expect(keys[0]).toBe("steps")

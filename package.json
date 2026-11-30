@@ -1,7 +1,7 @@
 {
   "name": "opencode-usage-insights",
   "version": "0.2.0",
-  "description": "OpenCode V2 plugin that puts per-turn and per-session cost back in the TUI and OpenCode Desktop \u2014 charged cost, list-price estimates, tokens, prompt-cache reuse, latency and local history in a live line, sidebar, header badge and /usage panel.",
+  "description": "OpenCode V2 plugin that puts per-turn and per-session cost back in the TUI and OpenCode Desktop — charged cost, list-price estimates, tokens, prompt-cache reuse, latency, local history and an OpenCode Go allowance forecast in a live line, sidebar, header badge and /usage-insights panel.",
   "type": "module",
   "license": "MIT",
   "author": {
@@ -37,7 +37,11 @@
     "desktop",
     "electron",
     "gui",
-    "rpc"
+    "rpc",
+    "opencode-go",
+    "quota",
+    "allowance",
+    "forecast"
   ],
   "engines": {
     "opencode": ">=2.4.2"

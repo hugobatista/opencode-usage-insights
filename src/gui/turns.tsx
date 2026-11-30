@@ -1,19 +1,25 @@
 /** @jsxImportSource solid-js */
-import { For, Show, createMemo } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { createLatest, usePanel, usePlugin, type MountedSession } from "@opencode/plugin/gui"
-import type { PanelLine } from "../panel-data"
+import { goSidebarLines, type PanelLine } from "../panel-data"
+import { QUOTA_POLL_MS } from "../quota"
+import { fetchGoQuota } from "../quota-client"
 import { usageApi } from "../rpc-client"
+import { subscriptionName } from "./go"
 import { toneClass } from "./line"
 
 /**
  * The dedicated Turns insights tab. It is the full session history — the TUI
  * sidebar's content — in the side region, without the usage panel's view
- * selector. It is the one to keep open.
+ * selector. It is the one to keep open. Like the TUI sidebar, it carries the
+ * compact OpenCode Go forecast before the session summary and the turns.
  */
 export function TurnsPanel(props: {
   readonly session: MountedSession
   readonly refresh: () => number
   readonly limit: number
+  readonly quotaEnabled: boolean
+  readonly quotaName?: string | undefined
 }) {
   const ctx = usePlugin()
   const panel = usePanel()
@@ -35,7 +41,36 @@ export function TurnsPanel(props: {
     ),
   )
 
+  const [quotaTick, setQuotaTick] = createSignal(0)
+  createEffect(() => {
+    if (!props.quotaEnabled || !panel.visible()) return
+    const timer = setInterval(() => setQuotaTick((value) => value + 1), QUOTA_POLL_MS)
+    onCleanup(() => clearInterval(timer))
+  })
+  const quotaSource = createMemo(() => {
+    if (!props.quotaEnabled || !panel.visible()) return undefined
+    return {
+      client: props.session.server.client,
+      directory: props.session.directory,
+      tick: quotaTick(),
+    }
+  })
+  const quota = createLatest(quotaSource, (value, signal) =>
+    fetchGoQuota(value.client, { directory: value.directory }, signal),
+  )
+  const subscription = createMemo(() => subscriptionName(props.session, props.quotaName))
+  const quotaLines = createMemo(() => goSidebarLines(quota.latest, Date.now(), 64, subscription()))
+
   const lines = (source: readonly PanelLine[]): PanelLine[] => source.filter((line) => line.hint !== true)
+
+  const QuotaBlock = () => (
+    <Show when={quotaLines().length > 0}>
+      <For each={quotaLines()}>
+        {(line) => <div data-slot="oui-line" class={toneClass(line.tone)}>{line.text}</div>}
+      </For>
+      <div data-slot="oui-divider" aria-hidden="true" />
+    </Show>
+  )
 
   return (
     <div data-component="oui-panel">
@@ -50,16 +85,22 @@ export function TurnsPanel(props: {
         <Show
           when={result.latest}
           fallback={
-            <Show
-              when={result.error !== undefined}
-              fallback={<div data-slot="oui-loading">{ctx.t("panel.loading")}</div>}
-            >
-              <div data-slot="oui-error">{ctx.t("panel.unavailable")}</div>
-            </Show>
+            <>
+              <div data-slot="oui-lines" style={{ "font-family": ctx.appearance.font("mono") }}>
+                <QuotaBlock />
+              </div>
+              <Show
+                when={result.error !== undefined}
+                fallback={<div data-slot="oui-loading">{ctx.t("panel.loading")}</div>}
+              >
+                <div data-slot="oui-error">{ctx.t("panel.unavailable")}</div>
+              </Show>
+            </>
           }
         >
           {(latest) => (
             <div data-slot="oui-lines" style={{ "font-family": ctx.appearance.font("mono") }}>
+              <QuotaBlock />
               <For each={lines(latest().summary)}>
                 {(line) => <div data-slot="oui-line" class={toneClass(line.tone)}>{line.text}</div>}
               </For>

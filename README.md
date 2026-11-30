@@ -8,13 +8,15 @@
 **See what each turn costs.** OpenCode reports the cost of each request, but the
 TUI no longer shows it. This plugin puts cost back in view in the **TUI** and in
 **OpenCode Desktop**: a telemetry line after every turn, the session's running
-spend and turn history, and an interactive `/usage` panel with charged cost,
+spend and turn history, and an interactive `/usage-insights` panel with charged cost,
 list-price estimates, tokens, prompt-cache reuse and latency.
 
 ![The telemetry line after a turn](docs/images/line.png)
 
 Everything stays in your OpenCode server: no prompts or responses are stored,
-and the plugin sends nothing to a third party. The TUI and Desktop both read the
+and the plugin sends nothing to a third party. The Go view reads the usage
+limits the host already fetched from the OpenCode Console; the plugin never
+sees the API key. The TUI and Desktop both read the
 same recorder through an authenticated server RPC, so a client connected to a
 remote server shows that server's data.
 
@@ -25,20 +27,24 @@ remote server shows that server's data.
   model and configured provider, and warnings when the prompt cache or the
   provider changed. It belongs to finished work, so it stays hidden while a
   turn is running.
-- **The `/usage` panel**: nine views — `overview`, `models`, `providers`,
-  `cache`, `periods`, `latency`, `sessions`, `turns`, `db` — over five ranges
-  (`session`, `today`, `7d`, `30d`, `all`), with drill-downs, sorting, filters
-  and remembered state. Keyboard-driven in the TUI; the same views with desktop
-  controls in OpenCode Desktop. `/usage models 7d`, `/usage turns 7d`.
+- **The `/usage-insights` panel**: ten views — `overview`, `models`,
+  `providers`, `cache`, `periods`, `latency`, `sessions`, `turns`, `db`, `go` —
+  over five ranges (`session`, `today`, `7d`, `30d`, `all`), with drill-downs,
+  sorting, filters and remembered state. Keyboard-driven in the TUI; the same
+  views with desktop controls in OpenCode Desktop. `/usage-insights models 7d`,
+  `/usage-insights go`.
 - **The Desktop header badge and panels**: a spend badge in the session header,
   next to the peak/off-peak badge; clicking it opens **Turns insights**, the
-  session history. **Usage insights** holds the nine views and opens from
-  `/usage`. The Desktop window never opens SQLite: the server's worker serves
+  session history. **Usage insights** holds the ten views and opens from
+  `/usage-insights`. The Desktop window never opens SQLite: the server's worker serves
   the panels and history over RPC.
 - **The TUI sidebar**: the session's spend and last turns, in the same buckets
   as the line — time, provider, wall duration, prompt volumes, then
-  `hit · tok/s · cost`. The duration is first request to last completion: tool
-  waits inside the turn count, idle gaps do not.
+  `hit · tok/s · cost`. When OpenCode Go is active, a compact block above the
+  summary names the subscription and shows the 5-hour/weekly/monthly
+  percentages, the monthly forecast and the renewal date. The duration is
+  first request to last completion: tool waits inside the turn count, idle gaps
+  do not.
 - **The record** (server): every step with tokens, charged cost, the list-price
   estimate for `$0`, timings, finish reason and provider/model IDs; prompts,
   lifecycle, compaction and `session.usage.recorded` events too.
@@ -117,11 +123,13 @@ bun run build
 For GUI development, keep `bun run dev:gui` running in another terminal; each
 rebuild reloads the Desktop GUI in every window without restarting the server.
 Configuration changes reload on their own; after changing server or TUI source,
-restart the background service with `opencode service restart`.
+restart the background service with `opencode service restart`. The host's own
+`/usage` command remains the place for the Console budget details; the plugin's
+command is `/usage-insights`.
 
 Send a prompt to verify: the TUI line appears above the composer when the turn
-finishes, the Desktop badge appears in the session header, and `/usage` (alias
-`/insights`) opens the panel.
+finishes, the Desktop badge appears in the session header, and `/usage-insights`
+(alias `/insights`) opens the panel.
 
 ## The TUI line
 
@@ -187,12 +195,13 @@ the badge as well.
 
 ### Usage insights and Turns insights
 
-`/usage` (and the hidden `/insights` alias) opens the **Usage insights** panel
-in the side region. It has the same nine views, five ranges, drill-downs,
-sorting and filters as the TUI, plus the database view's maintenance buttons.
-The **Turns insights** tab shows the current session's history. `/usage turns`
-opens the same history inside **Usage insights**, where the session/all-sessions
-scope is available. Both panels have the inverse shortcut: **Usage insights**
+`/usage-insights` (and the hidden `/insights` alias) opens the **Usage
+insights** panel in the side region. It has the same ten views, five ranges,
+drill-downs, sorting and filters as the TUI, plus the database view's
+maintenance buttons. The Desktop view menu lists **OpenCode Go** immediately
+after **Overview**. The **Turns insights** tab shows the current session's
+history. `/usage-insights turns` opens the same history inside **Usage insights**,
+where the session/all-sessions scope is available. Both panels have the inverse shortcut: **Usage insights**
 has an **Open turns insights** footer button, and **Turns insights** has
 **Open usage insights**.
 
@@ -202,7 +211,7 @@ are:
 | Where | What it shows |
 | --- | --- |
 | Session header badge | The turn spend and the full line on hover; click opens Turns insights. |
-| Turns insights tab | The current session's complete history. `/usage turns` adds the session/all-sessions scope. |
+| Turns insights tab | The current session's complete history, with the same compact Go forecast block as the TUI sidebar. `/usage-insights turns` adds the session/all-sessions scope. |
 | Side panel `+` menu | **Usage insights** and **Turns insights** launchers. |
 
 The panel state is stored separately from the TUI: opening the Desktop panel
@@ -277,16 +286,18 @@ estimates and disables the backfill without deleting data.
 
 ## The TUI panel
 
-`/usage [view] [range]` opens the panel (`/usage` alone opens the last view, or
-`overview` over `all` the first time). While the panel is open it owns input, so
-the prompt cannot take the command again: `escape` closes it, `f` toggles full
-screen, and the palette entry (`ctrl+p` → "Usage insights") toggles it closed.
-With the composer focused, `/usage` with no arguments also toggles it closed,
-and any argument — including an unknown token, which is ignored — keeps it open.
+`/usage-insights [view] [range]` opens the panel (`/usage-insights` alone opens
+the last view, or `overview` over `all` the first time). While the panel is open
+it owns input, so the prompt cannot take the command again: `escape` closes it,
+`f` toggles full screen, and the palette entry (`ctrl+p` → "Usage insights")
+toggles it closed. With the composer focused, `/usage-insights` with no
+arguments also toggles it closed, and any argument — including an unknown token,
+which is ignored — keeps it open. `/usage` stays the host's native usage-limits
+dialog.
 There is no default key binding — the command is palette-only, so it never
 shadows a key you use.
 
-![The /usage providers view](docs/images/panel-providers.png)
+![The /usage-insights providers view](docs/images/panel-providers.png)
 
 The view bar at the top names every view and brackets the active one; `?` opens
 a help overlay that repeats the keys and defines every number.
@@ -299,14 +310,14 @@ a help overlay that repeats the keys and defines every number.
 | `pageup` `pagedown` / `home` `end` | Move by ten rows / to the first or last row. |
 | `enter` | Drill into the row: a model → the providers it ran through and their latency; a provider → the models it served and its latency; a session → its turns; a period → the providers of the period. In `db`, prune the steps recorded before the selected retention's cutoff date, or wipe every recorded step, session and event from the last row (asks first). |
 | `backspace` | Go back from a drill-down. |
-| `1`–`9` / `[` `]` | Pick a view (`9` is `db`) / cycle views. |
+| `1`–`9` `0` / `[` `]` | Pick a view (`9` is `db`, `0` is `go`) / cycle views. |
 | `t` / `shift+t` | Next / previous range. |
 | `s` / `shift+s` | Cycle the sort column / reverse it. |
 | `b` | `periods` bucket: day → week → month. |
 | `a` | `turns` scope: this session ↔ every session. |
 | `m` `p` | Filter by model or by **provider** (a picker of the values actually observed). |
 | `x` | Clear the filters. |
-| `r` | Re-read the database. |
+| `r` | Re-read the database; in `go`, refresh the live allowance. |
 | `e` | `db`: backfill list-price estimates for the `$0` steps that have none (asks first; uses today's model list). |
 | `v` | `db`: compact the file, giving the space of deleted rows back. |
 | `?` | Help overlay. |
@@ -328,6 +339,7 @@ durable storage, so the panel reopens where it was left.
 | `sessions` | Each session with steps, prompts, tokens, `hit`, cost (including compaction/title usage, named on the detail line), its directory and how many models it used; subagent sessions are indented under their parent and rolled up. |
 | `turns` | The per-prompt history: one line per finished turn, rendered exactly like the live line. Cost is assistant steps only. `a` widens it to every session, titled. |
 | `db` | File name (full path with `exposePaths: true`), contents and age. The retention table lists `30`/`90`/`365`-day prunes with step counts and cutoff; `↑`/`↓` + `enter` prunes from a cutoff, and the row below the table wipes every recorded step, session and event (both ask first). `v` reclaims space. It counts `$0` steps without an estimate; `e` backfills at today's list price. |
+| `go` | Live **OpenCode Go** allowance: the 5-hour (`rolling`), weekly and monthly meters, their reset countdowns, and a forecast of the monthly percentage at its renewal from the cycle's average pace. It also names the exact renewal instant. Read by the client from the host's usage-limits endpoint; no database rows. The TUI sidebar and the Desktop Turns insights tab carry the compact form, and the Desktop view draws the current-versus-forecast bars. |
 
 The panel sums the stored per-step buckets over the selected range, so a number
 read in one place means the same in the other: `prompt` is everything the
@@ -360,6 +372,52 @@ with the cache the switch actually cost, which only a provider switch can: two
 models never share a cache to lose. The panel's `?` overlay defines every
 number in place.
 
+### The Go forecast
+
+OpenCode 2.4 already has a native **Usage** dialog: the Desktop command
+**View usage** lists the Go rolling/weekly/monthly meters and the Console
+budgets; the TUI `/usage` dialog lists the Console budgets and the remaining
+allowance per model. The plugin's `go` view adds what that dialog does not
+show: the monthly **forecast**, the exact renewal instant, and a chart in the
+Desktop panel. `/usage` remains the host's command; the plugin command is
+`/usage-insights`.
+
+The forecast uses the average pace of the current monthly cycle:
+
+```text
+start     = monthly resetsAt - 1 calendar month (inferred)
+elapsed   = now - start
+rate      = percent / elapsedDays
+projected = percent + rate * remainingDays
+exhaustAt = now + (100 - percent) / rate
+```
+
+It is a percentage projection, not a dollar amount or a token estimate. The
+host exposes whole-number percentages and the reset instant, but not the start
+of the cycle, so the start is inferred. When nothing has been used yet it reads
+`no monthly usage yet`; when the cycle is younger than 30 minutes it says it is
+too early to project. The `renews` line below the forecast is the exact
+`monthly.resetsAt` in local time, with its countdown.
+
+The TUI sidebar and the Desktop **Turns insights** tab show the compact form:
+
+```text
+OpenCode Go
+5h 2% · week 9% · month 40%
+forecast ~77% at reset
+renews 15 Dec 22:06
+```
+
+The values come from the host's local usage-limits endpoint. The plugin never
+reads the Console API key and makes no external request; `quota: "off"` hides
+the view, the TUI sidebar block and the Desktop Turns block, and stops the poll.
+
+The host payload names the meters but not the paid plan (Go, Go Plus or Go
+Teams); the UI therefore uses the provider display name or `quotaName`, and
+falls back to the full `OpenCode Go`. Set `quotaName` to your plan name if you
+want Go Plus/Teams reflected. The name line is shown above the numbers in both
+sidebars and in the `go` view header.
+
 ## Configuration
 
 Options apply to all three parts (each side reads the ones it needs):
@@ -372,7 +430,9 @@ Options apply to all three parts (each side reads the ones it needs):
 | `pricing` | `"auto"` | `"off"` disables list-price estimates everywhere: no new `list_cost` records, no `≈` on the line, badge, panel or sidebar, and no historical backfill. Charged money is unaffected. |
 | `sidebar` | `true` | TUI-only: show the session summary and the per-prompt history in the session sidebar. The Desktop history is the Turns insights tab. |
 | `sidebarTurns` | `8` | How many turns the TUI sidebar and the Desktop Turns insights tab show (`1`–`50`; values outside are clamped). |
-| `panel` | `true` | Show the `/usage` statistics panel and its command in the TUI and Desktop. `false` keeps the line and the history. |
+| `panel` | `true` | Show the `/usage-insights` statistics panel and its command in the TUI and Desktop. `false` keeps the line and the history. |
+| `quota` | `"auto"` | Client-side OpenCode Go allowance. `"off"` hides the `go` view, the TUI sidebar and Desktop Turns blocks, and makes no usage-limits request. |
+| `quotaName` | `"OpenCode Go"` | Full subscription label shown in the `go` view and compact blocks. Set `"OpenCode Go Plus"` (or your Go Teams/Plus name) when the plan is not the standard Go; the host usage payload does not carry `planType`. |
 | `maintenance` | `true` | Allow the RPC to prune, wipe, vacuum and backfill. Set `false` on servers reachable from other machines. |
 | `exposePaths` | `false` | Return the absolute database path in the `db` view; the default returns only the file name. |
 | `fields` | see below | Toggle line segments. |
@@ -503,6 +563,9 @@ bundle in every Desktop window. Server or TUI source changes still need
 - `src/text.ts` — text hygiene and the token shape a provider id is validated
   against.
 - `src/recorder.ts` — the event-stream state machine that fills the database.
+- `src/quota.ts`, `src/quota-client.ts` — the OpenCode Go meter types, the
+  monthly forecast, formatting, and the local usage-limits read. No Console
+  credentials and no external request.
 - `src/rpc.ts`, `src/rpc-client.ts` — the shared RPC contract and its typed
   client wrapper.
 - `src/service.ts`, `src/stats-worker.ts`, `src/stats-client.ts` — the database

@@ -2,12 +2,14 @@ import { describe, expect, test } from "bun:test"
 import { formatClock } from "../src/core"
 import type { TurnUsage } from "../src/stats/queries"
 import {
+  CLIENT_VIEWS,
   DEFAULT_SETTINGS,
   PANEL_NAME,
   PANEL_VIEWS,
   RANGE_KEYS,
   cacheLines,
   count,
+  desktopViewOrder,
   filterSummary,
   formatCount,
   formatGap,
@@ -15,6 +17,8 @@ import {
   formatPercent,
   formatTableRow,
   formatTps,
+  goQuotaLines,
+  goSidebarLines,
   helpLines,
   keysFor,
   kvGrid,
@@ -653,7 +657,102 @@ describe("panel chrome", () => {
     expect(bar.text).toContain("1 overview")
     expect(bar.text).toContain("8 turns")
     expect(bar.text).toContain("9 db")
+    expect(bar.text).toContain("0 go")
     expect(bar.tone).toBe("muted")
+  })
+
+  test("the Go view is client-only and has its own catalogue", () => {
+    expect(CLIENT_VIEWS).toContain("go")
+    expect(PANEL_VIEWS as readonly string[]).not.toContain("go")
+    expect(parseArgs("go").view).toBe("go")
+    expect(parseArgs("go", PANEL_VIEWS).view).toBeUndefined()
+    expect(sanitizeSettings({ view: "go" }).view).toBe("go")
+    expect(sanitizeSettings({ view: "go" }, PANEL_VIEWS).view).toBe("overview")
+    expect(viewBar("go").text).toContain("[0 go]")
+    expect(keysFor("go")).toContain("the quotas come from OpenCode Go")
+  })
+
+  test("the Desktop menu puts Go immediately after Overview", () => {
+    const ordered = desktopViewOrder(CLIENT_VIEWS)
+    expect(ordered.indexOf("go")).toBe(ordered.indexOf("overview") + 1)
+    expect(ordered).toHaveLength(CLIENT_VIEWS.length)
+    expect(desktopViewOrder(PANEL_VIEWS)).toEqual(PANEL_VIEWS)
+    expect(desktopViewOrder(["overview", "go", "db"])).toEqual(["overview", "go", "db"])
+  })
+
+  test("the Go view shows the meters, forecast and renewal", () => {
+    const now = Date.UTC(2026, 11, 1, 0, 0)
+    const lines = goQuotaLines(
+      {
+        kind: "ok",
+        quota: {
+          workspace: { id: "wrk", name: "Default", usageURL: "https://opencode.ai/console/wrk/activity/overview" },
+          rolling: { percent: 2, limited: false, resetsAt: now + 5 * 60 * 60 * 1000 },
+          weekly: { percent: 9, limited: false, resetsAt: now + 6 * 24 * 60 * 60 * 1000 },
+          monthly: { percent: 40, limited: false, resetsAt: Date.UTC(2026, 11, 15, 0, 0) },
+          observedAt: now,
+        },
+      },
+      { now, width: 120 },
+    )
+    const body = text(lines)
+    expect(body).toContain("OpenCode Go · Default")
+    expect(body).toContain("40% used")
+    expect(body).toContain("forecast")
+    expect(body).toContain("renews")
+    expect(body).toContain("console")
+    const plus = goQuotaLines(
+      {
+        kind: "ok",
+        quota: {
+          workspace: { id: "wrk", name: "Default" },
+          rolling: { percent: 2, limited: false, resetsAt: now + 5 * 60 * 60 * 1000 },
+          weekly: { percent: 9, limited: false, resetsAt: now + 6 * 24 * 60 * 60 * 1000 },
+          monthly: { percent: 40, limited: false, resetsAt: Date.UTC(2026, 11, 15, 0, 0) },
+          observedAt: now,
+        },
+      },
+      { now, width: 120, name: "OpenCode Go Plus" },
+    )
+    expect(text(plus)).toContain("OpenCode Go Plus · Default")
+  })
+
+  test("the sidebar block stays compact and names the renewal", () => {
+    const now = Date.UTC(2026, 11, 1, 0, 0)
+    const lines = goSidebarLines(
+      {
+        kind: "ok",
+        quota: {
+          rolling: { percent: 2, limited: false, resetsAt: now + 5 * 60 * 60 * 1000 },
+          weekly: { percent: 9, limited: false, resetsAt: now + 6 * 24 * 60 * 60 * 1000 },
+          monthly: { percent: 40, limited: false, resetsAt: Date.UTC(2026, 11, 15, 0, 0) },
+          observedAt: now,
+        },
+      },
+      now,
+      34,
+    )
+    expect(lines).toHaveLength(4)
+    expect(lines[0]?.text).toBe("OpenCode Go")
+    expect(lines[1]?.text).toBe("5h 2% · week 9% · month 40%")
+    expect(lines[2]?.text).toContain("forecast")
+    expect(lines[3]?.text).toContain("renews")
+    for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(34)
+    const plus = goSidebarLines(
+      {
+        kind: "ok",
+        quota: {
+          rolling: { percent: 2, limited: false, resetsAt: now + 5 * 60 * 60 * 1000 },
+          weekly: { percent: 9, limited: false, resetsAt: now + 6 * 24 * 60 * 60 * 1000 },
+          monthly: { percent: 40, limited: false, resetsAt: Date.UTC(2026, 11, 15, 0, 0) },
+          observedAt: now,
+        },
+      },
+      now,
+      34,
+      "OpenCode Go Plus",
+    )
+    expect(plus[0]?.text).toBe("OpenCode Go Plus")
   })
 
   test("the key hints match the view that is open", () => {

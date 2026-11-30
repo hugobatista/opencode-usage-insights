@@ -2,7 +2,8 @@
 import type { RGBA } from "@opentui/core"
 import type { Context } from "@opencode/plugin/tui/context"
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
-import type { PanelLine, PanelTone } from "./panel-data"
+import { goSidebarLines, type PanelLine, type PanelTone } from "./panel-data"
+import type { QuotaFetch } from "./quota"
 import { usageApi } from "./rpc-client"
 import type { TurnsOutput } from "./rpc"
 
@@ -26,6 +27,10 @@ export function TurnsSidebar(props: {
   readonly sessionID: string
   readonly ctx: Context
   readonly deps: TurnsSidebarDeps
+  /** Live Go allowance; omitted when `quota: "off"`. */
+  readonly quota?: (() => QuotaFetch | undefined) | undefined
+  /** Full subscription label. */
+  readonly quotaName?: string | undefined
 }) {
   const color = (tone: PanelTone | undefined): RGBA => {
     switch (tone) {
@@ -73,12 +78,20 @@ export function TurnsSidebar(props: {
   })
 
   const lines = createMemo<PanelLine[]>(() => {
+    const budget = props.deps.budget ?? 34
+    const quotaLines =
+      props.quota === undefined ? [] : goSidebarLines(props.quota(), Date.now(), budget, props.quotaName)
     const result = data()
     if (result === undefined) {
-      if (error() !== undefined) return [{ text: "usage history unavailable", tone: "muted" }]
-      return []
+      if (error() !== undefined) return [...quotaLines, { text: "usage history unavailable", tone: "muted" }]
+      return quotaLines
     }
-    return [...result.summary, { text: "turns", tone: "accent" as PanelTone }, ...result.history]
+    return [
+      ...(quotaLines.length > 0 ? [...quotaLines, { text: "", tone: "muted" as PanelTone }] : []),
+      ...result.summary,
+      { text: "turns", tone: "accent" as PanelTone },
+      ...result.history,
+    ]
   })
 
   return (

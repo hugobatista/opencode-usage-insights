@@ -99,7 +99,7 @@ for (const view of PANEL_VIEWS) {
     // The panel component reads this for the db view alone, the same way.
     ...(view === "db" ? { database: dbInfo(db, demoPath, now) } : {}),
   }
-  section(`/usage ${view}`, body(buildPanel(request)))
+  section(`/usage-insights ${view}`, body(buildPanel(request)))
 }
 
 db.close()

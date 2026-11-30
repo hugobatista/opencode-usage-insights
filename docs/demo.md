@@ -14,11 +14,11 @@ from the same database, through the same components the TUI renders.
 
 ## The panel
 
-![The /usage overview view](images/panel-overview.png)
+![The /usage-insights overview view](images/panel-overview.png)
 
-![The /usage providers view](images/panel-providers.png)
+![The /usage-insights providers view](images/panel-providers.png)
 
-![The /usage cache view](images/panel-cache.png)
+![The /usage-insights cache view](images/panel-cache.png)
 
 ## Full output
 
@@ -64,7 +64,7 @@ turns
   in 10.3k (1.62M) · out 1.25k
   hit 99.4% · 2152/s · $0.2700
 
-/usage overview
+/usage-insights overview
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 all time · 7 steps · 3 sessions · 6 prompts
 steps      7                                      in         287.1k
@@ -88,7 +88,7 @@ models     4 · unknown 0.0%                       providers  3
 unsettled  0 · no tps 0.0%
 window     12/10/2026, 09:01:00 → 15/10/2026, 07:20:00
 
-/usage models
+/usage-insights models
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 model                       steps    prompt    cached     hit      out     cost providers
 deepseek-v4.1-flash             1    410.6k      402k   97.9%     2.1k  $0.0700 opencode-go
@@ -100,14 +100,14 @@ glm-5.3-flash                   2    754.1k    632.4k   83.9%     9.9k  $0.7600 
 deepseek-v4.1-flash-free        3     3.59M     3.45M   96.3%    11.3k  $0.4500 opencode
                            p50 hit 94.1%
 
-/usage providers
+/usage-insights providers
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 provider                        models  steps  share     prompt     cached     hit  tps p50     wall
 anthropic                            1      1    14%     119.8k        96k   80.1% 1178.6/s    1m14s
 opencode-go                          1      1    14%     410.6k       402k   97.9% 2625.0/s    31.0s
 opencode                             2      5    71%      4.34M      4.09M   94.1% 3000.0/s    58.0s
 
-/usage cache
+/usage-insights cache
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 reuse losses  1 event · 607.6k tokens
   expired    1 · 607.6k
@@ -132,7 +132,7 @@ opencode/glm-5.3-flash                                –        23.9h         1
 recent losses
 15:00:00   opencode/glm-5.3-flash                        −607.6k 23.9h idle · expired
 
-/usage periods
+/usage-insights periods
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 per day · 4 periods · 7 steps · hit 94.1%
 steps   █▃▃▆
@@ -146,7 +146,7 @@ period         steps    sess      prompt     cached     hit       out      cost
 
 total              7       4       4.87M      4.58M     94%     26.6k     $2.70
 
-/usage latency
+/usage-insights latency
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 wall       p50  58.0s     p90  1m28s     p99  1m28s     n 7
 stream     p50  1.2s      p90  2.8s      p99  2.8s
@@ -162,7 +162,7 @@ glm-5.3-flash        2    58.0s    1m01s     1.1s 3000.0/s 4636.4/s  $0.7600
 deepseek-v4.1-f…     3    52.0s    1m28s     1.2s 2642.9/s 5250.0/s  $0.4500
 n < 5 is dimmed: too few samples to compare
 
-/usage sessions
+/usage-insights sessions
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 title                                  steps      prompt     cached     hit       out      cost
 Refactor the recorder                      3       3.37M      3.24M     96%     8.25k     $1.69
@@ -172,7 +172,7 @@ Fix the cache regression                   2      754.1k     632.4k     84%     
 Docs pass                                  2      747.1k       712k     95%      8.4k   $0.2500
   /code/opencode-usage-insights · 2 models
 
-/usage turns
+/usage-insights turns
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 6 turns · newest first
 Refactor the reco…  09:24:20 · opencode/deepseek-v4.1-flash-free · 2 steps · in 10.3k (1.62M), cach…
@@ -182,7 +182,7 @@ Fix the cache reg…  15:00:58 · Δ 23h58m · opencode/glm-5.3-flash · in 72.7
 Docs pass  07:01:28 · opencode/deepseek-v4.1-flash-free · in 26.5k (336.5k), cached 310k, out 6.3k,…
 Docs pass  07:20:31 · Δ 20m00s · opencode-go/deepseek-v4.1-flash · changed · in 8.6k (410.6k), cach…
 
-/usage db
+/usage-insights db
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 /tmp/usage-insights-demo-mFDbHx/usage.db
 0.0 MB + 0.4 MB wal · schema v11
@@ -205,3 +205,8 @@ keep              prunes older than
 
   wipe everything · 7 steps · 3 sessions · cannot be undone
 ```
+
+The `go` view is not part of this database demo: it is live OpenCode Go
+allowance read by the TUI/Desktop client from the host, so it has no rows in
+the demo database. Run `/usage-insights go` in the TUI or open the Desktop panel
+to see it.

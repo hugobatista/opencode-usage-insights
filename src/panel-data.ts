@@ -36,6 +36,18 @@ import type {
 } from "./stats/aggregates"
 import { modelKey } from "./stats/queries"
 import { sanitizeText } from "./text"
+import {
+  DEFAULT_QUOTA_NAME,
+  QUOTA_VIEW,
+  formatCountdown,
+  formatRenewal,
+  formatRenewalCompact,
+  forecastMonthly,
+  quotaBar,
+  quotaStatus,
+  type GoMeter,
+  type QuotaFetch,
+} from "./quota"
 
 /**
  * View models and formatting for the stats panel. Everything here is pure:
@@ -47,7 +59,13 @@ import { sanitizeText } from "./text"
 export const PANEL_NAME = "usage-insights"
 
 export const PANEL_VIEWS = ["overview", "models", "providers", "cache", "periods", "latency", "sessions", "turns", "db"] as const
-export type PanelView = (typeof PANEL_VIEWS)[number]
+/**
+ * The panel catalogue seen by the TUI and the Desktop. `go` is client-side
+ * because the server part cannot reach the host's usage-limits endpoint; the
+ * database-backed views stay in `PANEL_VIEWS`.
+ */
+export const CLIENT_VIEWS = [...PANEL_VIEWS, QUOTA_VIEW] as const
+export type PanelView = (typeof PANEL_VIEWS)[number] | typeof QUOTA_VIEW
 
 export const RANGE_KEYS = ["session", "today", "7d", "30d", "all"] as const
 export type RangeKey = (typeof RANGE_KEYS)[number]
@@ -89,6 +107,20 @@ export function defaultSort(view: PanelView): string {
   return sortKeys(view)[0] ?? ""
 }
 
+/**
+ * The Desktop view menu places Go immediately after Overview, because it is
+ * live host state rather than a database report. The TUI keeps its numeric
+ * key order (9 is db, 0 is go); only the Desktop dropdown uses this order.
+ */
+export function desktopViewOrder(views: readonly PanelView[]): readonly PanelView[] {
+  const go = views.indexOf(QUOTA_VIEW)
+  if (go === -1) return views
+  const withoutGo = views.filter((view) => view !== QUOTA_VIEW)
+  const overview = withoutGo.indexOf("overview")
+  const at = overview === -1 ? 0 : overview + 1
+  return [...withoutGo.slice(0, at), QUOTA_VIEW, ...withoutGo.slice(at)]
+}
+
 export function nextSort(view: PanelView, current: string, step: number): string {
   const keys = sortKeys(view)
   if (keys.length === 0) return current
@@ -98,12 +130,12 @@ export function nextSort(view: PanelView, current: string, step: number): string
 }
 
 /** The views and ranges, as the command and the panel header understand them. */
-export function parseArgs(input: string | undefined): { view?: PanelView; range?: RangeKey } {
+export function parseArgs(input: string | undefined, views: readonly PanelView[] = CLIENT_VIEWS): { view?: PanelView; range?: RangeKey } {
   const parsed: { view?: PanelView; range?: RangeKey } = {}
   for (const token of (input ?? "").split(/\s+/)) {
     const value = token.trim().toLowerCase()
     if (value === "") continue
-    if ((PANEL_VIEWS as readonly string[]).includes(value)) parsed.view = value as PanelView
+    if ((views as readonly string[]).includes(value)) parsed.view = value as PanelView
     else if ((RANGE_KEYS as readonly string[]).includes(value)) parsed.range = value as RangeKey
   }
   return parsed
@@ -180,10 +212,13 @@ export const DEFAULT_SETTINGS: PanelSettings = {
 }
 
 /** Merge persisted state with the defaults, dropping anything unrecognized. */
-export function sanitizeSettings(raw: Partial<PanelSettings> | undefined): PanelSettings {
+export function sanitizeSettings(
+  raw: Partial<PanelSettings> | undefined,
+  views: readonly PanelView[] = CLIENT_VIEWS,
+): PanelSettings {
   const settings = { ...DEFAULT_SETTINGS, ...(raw ?? {}) }
   return {
-    view: (PANEL_VIEWS as readonly string[]).includes(settings.view) ? settings.view : DEFAULT_SETTINGS.view,
+    view: (views as readonly string[]).includes(settings.view) ? settings.view : DEFAULT_SETTINGS.view,
     range: (RANGE_KEYS as readonly string[]).includes(settings.range) ? settings.range : DEFAULT_SETTINGS.range,
     sort: typeof settings.sort === "string" ? settings.sort : DEFAULT_SETTINGS.sort,
     sortDesc: settings.sortDesc === true,
@@ -399,23 +434,25 @@ export function usageBuckets(usage: {
  * clearly; on a narrow panel the names shorten instead of wrapping, and the
  * active view always keeps its full name.
  */
-export function viewBar(view: PanelView, width = 200): PanelLine {
-  // Nine views, nine digits: `0` is free for a tenth.
+export function viewBar(view: PanelView, width = 200, views: readonly PanelView[] = CLIENT_VIEWS): PanelLine {
+  // Ten client views, ten digits: `0` is the tenth.
   const key = (index: number) => String((index + 1) % 10)
-  const full = PANEL_VIEWS.map((name, index) => (name === view ? `[${key(index)} ${name}]` : `${key(index)} ${name}`))
-  const candidates = [full, PANEL_VIEWS.map((name, index) => (name === view ? `[${key(index)} ${name}]` : `${key(index)} ${name.slice(0, 3)}`))]
+  const full = views.map((name, index) => (name === view ? `[${key(index)} ${name}]` : `${key(index)} ${name}`))
+  const candidates = [full, views.map((name, index) => (name === view ? `[${key(index)} ${name}]` : `${key(index)} ${name.slice(0, 3)}`))]
   for (const parts of candidates) {
     const text = parts.join("  ")
     if (text.length <= width) return { text, tone: "muted" }
   }
-  return { text: `[${PANEL_VIEWS.indexOf(view) + 1} ${view}] · 1-9 or [ ] to switch`, tone: "muted" }
+  const index = views.indexOf(view)
+  return { text: `[${index === -1 ? "?" : key(index)} ${view}] · 1-9 0 or [ ] to switch`, tone: "muted" }
 }
 
 export function keysFor(of: PanelView): string {
-  if (of === "db") return "↑↓ pick a retention · enter prune · the last row wipes · e backfill · v vacuum · r refresh · 1-9 view · ? help"
-  if (of === "periods") return "↑↓ move · enter drill · b bucket · t range · m/p filter · x clear · 1-9 view · ? help"
-  if (of === "turns") return "↑↓ move · a scope · t range · m/p filter · x clear · 1-9 view · ? help"
-  return "↑↓ move · enter drill · s sort · t range · m/p filter · x clear · 1-9 view · ? help"
+  if (of === QUOTA_VIEW) return "r refresh · t range · 0 view · ? help · the quotas come from OpenCode Go"
+  if (of === "db") return "↑↓ pick a retention · enter prune · the last row wipes · e backfill · v vacuum · r refresh · 1-9 0 view · ? help"
+  if (of === "periods") return "↑↓ move · enter drill · b bucket · t range · m/p filter · x clear · 1-9 0 view · ? help"
+  if (of === "turns") return "↑↓ move · a scope · t range · m/p filter · x clear · 1-9 0 view · ? help"
+  return "↑↓ move · enter drill · s sort · t range · m/p filter · x clear · 1-9 0 view · ? help"
 }
 
 export function filterSummary(filters: { modelID?: string | undefined; providerID?: string | undefined }): string | undefined {
@@ -434,7 +471,7 @@ export function helpLines(width: number): PanelLine[] {
   const lines: PanelLine[] = [
     { text: "keys", tone: HEADER_TONE },
     { text: "  ↑ ↓ j k      move the cursor · enter drills in · backspace goes back" },
-    { text: "  1-9 [ ]      choose a view · cycle views (9 is db)" },
+    { text: "  1-9 0 [ ]    choose a view · cycle views (9 is db, 0 is go)" },
     { text: "  t shift+t    previous / next range" },
     { text: "  s shift+s    cycle sort column · reverse" },
     { text: "  b            periods bucket: day → week → month" },
@@ -443,6 +480,13 @@ export function helpLines(width: number): PanelLine[] {
     { text: "  r            re-read the database · f full screen · escape close" },
     { text: "  e            db: backfill list-price estimates for the $0 steps" },
     { text: "" },
+    { text: "go quota · the host's OpenCode Go allowance", tone: HEADER_TONE },
+    { text: "  rolling      the 5-hour window · weekly · monthly" },
+    { text: "  forecast     the monthly percentage at its reset, from the" },
+    { text: "               cycle's average pace (not a sample history)" },
+    { text: "  renews       the monthly reset reported by the host" },
+    { text: "  the plugin reads the host's local usage-limits endpoint;" },
+    { text: "  it never reads your API key and never talks to the Console." },
     { text: "numbers · the same buckets as the live line", tone: HEADER_TONE },
     { text: "  prompt    everything the provider saw: cached + fresh + writes" },
     { text: "  in        the uncached part: fresh input + cache writes" },
@@ -476,6 +520,131 @@ export function helpLines(width: number): PanelLine[] {
     { text: "  local time · SQLite in the OpenCode state directory" },
   ]
   return lines.map((line) => ({ ...line, text: truncate(line.text, width) }))
+}
+
+// ---------------------------------------------------------------------------
+// OpenCode Go quota
+// ---------------------------------------------------------------------------
+
+function quotaMeterLine(label: string, meter: GoMeter, now: number): PanelLine {
+  const state = meter.limited || meter.percent >= 100 ? "rate-limited" : `${Math.round(meter.percent)}% used`
+  const countdown = formatCountdown(meter.resetsAt, now)
+  return {
+    text: `  ${padCell(label, 9)}${quotaBar(meter.percent)}  ${state} · ${countdown === "due" ? "resets due" : `resets in ${countdown}`}`,
+    tone: meter.limited || meter.percent >= 100 ? "warning" : "base",
+  }
+}
+
+/** The full `go` view: the three meters, the monthly forecast and renewal. */
+export function goQuotaLines(
+  state: QuotaFetch | undefined,
+  options: { now: number; width: number; name?: string | undefined; loading?: boolean | undefined; error?: string | undefined },
+): PanelLine[] {
+  const { now, width, loading, error } = options
+  const name = options.name?.trim() || DEFAULT_QUOTA_NAME
+  const lines: PanelLine[] = []
+  const push = (text: string, tone: PanelTone = "base"): void => {
+    lines.push({ text, tone })
+  }
+
+  if (state === undefined) {
+    if (error !== undefined && error !== "") push(`Go quota unavailable: ${error}`, "warning")
+    else if (loading === true) push("reading OpenCode Go quota…", "muted")
+    else push("OpenCode Go quota is unavailable", "muted")
+    return lines.map((line) => ({ ...line, text: truncate(line.text, width) }))
+  }
+
+  if (state.kind === "none") {
+    push(name, "accent")
+    push(
+      state.reason === "console"
+        ? "Connect OpenCode Console with /connect to see your Go allowance."
+        : "This workspace has no active OpenCode Go subscription.",
+      "muted",
+    )
+    return lines.map((line) => ({ ...line, text: truncate(line.text, width) }))
+  }
+
+  const quota = state.quota
+  const workspace = quota.workspace?.name ?? quota.workspace?.id ?? "workspace"
+  const status = quotaStatus(quota)
+  const forecast = forecastMonthly(quota.monthly, now)
+
+  push(`${name} · ${workspace}`, "accent")
+  push(`status    ${status}`, status === "active" ? "base" : "warning")
+  // The three meters keep their own line; the helper carries the tone.
+  lines.push(quotaMeterLine("rolling", quota.rolling, now))
+  lines.push(quotaMeterLine("weekly", quota.weekly, now))
+  lines.push(quotaMeterLine("monthly", quota.monthly, now))
+  push("")
+
+  if (forecast.reached || quota.monthly.limited) {
+    push(`forecast  monthly limit reached · renews ${formatRenewal(quota.monthly.resetsAt)}`, "warning")
+  } else if (now >= forecast.endAt) {
+    push("forecast  monthly reset due · refresh", "warning")
+  } else if (!forecast.available) {
+    push("forecast  too early in the cycle to project a monthly pace", "muted")
+  } else if (quota.monthly.percent === 0) {
+    push("forecast  no monthly usage yet this cycle", "muted")
+  } else if (forecast.willExhaust && forecast.exhaustAt !== undefined) {
+    push(
+      `forecast  limit before renewal ~${formatRenewal(forecast.exhaustAt)} · ${formatDuration(
+        forecast.exhaustAt - now,
+      )} from now · ${forecast.ratePerDay.toFixed(1)}%/day`,
+      "warning",
+    )
+  } else {
+    const projected = Math.min(999, Math.round(forecast.projectedPercent))
+    const headroom = Math.max(0, Math.round(100 - forecast.projectedPercent))
+    push(`forecast  ~${projected}% at reset · ${headroom}% headroom · ${forecast.ratePerDay.toFixed(1)}%/day`)
+  }
+
+  const renewal = formatRenewal(quota.monthly.resetsAt)
+  const countdown = formatCountdown(quota.monthly.resetsAt, now)
+  push(`renews    ${renewal} · ${countdown === "due" ? "renewal due" : `in ${countdown}`}`, "muted")
+  if (quota.workspace?.usageURL !== undefined) push(`console   ${quota.workspace.usageURL}`, "muted")
+  const age = Math.max(0, now - quota.observedAt)
+  push(`updated   ${age < 1_000 ? "just now" : `${formatDuration(age)} ago`}`, "muted")
+  if (loading === true) push("refreshing…", "muted")
+  if (error !== undefined && error !== "") push(`quota refresh failed: ${error}`, "warning")
+
+  return lines.map((line) => ({ ...line, text: truncate(line.text, width) }))
+}
+
+/** The compact block the TUI sidebar and Desktop Turns panel show before the session summary. */
+export function goSidebarLines(
+  state: QuotaFetch | undefined,
+  now: number,
+  width: number,
+  name = DEFAULT_QUOTA_NAME,
+): PanelLine[] {
+  if (state?.kind !== "ok" || width <= 0) return []
+  const quota = state.quota
+  const status = quotaStatus(quota)
+  const forecast = forecastMonthly(quota.monthly, now)
+  const base = `5h ${Math.round(quota.rolling.percent)}% · week ${Math.round(
+    quota.weekly.percent,
+  )}% · month ${Math.round(quota.monthly.percent)}%`
+  const baseTone: PanelTone = status !== "active" || quota.monthly.percent >= 80 ? "warning" : "base"
+  let forecastText = "forecast too early"
+  let forecastTone: PanelTone = "muted"
+  if (forecast.reached || quota.monthly.limited) {
+    forecastText = "monthly limit reached"
+    forecastTone = "warning"
+  } else if (forecast.willExhaust) {
+    forecastText = "limit before renewal"
+    forecastTone = "warning"
+  } else if (forecast.available && quota.monthly.percent > 0) {
+    forecastText = `forecast ~${Math.min(999, Math.round(forecast.projectedPercent))}% at reset`
+  } else if (forecast.available && quota.monthly.percent === 0) {
+    forecastText = "forecast no usage yet"
+  }
+  return [
+    { text: truncate(name, width), tone: "accent" },
+    { text: truncate(base, width), tone: baseTone },
+    { text: truncate(forecastText, width), tone: forecastTone },
+    { text: truncate(`renews ${formatRenewalCompact(quota.monthly.resetsAt)}`, width), tone: "muted" },
+  ]
 }
 
 // ---------------------------------------------------------------------------

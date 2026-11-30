@@ -33,6 +33,26 @@ afterAll(() => {
 
 const MODEL = { providerID: "opencode", id: "deepseek-v4.1-flash-free" }
 
+const MINUTE = 60_000
+const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
+
+/** A host usage-limits payload shaped like `/api/experimental/usage/limits`. */
+function quotaFixture(now = Date.now()) {
+  return {
+    location: { directory: "/project" },
+    data: {
+      workspace: { id: "wrk_test", name: "Default", usageURL: "https://opencode.ai/console/wrk_test/activity/overview" },
+      go: {
+        rolling: { percent: 2, limited: false, resetsAt: now + 5 * HOUR },
+        weekly: { percent: 9, limited: false, resetsAt: now + 6 * DAY },
+        monthly: { percent: 40, limited: false, resetsAt: now + 14 * DAY },
+      },
+      budgets: [],
+    },
+  }
+}
+
 function turn(messageID: string, overrides: { model?: RuntimeModel; tokens?: RuntimeTokens; cost?: number; completedAt?: number } = {}): RuntimeMessage[] {
   return [
     { id: `prt_${messageID}`, type: "user", time: { created: at(200) } },
@@ -379,13 +399,13 @@ describe("stats command", () => {
     expect(command).toBeDefined()
     expect(command.bind).toBe(false)
     expect(command.palette).toBe(true)
-    expect(command.slash).toEqual({ name: "usage", aliases: ["insights"], arguments: true })
+    expect(command.slash).toEqual({ name: "usage-insights", aliases: ["insights"], arguments: true })
   })
 
-  test("registers its layer as global so /usage is reachable", () => {
+  test("registers its layer as global so /usage-insights is reachable", () => {
     // Without `mode: "global"` the host pins the layer to the default `base`
     // input mode, where its slash and palette commands are never reachable:
-    // `/usage` was invisible in the prompt completion and the command palette.
+    // `/usage-insights` was invisible in the prompt completion and the command palette.
     const harness = init({ sessions: [session({ id: "ses_command_mode" })] })
     expect(harness.layers).toHaveLength(1)
     expect(harness.layers[0]?.mode).toBe("global")
@@ -402,7 +422,23 @@ describe("stats command", () => {
     expect(harness.toasts).toHaveLength(0)
   })
 
-  test("toggles the panel closed when /usage runs again with no arguments", () => {
+  test("opens the live Go view and keeps /usage free for the host", () => {
+    const harness = init({ sessions: [session({ id: "ses_command_go" })], quota: quotaFixture() })
+    const command = harness.command("usage-insights.stats")!
+    expect(command.slash?.name).not.toBe("usage")
+    command.run("go")
+    expect(harness.state().view).toBe("go")
+  })
+
+  test("does not offer or read the Go view when quota is off", async () => {
+    const harness = init({ sessions: [session({ id: "ses_quota_off" })], options: { quota: "off" } })
+    harness.command("usage-insights.stats")!.run("go")
+    expect(harness.state().view).toBe("overview")
+    await harness.settle()
+    expect(harness.quotaCalls()).toHaveLength(0)
+  })
+
+  test("toggles the panel closed when /usage-insights runs again with no arguments", () => {
     const harness = init({ sessions: [session({ id: "ses_command_toggle" })] })
     const command = harness.command("usage-insights.stats")!
     command.run(undefined)
@@ -410,7 +446,7 @@ describe("stats command", () => {
     expect(harness.opened).toEqual([PANEL_NAME])
     // A slash command declared with `arguments: true` receives its raw input,
     // command token included.
-    command.run("/usage")
+    command.run("/usage-insights")
     expect(harness.panel()).toBeUndefined()
     // Running it again reopens the panel.
     command.run(undefined)
@@ -420,10 +456,10 @@ describe("stats command", () => {
   test("arguments keep the panel open", () => {
     const harness = init({ sessions: [session({ id: "ses_command_keep" })] })
     const command = harness.command("usage-insights.stats")!
-    command.run("/usage models")
-    command.run("/usage cache 7d")
+    command.run("/usage-insights models")
+    command.run("/usage-insights cache 7d")
     // Unknown tokens are ignored, not treated as "close".
-    command.run("/usage bogus")
+    command.run("/usage-insights bogus")
     expect(harness.panel()?.name).toBe(PANEL_NAME)
     expect(harness.state()).toEqual({ view: "cache", range: "7d" })
   })
@@ -439,7 +475,7 @@ describe("stats command", () => {
   test("explains itself when no session is open", () => {
     const harness = init({ sessions: [session({ id: "ses_command_none" })], panelOpens: false })
     harness.command("usage-insights.stats")!.run(undefined)
-    expect(harness.toasts).toEqual([{ message: "Open a session first, then run /usage", variant: "warning" }])
+    expect(harness.toasts).toEqual([{ message: "Open a session first, then run /usage-insights", variant: "warning" }])
   })
 })
 
@@ -692,6 +728,44 @@ describe("rendering", () => {
       expect(frame).toContain("cached")
       expect(frame).toContain("[1 overview]")
       expect(frame).toContain("? help")
+    } finally {
+      await setup.dispose()
+    }
+  })
+
+  test("draws the Go forecast and renewal in the panel", async () => {
+    const harness = init({ sessions: [session({ id: "ses_render_go" })], quota: quotaFixture() })
+    harness.command("usage-insights.stats")!.run("go")
+    const claim = harness.claim("session.panel")!
+    const input = { name: PANEL_NAME, sessionID: "ses_render_go", width: 110, presentation: "panel", focused: false }
+    const setup = await testRender(() => claim.render(input as never) as never, { width: 120, height: 30 })
+    try {
+      await setup.renderOnce()
+      await harness.settle()
+      await setup.renderOnce()
+      const text = treeText(setup)
+      expect(text).toContain("OpenCode Go")
+      expect(text).toContain("40% used")
+      expect(text).toContain("forecast")
+      expect(text).toContain("renews")
+      expect(text).toContain("[0 go]")
+    } finally {
+      await setup.dispose()
+    }
+  })
+
+  test("shows the Go forecast in the sidebar", async () => {
+    const harness = init({ sessions: [session({ id: "ses_sidebar_go" })], quota: quotaFixture() })
+    const claim = harness.claim("sidebar.content")!
+    const setup = await testRender(() => claim.render({ sessionID: "ses_sidebar_go" } as never) as never, { width: 50, height: 20 })
+    try {
+      await setup.renderOnce()
+      await harness.settle()
+      await setup.renderOnce()
+      const text = treeText(setup)
+      expect(text).toContain("OpenCode Go")
+      expect(text).toContain("5h 2% · week 9% · month 40%")
+      expect(text).toContain("renews")
     } finally {
       await setup.dispose()
     }
@@ -1040,7 +1114,7 @@ describe("history", () => {
     expect(claim.render({ sessionID: "ses_history_off" } as never)).toBeNull()
   })
 
-  test("the /usage turns view renders the per-prompt history", async () => {
+  test("the /usage-insights turns view renders the per-prompt history", async () => {
     seedHistory()
     const harness = init({ sessions: [session({ id: "ses_history" })] })
     const claim = harness.claim("session.panel")!

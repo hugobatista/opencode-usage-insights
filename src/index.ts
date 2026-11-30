@@ -48,6 +48,13 @@ export type Options = {
   labels?: Partial<LineLabels> | undefined
   /** How the turn segment counts prompt usage. */
   turnTotals?: TurnTotalsView | undefined
+  /**
+   * Client-side OpenCode Go allowance view. `off` hides the `go` view and the
+   * TUI sidebar forecast and makes no usage-limits request.
+   */
+  quota?: "auto" | "off" | undefined
+  /** Full subscription label shown in the go view and sidebar (default: provider name or OpenCode Go). */
+  quotaName?: string | undefined
 }
 
 /** How long a loaded catalog is trusted before a background refresh. */

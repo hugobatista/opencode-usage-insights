@@ -8,4 +8,6 @@ test("the desktop panels use their product names", () => {
   expect(en["panel.scope"]).toBe("Scope")
   expect(en["panel.granularity"]).toBe("Granularity")
   expect(en["panel.wipe"]).toBe("Wipe all history")
+  expect(en["view.go"]).toBe("OpenCode Go")
+  expect(en["panel.go.open"]).toBe("Open usage page")
 })

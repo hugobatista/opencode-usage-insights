@@ -110,7 +110,7 @@ const PanelLineSchema = {
 const PanelSettingsSchema = {
   type: "object",
   properties: {
-    view: { type: "string", enum: ["overview", "models", "providers", "cache", "periods", "latency", "sessions", "turns", "db"] },
+    view: { type: "string", enum: ["overview", "models", "providers", "cache", "periods", "latency", "sessions", "turns", "db", "go"] },
     range: { type: "string", enum: ["session", "today", "7d", "30d", "all"] },
     sort: { type: "string", maxLength: 40 },
     sortDesc: { type: "boolean" },

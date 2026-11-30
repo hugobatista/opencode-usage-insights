@@ -172,3 +172,232 @@ button[data-component="oui-header-badge"]:focus-visible {
 .oui-tone-muted { color: var(--v2-text-text-muted); }
 .oui-tone-warning { color: var(--v2-state-fg-warning); }
 .oui-tone-accent { color: var(--v2-text-text-accent); }
+
+/* OpenCode Go: current meters and the monthly forecast. The bars are plain
+   DOM so they follow light/dark themes without a chart dependency. */
+
+[data-slot="oui-go"] {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 12px 18px;
+  color: var(--v2-text-text-base);
+}
+
+[data-slot="oui-go-header"] {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+[data-slot="oui-go-title-row"] {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+[data-slot="oui-go-title"] {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  letter-spacing: -0.04px;
+}
+
+[data-slot="oui-go-workspace"] {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--v2-text-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-slot="oui-go-status"] {
+  flex: none;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  color: var(--v2-text-text-muted);
+  background: var(--v2-background-bg-layer-01);
+}
+
+[data-slot="oui-go-status"][data-warning="true"] {
+  color: var(--v2-state-fg-warning);
+}
+
+[data-slot="oui-go-meters"] {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+[data-slot="oui-go-meter"] {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+[data-slot="oui-go-meter-head"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+[data-slot="oui-go-meter-label"] {
+  font-weight: 530;
+}
+
+[data-slot="oui-go-meter-value"] {
+  color: var(--v2-text-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+[data-slot="oui-go-track"] {
+  position: relative;
+  height: 10px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--v2-background-bg-layer-01);
+}
+
+[data-slot="oui-go-fill"] {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--v2-text-text-accent);
+  transition: width 180ms ease;
+}
+
+[data-slot="oui-go-track"][data-reached="true"] [data-slot="oui-go-fill"] {
+  background: var(--v2-state-fg-danger);
+}
+
+[data-slot="oui-go-projection"] {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--v2-state-fg-warning) 0 4px,
+    transparent 4px 8px
+  );
+  opacity: 0.55;
+  transition: left 180ms ease, width 180ms ease;
+}
+
+[data-slot="oui-go-projection"][data-over="true"] {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--v2-state-fg-danger) 0 4px,
+    transparent 4px 8px
+  );
+  opacity: 0.62;
+}
+
+[data-slot="oui-go-limit"] {
+  position: absolute;
+  top: -2px;
+  right: 0;
+  bottom: -2px;
+  width: 1.5px;
+  background: var(--v2-text-text-muted);
+  opacity: 0.7;
+}
+
+[data-slot="oui-go-forecast"] {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px;
+  border: 0.5px solid var(--v2-border-border-base);
+  border-radius: 8px;
+  background: var(--v2-background-bg-layer-01);
+}
+
+[data-slot="oui-go-forecast-head"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+[data-slot="oui-go-forecast-title"] {
+  font-weight: 600;
+}
+
+[data-slot="oui-go-forecast-value"] {
+  color: var(--v2-text-text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+[data-slot="oui-go-forecast-value"][data-warning="true"] {
+  color: var(--v2-state-fg-warning);
+}
+
+[data-slot="oui-go-legend"] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--v2-text-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+[data-slot="oui-go-renewal"] {
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-slot="oui-go-note"] {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--v2-text-text-muted);
+}
+
+[data-slot="oui-go-footer"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+[data-slot="oui-go-updated"] {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--v2-text-text-muted);
+}
+
+[data-slot="oui-go-updated"][data-warning="true"] {
+  color: var(--v2-state-fg-warning);
+}
+
+[data-slot="oui-go-empty"] {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+[data-slot="oui-go-empty-title"] {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+}
+
+[data-slot="oui-go-empty-body"] {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--v2-text-text-muted);
+}

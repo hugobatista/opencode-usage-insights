@@ -148,7 +148,9 @@ Each `ModelInfo` carries the prices in `cost: ModelCost[]`, with
 
 The plugin deliberately does **not** read `~/.cache/opencode/models.json`, does
 **not** use `opencode models` for prices (that command lists model IDs only),
-and makes no network call of its own.
+and makes no external network call of its own. The `go` view's local read of
+the host's usage-limits endpoint is the only host API call; it never reaches the
+Console.
 
 The server loads the list without blocking the recorder, refreshes it on
 `model.updated` and on a coarse TTL, and keeps the previous table when a refresh
@@ -257,11 +259,71 @@ deduplicates compaction rows an older recorder inserted on every delivery
 before the index is created, so the event count and any cost read from the
 table stay honest.
 
+## OpenCode Go allowance
+
+The `go` view is the one panel view that does not read SQLite. The host publishes
+the Go allowance at `GET /api/experimental/usage/limits` and exposes the same
+call to clients as `client.experimental.usage.limits()`. The plugin reads it
+from the TUI and the Desktop; the server part's plugin context does not expose
+that endpoint, so a server-rendered view would have no data. A caller that asks
+the RPC for `go` gets an explanatory line instead of a table.
+
+The payload has one meter per window:
+
+```json
+{
+  "go": {
+    "rolling": { "percent": 2, "limited": false, "resetsAt": 1796067785000 },
+    "weekly": { "percent": 9, "limited": false, "resetsAt": 1796601600000 },
+    "monthly": { "percent": 40, "limited": false, "resetsAt": 1797285964000 }
+  }
+}
+```
+
+`percent` is a whole number, `limited` is Go refusing requests, and `resetsAt`
+is the window's reset. The monthly reset is also the paid-period renewal; the UI
+calls it `renews` and prints the exact local date and time. The payload carries
+neither a cycle start nor a plan type: Go, Go Plus and Go Teams share the same
+meters. The UI therefore shows `quotaName` when configured, else the host
+provider name, else the full `OpenCode Go`; a Go Plus/Teams user can set
+`quotaName` to their plan name. The compact blocks show that name before the
+numbers.
+
+The payload carries no cycle start, so the forecast infers it as one calendar
+month before the reset:
+
+```text
+start     = previousCycleStart(monthly.resetsAt)
+elapsed   = now - start
+rate      = percent / elapsedDays
+projected = percent + rate * remainingDays
+exhaustAt = now + (100 - percent) / rate
+```
+
+The projection is shown only after 30 minutes of the cycle, and only when the
+percent is a useful signal; a fresh cycle reads `too early to project`. A
+limited or 100% meter reads `monthly limit reached` instead of a projection.
+There is deliberately no sample history: the host exposes one current value, so
+a line chart would imply observations the plugin never took. The Desktop draws
+current-versus-forecast bars from this single sample. If a real trend chart is
+ever wanted, the clients must record quota samples first.
+
+OpenCode 2.4 also has its own **Usage** dialog: Desktop's **View usage** lists
+the Go meters and Console budgets; the TUI `/usage` lists Console budgets and
+per-model remaining. The plugin does not duplicate the Console budget section;
+it adds the forecast, the exact renewal, the TUI sidebar block, the Desktop
+Turns block and the panel chart. The
+plugin's command is `/usage-insights` (alias `/insights`) so the host keeps
+`/usage`.
+
 ## Privacy and security
 
-The plugin is local by construction: no network client, no subprocess, no
-credentials, no telemetry. Everything it records stays in the SQLite file in the
-user's own state directory.
+The plugin is local by construction: no external network client, no
+subprocess, no credentials, no telemetry. Everything it records stays in the
+SQLite file in the user's own state directory. The one extra call is local: the
+`go` view asks the OpenCode server for the allowance the host already fetched
+from the OpenCode Console. The plugin never sees the Console API key and never
+contacts the Console itself; `quota: "off"` stops that read.
 
 **What is stored.** Per step: timings, token counts, charged cost and the
 list-price estimate when the host reported `$0`, the provider/model/variant it
@@ -278,6 +340,9 @@ arguments, no file contents, no environment variables.
 - **Private files.** The database directory is created `0700` and the file
   `0600` (POSIX), re-applied on every open; on Windows the file inherits the
   user profile's ACL.
+- **The Go allowance is read, not stored.** The `go` view keeps the meters and
+  the inferred forecast in memory only. No workspace id, usage URL or quota
+  sample is written to the database or sent over the plugin RPC.
 - **A read-only reader.** The worker opens the database read-only, so panel and
   history queries can never write, migrate or take the recorder's lock. Prune,
   wipe and compact open a short-lived writer inside the worker with a 250 ms

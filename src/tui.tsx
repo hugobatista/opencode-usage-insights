@@ -2,13 +2,25 @@
 import { Plugin } from "@opencode/plugin/tui"
 import type { Context } from "@opencode/plugin/tui/context"
 import { StyledText, fg, type ColorInput } from "@opentui/core"
-import { Show, createEffect, createMemo, createRenderEffect, createSignal } from "solid-js"
+import { Show, createEffect, createMemo, createRenderEffect, createSignal, onCleanup } from "solid-js"
 import { computeTurn, type LineFields, type LineLabels, type TurnStats, type TurnTotalsView } from "./core"
 import { clampTurnsLimit } from "./limits"
 import { lineParts, lineText, sessionTotals, toTranscriptTail, type LinePart, type RuntimeMessage, type RuntimeSessionInfo } from "./line"
-import { DEFAULT_SETTINGS, PANEL_NAME, parseArgs, sanitizeSettings, type PanelSettings, type PanelView, type RangeKey } from "./panel-data"
+import {
+  CLIENT_VIEWS,
+  DEFAULT_SETTINGS,
+  PANEL_NAME,
+  PANEL_VIEWS,
+  parseArgs,
+  sanitizeSettings,
+  type PanelSettings,
+  type PanelView,
+  type RangeKey,
+} from "./panel-data"
 import { Panel } from "./panel"
 import { costOf, priceTable, type PriceFn, type PriceTable } from "./pricing"
+import { fetchGoQuota } from "./quota-client"
+import { QUOTA_POLL_MS, quotaNameOf, type QuotaFetch, type QuotaResource } from "./quota"
 import { usageApi } from "./rpc-client"
 import { TurnsSidebar } from "./sidebar"
 
@@ -18,8 +30,10 @@ import { TurnsSidebar } from "./sidebar"
  * - `session.composer.top`: one telemetry line after every turn with the end
  *   time, the delta since the previous prompt, the provider and model that ran
  *   it, turn and session token totals, and cache warnings.
- * - `session.panel` + the `/stats` slash command: the statistics panel over
- *   the database written by the server entry.
+ * - `session.panel` + the `/usage-insights` slash command: the statistics
+ *   panel over the database written by the server entry. Its `go` view reads
+ *   the host's live OpenCode Go allowance; the sidebar carries the compact
+ *   forecast.
  *
  * The line is computed from the host's transcript alone; the panel, the
  * sidebar history and the stored list estimate come from the server's usage
@@ -55,8 +69,15 @@ export type Options = {
   /** How many turns the sidebar history shows (default 8, clamped to 1–50). */
   sidebarTurns?: number | undefined
   /**
-   * Show the `/usage` statistics panel and its command (default true).
-   * `false` keeps the live line and the sidebar history.
+   * Read the host's OpenCode Go allowance and show the `go` view and the
+   * sidebar forecast. `off` makes no usage-limits request at all.
+   */
+  quota?: "auto" | "off" | undefined
+  /** Full subscription label; defaults to the host provider name or OpenCode Go. */
+  quotaName?: string | undefined
+  /**
+   * Show the `/usage-insights` statistics panel and its command (default
+   * true). `false` keeps the live line and the sidebar history.
    */
   panel?: boolean | undefined
 }
@@ -89,8 +110,80 @@ export default Plugin.define({
     if (options.enabled === false) return
     const panelEnabled = options.panel !== false
     const pricing = options.pricing !== "off"
+    const quotaEnabled = options.quota !== "off"
+    const quotaActive = quotaEnabled && (options.sidebar !== false || panelEnabled)
+    const views: readonly PanelView[] = quotaEnabled ? CLIENT_VIEWS : PANEL_VIEWS
+
+    function providerName(): string | undefined {
+      try {
+        const providers = ctx.data.location?.provider?.list(ctx.location)
+        return providers?.find((provider) => provider.id === "opencode-go")?.name
+      } catch {
+        return undefined
+      }
+    }
+
+    const quotaName = quotaNameOf(options.quotaName, providerName())
     const PRICE_TTL_MS = 5 * 60 * 1000
     let priceCache: { table: PriceTable; at: number } | undefined
+
+    function errorMessage(cause: unknown): string {
+      if (cause instanceof Error) return cause.message
+      if (cause !== null && typeof cause === "object" && "message" in cause) {
+        return String((cause as { message: unknown }).message)
+      }
+      return "the usage limits request failed"
+    }
+
+    /**
+     * One quota resource for the sidebar and the panel. The host already
+     * fetched the Go meters from the Console; this only reads the local
+     * usage-limits endpoint. A missing endpoint or a signed-out workspace
+     * degrades to an explanatory line, never to a failed plugin.
+     */
+    const [quotaState, setQuotaState] = createSignal<QuotaFetch | undefined>(undefined)
+    const [quotaLoading, setQuotaLoading] = createSignal(quotaActive)
+    const [quotaError, setQuotaError] = createSignal<string | undefined>(undefined)
+    const [quotaTick, setQuotaTick] = createSignal(0)
+    let quotaGeneration = 0
+    const refreshQuota = (): void => {
+      if (quotaActive) setQuotaTick((value) => value + 1)
+    }
+
+    createEffect(() => {
+      if (!quotaActive) return
+      quotaTick()
+      const generation = ++quotaGeneration
+      const controller = new AbortController()
+      onCleanup(() => controller.abort())
+      setQuotaLoading(true)
+      void fetchGoQuota(ctx.client, ctx.location, controller.signal)
+        .then((result) => {
+          if (generation !== quotaGeneration) return
+          setQuotaState(result)
+          setQuotaError(undefined)
+        })
+        .catch((cause: unknown) => {
+          if (generation !== quotaGeneration) return
+          setQuotaError(errorMessage(cause))
+        })
+        .finally(() => {
+          if (generation === quotaGeneration) setQuotaLoading(false)
+        })
+    })
+
+    createEffect(() => {
+      if (!quotaActive) return
+      const timer = setInterval(() => setQuotaTick((value) => value + 1), QUOTA_POLL_MS)
+      onCleanup(() => clearInterval(timer))
+    })
+
+    const quotaResource: QuotaResource = {
+      state: quotaState,
+      loading: quotaLoading,
+      error: quotaError,
+      refresh: refreshQuota,
+    }
 
     /**
      * The catalog prices the live line prices steps with. The host publishes
@@ -289,6 +382,9 @@ export default Plugin.define({
                 settings={settings}
                 update={patchSettings}
                 maintenance={options.maintenance !== false}
+                views={views}
+                quota={quotaResource}
+                quotaName={quotaName}
               />
             ) : null,
         })
@@ -302,22 +398,24 @@ export default Plugin.define({
             sessionID={input.sessionID}
             ctx={ctx}
             deps={{ refresh, limit: clampTurnsLimit(options.sidebarTurns ?? 8) }}
+            quota={quotaEnabled ? quotaState : undefined}
+            quotaName={quotaName}
           />
         ),
     })
 
     /**
-     * `/usage` toggles the panel. With no argument tokens it closes a panel it
-     * opened, so the same command both shows and hides it and the user never
-     * has to leave the session to get rid of it. Any argument — even an
+     * `/usage-insights` toggles the panel. With no argument tokens it closes a
+     * panel it opened, so the same command both shows and hides it and the user
+     * never has to leave the session to get rid of it. Any argument — even an
      * unknown token, which `parseArgs` ignores — keeps the panel open.
      *
      * A slash command declared with `arguments: true` receives its raw input,
-     * which still carries the `/usage` (or `/insights`) token itself, so the
-     * command tokens are dropped before deciding.
+     * which still carries the `/usage-insights` (or `/insights`) token itself,
+     * so the command tokens are dropped before deciding.
      */
     function open(input?: string): boolean {
-      const parsed = parseArgs(input)
+      const parsed = parseArgs(input, views)
       if (parsed.view !== undefined || parsed.range !== undefined) {
         patchSettings((draft) => {
           if (parsed.view !== undefined) draft.view = parsed.view
@@ -343,7 +441,7 @@ export default Plugin.define({
         //
         // `mode: "global"` is required: without it the layer is pinned to the
         // default `base` input mode, and the host only exposes a layer's palette
-        // and slash commands while that mode is active — so `/usage` was
+        // and slash commands while that mode is active — so `/usage-insights` was
         // invisible in the prompt completion and the command palette.
         return {
           mode: "global",
@@ -355,10 +453,10 @@ export default Plugin.define({
               group: "Usage insights",
               bind: false,
               palette: true,
-              slash: { name: "usage", aliases: ["insights"], arguments: true },
+              slash: { name: "usage-insights", aliases: ["insights"], arguments: true },
               run: (input?: string) => {
                 if (!open(input)) {
-                  ctx.ui.toast.show({ message: "Open a session first, then run /usage", variant: "warning" })
+                  ctx.ui.toast.show({ message: "Open a session first, then run /usage-insights", variant: "warning" })
                 }
               },
             },
@@ -409,7 +507,7 @@ export default Plugin.define({
     }
     __test.open = open
     __test.state = () => {
-      const current = sanitizeSettings(settings)
+      const current = sanitizeSettings(settings, views)
       return { view: current.view, range: current.range }
     }
 

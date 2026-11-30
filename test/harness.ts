@@ -97,6 +97,10 @@ export type HarnessConfig = {
   panelOpens?: boolean
   confirm?: boolean
   theme?: HarnessThemeOverrides
+  /** Fixture returned by the host's usage-limits endpoint. */
+  quota?: unknown
+  /** Make the host's usage-limits endpoint reject. */
+  quotaError?: Error
 }
 
 export function createHarness(config: HarnessConfig = {}) {
@@ -108,6 +112,7 @@ export function createHarness(config: HarnessConfig = {}) {
   const toasts: Array<{ message: string; variant?: string }> = []
   const dialogs: Array<{ title: string; message: string }> = []
   let listReads = 0
+  const quotaCalls: unknown[] = []
   const events: Array<{ type: string; handler: (payload: unknown) => void; live: boolean }> = []
   const sessions = new Map<string, SessionSeed>()
   // The panel keeps its view, range, sort and filters in the host's durable
@@ -144,7 +149,14 @@ export function createHarness(config: HarnessConfig = {}) {
   const theme = mergeTheme(DEFAULT_HARNESS_THEME, config.theme)
 
   const options = config.options as
-    | { pricing?: "auto" | "off"; labels?: Partial<LineLabels>; fields?: Partial<LineFields>; turnTotals?: TurnTotalsView }
+    | {
+        pricing?: "auto" | "off"
+        quota?: "auto" | "off"
+        quotaName?: string
+        labels?: Partial<LineLabels>
+        fields?: Partial<LineFields>
+        turnTotals?: TurnTotalsView
+      }
     | undefined
   const dbPath = resolveDbPath()
   let serviceDb: Database | undefined
@@ -178,7 +190,18 @@ export function createHarness(config: HarnessConfig = {}) {
     backfill: (input: unknown) => Promise.resolve().then(() => service.backfill(input as never)),
     events: { on: () => () => {} },
   }
-  const client = { rpc: () => rpc }
+  const client = {
+    rpc: () => rpc,
+    experimental: {
+      usage: {
+        limits: (input?: unknown) => {
+          quotaCalls.push(input)
+          if (config.quotaError !== undefined) return Promise.reject(config.quotaError)
+          return Promise.resolve(config.quota ?? { location: { directory: "/project" }, data: null })
+        },
+      },
+    },
+  }
 
   const ctx = {
     client,
@@ -285,6 +308,7 @@ export function createHarness(config: HarnessConfig = {}) {
     toasts,
     dialogs,
     listReads: () => listReads,
+    quotaCalls: () => quotaCalls,
     events,
     sessions,
     cleanup,

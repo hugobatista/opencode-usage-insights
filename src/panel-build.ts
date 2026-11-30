@@ -231,6 +231,16 @@ function build(request: PanelRequest): PanelLine[] {
       return request.database === undefined
         ? [{ text: "the database location is unavailable to this panel", tone: "warning" }]
         : dbLines({ info: request.database, busy: request.busy, now, estimates }, width)
+    case "go":
+      // Quotas are live host state, not database rows. The TUI and Desktop
+      // render this view from their own client; a direct RPC caller gets an
+      // explanation instead of an empty table.
+      return [
+        {
+          text: "OpenCode Go quota is read by the TUI and Desktop from the host; it is not stored in this database.",
+          tone: "muted",
+        },
+      ]
     case "turns": {
       const sessionID = request.turnsScope === "session" ? request.sessionID : undefined
       const rows = sortTurns(turns(db, { sessionID, range, filters, limit: 300 }), request.sort, request.sortDesc, estimates)

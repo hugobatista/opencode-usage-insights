@@ -4,11 +4,11 @@ import type { Context, PanelInput } from "@opencode/plugin/tui/context"
 import { For, Show, createEffect, createMemo, createRenderEffect, createSignal } from "solid-js"
 import {
   GRANULARITIES,
-  PANEL_VIEWS,
   RANGE_KEYS,
   defaultSort,
   filterSummary,
   formatCount,
+  goQuotaLines,
   helpLines,
   keysFor,
   nextIn,
@@ -23,12 +23,13 @@ import {
   type PanelView,
 } from "./panel-data"
 import { clampPanelWidth } from "./limits"
+import { QUOTA_VIEW, type QuotaResource } from "./quota"
 import { usageApi } from "./rpc-client"
 import type { FiltersOutput, PanelInput as UsagePanelInput } from "./rpc"
 import type { DbInfo } from "./stats/maintenance"
 
 /**
- * The `/usage` panel. One read-only view over the stats database at a time,
+ * The `/usage-insights` panel. One read-only view over the stats database at a time,
  * driven entirely from the keyboard: a cursor over the selectable lines,
  * Enter drills into the row under it, and the views, range, sort, bucket and
  * filters are part of the state the host persists between openings.
@@ -56,6 +57,12 @@ export function Panel(props: {
   readonly settings: PanelSettings
   readonly update: (mutation: (draft: PanelSettings) => void) => void
   readonly maintenance?: boolean | undefined
+  /** The views this client offers (`go` is omitted when quota is off). */
+  readonly views: readonly PanelView[]
+  /** Live OpenCode Go allowance, shared with the sidebar. */
+  readonly quota: QuotaResource
+  /** Full subscription label shown above the meters. */
+  readonly quotaName: string
 }) {
   const [anchor, setAnchor] = createSignal<string | undefined>(undefined)
   const [detail, setDetail] = createSignal<PanelRow | undefined>(undefined)
@@ -75,8 +82,8 @@ export function Panel(props: {
   // client instead of relying on the service clamp, which runs after the
   // schema has already rejected the request.
   const width = (): number => clampPanelWidth(Math.max(60, props.input.width - 4))
-  const view = (): PanelView => sanitizeSettings(props.settings).view
-  const settings = (): PanelSettings => sanitizeSettings(props.settings)
+  const view = (): PanelView => sanitizeSettings(props.settings, props.views).view
+  const settings = (): PanelSettings => sanitizeSettings(props.settings, props.views)
 
   const api = () => usageApi(props.ctx.client, props.ctx.location)
 
@@ -96,7 +103,7 @@ export function Panel(props: {
   const request = createMemo<UsagePanelInput | undefined>(() => {
     tick()
     props.deps.refresh?.()
-    if (help()) return undefined
+    if (help() || view() === QUOTA_VIEW) return undefined
     const current = settings()
     return {
       sessionID: props.input.sessionID,
@@ -111,7 +118,7 @@ export function Panel(props: {
     const input = request()
     const current = ++generation
     if (input === undefined) {
-      setLines(helpLines(width()))
+      setLines(view() === QUOTA_VIEW ? [] : helpLines(width()))
       setDatabase(undefined)
       setError(undefined)
       setLoading(false)
@@ -137,6 +144,16 @@ export function Panel(props: {
   })
 
   const content = createMemo<PanelLine[]>(() => {
+    if (help()) return helpLines(width())
+    if (view() === QUOTA_VIEW) {
+      return goQuotaLines(props.quota.state(), {
+        now: Date.now(),
+        width: width(),
+        loading: props.quota.loading(),
+        error: props.quota.error(),
+        name: props.quotaName,
+      })
+    }
     if (error() !== undefined && lines().length === 0) {
       return [{ text: `usage service unavailable: ${error()}`, tone: "warning" }]
     }
@@ -148,10 +165,13 @@ export function Panel(props: {
   const header = createMemo<PanelLine[]>(() => {
     const current = settings()
     const filters = filterSummary(current)
-    const where = detail() !== undefined ? " · backspace returns" : filters === undefined ? "" : ` · ${filters}`
+    const where = detail() !== undefined ? " · backspace returns" : current.view === QUOTA_VIEW ? "" : filters === undefined ? "" : ` · ${filters}`
     return [
-      { text: `usage insights · ${rangeLabel(current.range)}${where}`, tone: "accent" },
-      viewBar(current.view, width()),
+      {
+        text: `usage insights · ${current.view === QUOTA_VIEW ? `${props.quotaName} · live` : rangeLabel(current.range)}${where}`,
+        tone: "accent",
+      },
+      viewBar(current.view, width(), props.views),
       { text: "", tone: "muted" },
     ]
   })
@@ -416,13 +436,13 @@ export function Panel(props: {
         command("usage-insights.view.next", "Next view", "]", () => {
           setHelp(false)
           props.update((draft) => {
-            draft.view = nextIn(PANEL_VIEWS, sanitizeSettings(draft).view, 1)
+            draft.view = nextIn(props.views, sanitizeSettings(draft, props.views).view, 1)
           })
         }),
         command("usage-insights.view.previous", "Previous view", "[", () => {
           setHelp(false)
           props.update((draft) => {
-            draft.view = nextIn(PANEL_VIEWS, sanitizeSettings(draft).view, -1)
+            draft.view = nextIn(props.views, sanitizeSettings(draft, props.views).view, -1)
           })
         }),
         command("usage-insights.range.next", "Next range", "t", () => props.update((draft) => {
@@ -455,7 +475,10 @@ export function Panel(props: {
           })
           setAnchor(undefined)
         }),
-        command("usage-insights.refresh", "Refresh", "r", () => setTick((value) => value + 1)),
+        command("usage-insights.refresh", "Refresh", "r", () => {
+          setTick((value) => value + 1)
+          if (view() === QUOTA_VIEW) props.quota.refresh()
+        }),
         command("usage-insights.backfill", "Backfill list-price estimates", "e", () => {
           if (view() === "db") void backfillEstimates()
         }),
@@ -463,7 +486,7 @@ export function Panel(props: {
         command("usage-insights.help", "Help", "?", () => setHelp((open) => !open)),
         command("usage-insights.fullscreen", "Toggle full screen", "f", () => props.input.toggleFullscreen()),
         command("usage-insights.close", "Close usage panel", "escape", () => props.input.close()),
-        ...PANEL_VIEWS.map((name, index) =>
+        ...props.views.map((name, index) =>
           command(`usage-insights.view.${name}`, `View ${name}`, String((index + 1) % 10), () => {
             setHelp(false)
             props.update((draft) => {

@@ -18,7 +18,16 @@ import { Schema } from "effect"
 import { Suspense, createMemo, createSignal, lazy, onCleanup } from "solid-js"
 import type { LineFields, LineLabels, TurnStats, TurnTotalsView } from "./core"
 import { clampTurnsLimit } from "./limits"
-import { DEFAULT_SETTINGS, defaultSort, parseArgs, sanitizeSettings, type PanelSettings, type PanelView } from "./panel-data"
+import {
+  CLIENT_VIEWS,
+  DEFAULT_SETTINGS,
+  PANEL_VIEWS,
+  defaultSort,
+  parseArgs,
+  sanitizeSettings,
+  type PanelSettings,
+  type PanelView,
+} from "./panel-data"
 import { costOf, priceTable, type PriceFn, type PriceTable } from "./pricing"
 import { usageApi } from "./rpc-client"
 import type { RuntimeMessage, RuntimeSessionInfo } from "./line"
@@ -50,6 +59,10 @@ export type Options = {
   labels?: Partial<LineLabels> | undefined
   /** How many turns the Turns insights tab shows (default 8, clamped to 1–50). */
   sidebarTurns?: number | undefined
+  /** Read the host's OpenCode Go allowance for the `go` view. */
+  quota?: "auto" | "off" | undefined
+  /** Full subscription label; defaults to OpenCode Go. */
+  quotaName?: string | undefined
   panel?: boolean | undefined
 }
 
@@ -80,10 +93,13 @@ export default Plugin.define({
 
     const panelEnabled = options.panel !== false
     const pricing = options.pricing !== "off"
+    const quotaEnabled = options.quota !== "off"
+    const quotaName = options.quotaName
+    const views: readonly PanelView[] = quotaEnabled ? CLIENT_VIEWS : PANEL_VIEWS
     const key = `${ctx.id}:usage`
     const limit = clampTurnsLimit(options.sidebarTurns ?? 8)
 
-    const settings = createMemo(() => sanitizeSettings(ctx.stores.panel.value as Partial<PanelSettings>))
+    const settings = createMemo(() => sanitizeSettings(ctx.stores.panel.value as Partial<PanelSettings>, views))
     const update = (mutation: (draft: PanelSettings) => void): void => {
       ctx.stores.panel.update((draft) => {
         mutation(draft as unknown as PanelSettings)
@@ -229,7 +245,7 @@ export default Plugin.define({
         ctx.toast.show({ title: ctx.t("command.title"), description: ctx.t("command.noSession"), variant: "error" })
         return
       }
-      const parsed = parseArgs(input)
+      const parsed = parseArgs(input, views)
       if (parsed.view !== undefined || parsed.range !== undefined) {
         update((draft) => {
           if (parsed.view !== undefined) {
@@ -255,7 +271,7 @@ export default Plugin.define({
         slash: { name, arguments: true },
         run: (input) => runCommand(input),
       })
-      ctx.add(Command, () => command("usage", "usage"))
+      ctx.add(Command, () => command("usage-insights", "usage-insights"))
       // The GUI slash type has no aliases: a hidden second command keeps
       // `/insights` working without a duplicate palette entry.
       ctx.add(Command, () => command("insights", "insights", true))
@@ -296,7 +312,13 @@ export default Plugin.define({
         render: (props) =>
           props.tab.id === "turns" ? (
             <Suspense fallback={<div data-slot="oui-loading">{ctx.t("panel.loading")}</div>}>
-              <TurnsPanel session={props.session} refresh={refresh} limit={limit} />
+              <TurnsPanel
+                session={props.session}
+                refresh={refresh}
+                limit={limit}
+                quotaEnabled={quotaEnabled}
+                quotaName={quotaName}
+              />
             </Suspense>
           ) : (
             <Suspense fallback={<div data-slot="oui-loading">{ctx.t("panel.loading")}</div>}>
@@ -308,6 +330,9 @@ export default Plugin.define({
                 bump={bumpRefresh}
                 pricing={pricing}
                 maintenance={options.maintenance !== false}
+                views={views}
+                quotaEnabled={quotaEnabled}
+                quotaName={quotaName}
               />
             </Suspense>
           ),
