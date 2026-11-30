@@ -1,5 +1,5 @@
 import { Rpc } from "@opencode/plugin/rpc"
-import { MAX_PANEL_WIDTH, MAX_TURNS } from "./limits"
+import { MAX_HISTORY_WIDTH, MAX_PANEL_WIDTH, MAX_TURNS } from "./limits"
 import type { LineFormatOptions, PanelLine, PanelRow, PanelSettings } from "./panel-data"
 import type { BackfillResult, DbInfo, PruneResult } from "./stats/maintenance"
 import type { FilterOption } from "./stats/queries"
@@ -259,7 +259,7 @@ export const UsageInsights = Rpc.define({
         properties: {
           sessionID: { type: "string", maxLength: 200 },
           limit: { type: "number", minimum: 1, maximum: MAX_TURNS },
-          width: { type: "number", minimum: 20, maximum: 120 },
+          width: { type: "number", minimum: 20, maximum: MAX_HISTORY_WIDTH },
         },
         required: ["sessionID", "limit", "width"],
         additionalProperties: false,

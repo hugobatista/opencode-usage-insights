@@ -1,4 +1,6 @@
 import {
+  DEFAULT_FIELDS,
+  DEFAULT_LABELS,
   displayTotals,
   formatClock,
   formatCost,
@@ -290,19 +292,6 @@ export function truncateMiddle(value: string, width: number): string {
 }
 
 /**
- * Pick the widest column layout that fits the panel. A table that overflows
- * wraps and stops reading as a table, so the columns are chosen, not squeezed.
- */
-export function tableWidths(width: number, layouts: readonly (readonly number[])[]): number[] {
-  for (const layout of layouts) {
-    const total = layout.reduce((sum, column) => sum + column, 0) + layout.length - 1
-    if (total <= width) return [...layout]
-  }
-  const last = layouts[layouts.length - 1]
-  return last === undefined ? [] : [...last]
-}
-
-/**
  * A model cell keeps the variant visible: two rows of the same family must not
  * read alike after truncation.
  */
@@ -326,6 +315,93 @@ export function formatTableRow(cells: readonly string[], widths: readonly number
   return parts.join(" ")
 }
 
+/**
+ * One column in a table that has to fit a panel width. `width` is the compact
+ * width (and the fixed width when `max` is omitted); `max` is the widest it may
+ * grow into leftover space; optional columns carry a priority and are added
+ * only when they fit. `reserve` keeps the space an optional column would
+ * otherwise take from the text column before it (a model name, a provider).
+ */
+export type TableColumnFit = {
+  width: number
+  max?: number | undefined
+  priority?: number | undefined
+  reserve?: number | undefined
+}
+
+export type FittedWidth = {
+  index: number
+  width: number
+}
+
+/**
+ * Fit a table's columns into the panel width. Required columns are kept,
+ * optional ones are added in priority order while they fit, and the leftover
+ * goes to the columns in display order, each up to its maximum. Dropped
+ * columns are absent from the result, so a caller never renders a zero-width
+ * cell. The growth order is the display order: the text column is first.
+ */
+export function fitTableColumns(columns: readonly TableColumnFit[], width: number): FittedWidth[] {
+  const chosen = new Set<number>()
+  for (let index = 0; index < columns.length; index += 1) {
+    if (columns[index]!.priority === undefined) chosen.add(index)
+  }
+  if (chosen.size === 0) return []
+  const total = (): number => {
+    let sum = chosen.size - 1
+    for (const index of chosen) sum += columns[index]!.width
+    return sum
+  }
+  const optional = columns
+    .map((column, index) => ({ column, index }))
+    .filter((entry) => entry.column.priority !== undefined)
+    .sort((left, right) => left.column.priority! - right.column.priority! || left.index - right.index)
+  for (const { column, index } of optional) {
+    if (total() + column.width + 1 + (column.reserve ?? 0) <= width) chosen.add(index)
+  }
+  // A panel narrower than the required set drops its trailing columns. Every
+  // formatter orders the least important required column last for this case.
+  while (chosen.size > 1 && total() > width) chosen.delete(Math.max(...chosen))
+  const widths = new Map<number, number>()
+  let room = width - total()
+  for (let index = 0; index < columns.length && room > 0; index += 1) {
+    if (!chosen.has(index)) continue
+    const column = columns[index]!
+    const grow = Math.min(room, (column.max ?? column.width) - column.width)
+    if (grow <= 0) continue
+    widths.set(index, column.width + grow)
+    room -= grow
+  }
+  return [...chosen]
+    .sort((left, right) => left - right)
+    .map((index) => ({ index, width: widths.get(index) ?? columns[index]!.width }))
+}
+
+/** A fitted column ready to render: header, final width, alignment and cell. */
+export type FittedTableColumn<Row> = {
+  /** The column's position in the input, so callers can find a special one. */
+  index: number
+  header: string
+  width: number
+  align: "left" | "right"
+  cell: (row: Row) => string
+}
+
+export function fitTable<Row>(
+  columns: readonly (TableColumnFit & {
+    header: string
+    align?: "left" | "right" | undefined
+    cell: (row: Row) => string
+  })[],
+  width: number,
+): FittedTableColumn<Row>[] {
+  return fitTableColumns(columns, width).map(({ index, width: fitted }) => {
+    const column = columns[index]!
+    return { index, header: column.header, width: fitted, align: column.align ?? "left", cell: column.cell }
+  })
+}
+
+
 export function count(n: number, singular: string, plural = `${singular}s`): string {
   return `${formatCount(n)} ${n === 1 ? singular : plural}`
 }
@@ -335,14 +411,22 @@ export function kvGrid(pairs: readonly (readonly [string, string])[], width: num
   const lines: PanelLine[] = []
   const label = 11
   const column = Math.floor(width / 2)
+  // A pair that cannot fit on one line keeps its label and moves the value to
+  // its own indented line. The coverage window is the long one: splitting it
+  // preserves the whole range instead of cutting the end date.
+  const pairLines = (pair: readonly [string, string]): string[] => {
+    const text = `${padCell(pair[0], label)}${pair[1]}`
+    if (text.length <= width) return [text]
+    return [padCell(pair[0], label), `  ${pair[1]}`].map((line) => truncate(line, width))
+  }
   for (let index = 0; index < pairs.length; index += 2) {
     const left = pairs[index]!
     const right = pairs[index + 1]
-    const leftText = `${padCell(left[0], label)}${left[1]}`
     if (right === undefined) {
-      lines.push({ text: leftText, tone: "base" })
+      for (const text of pairLines(left)) lines.push({ text, tone: "base" })
       continue
     }
+    const leftText = `${padCell(left[0], label)}${left[1]}`
     const rightText = `${padCell(right[0], label)}${right[1]}`
     // Both columns have to fit the requested width: the value on the right may
     // be wider than half the panel (the coverage window dates are), and a line
@@ -351,8 +435,8 @@ export function kvGrid(pairs: readonly (readonly [string, string])[], width: num
     if (leftText.length + gap + rightText.length <= width) {
       lines.push({ text: `${leftText}${" ".repeat(gap)}${rightText}`, tone: "base" })
     } else {
-      lines.push({ text: leftText, tone: "base" })
-      lines.push({ text: rightText, tone: "base" })
+      for (const text of pairLines(left)) lines.push({ text, tone: "base" })
+      for (const text of pairLines(right)) lines.push({ text, tone: "base" })
     }
   }
   return lines
@@ -693,14 +777,19 @@ export function overviewLines(
   const lines: PanelLine[] = []
   const estimates = data.estimates !== false
   lines.push({
-    text: `${rangeLabel(data.range)} · ${count(data.usage.steps, "step")} · ${count(data.usage.sessions, "session")} · ${count(data.usage.prompts, "prompt")}`,
+    text: truncate(
+      `${rangeLabel(data.range)} · ${count(data.usage.steps, "step")} · ${count(data.usage.sessions, "session")} · ${count(data.usage.prompts, "prompt")}`,
+      width,
+    ),
     tone: "muted",
   })
   lines.push(...kvGrid(buildOverviewPairs(data.usage, "all", estimates), width))
   if (data.activity !== undefined && data.activity.length > 1) {
-    const series = reduceSeries(data.activity)
+    const suffix = `  ${count(data.activity.length, "bucket")}`
+    const bars = Math.max(4, width - "activity ".length - suffix.length)
+    const series = reduceSeries(data.activity, bars)
     lines.push({ text: "", tone: "muted" })
-    lines.push({ text: `activity ${sparkline(series)}  ${count(series.length, "bucket")}`, tone: "muted" })
+    lines.push({ text: truncate(`activity ${sparkline(series)}${suffix}`, width), tone: "muted" })
   }
   if (data.session !== undefined) {
     lines.push({ text: "", tone: "muted" })
@@ -711,7 +800,10 @@ export function overviewLines(
       const cost = data.subagents.reduce((sum, row) => sum + row.cost, 0)
       const listCost = data.subagents.reduce((sum, row) => sum + row.listCost, 0)
       lines.push({
-        text: `  subagents  ${count(data.subagents.length, "session")} · ${count(steps, "step")} · ${formatSpend(cost, estimates ? listCost : 0)} (their own sessions)`,
+        text: truncate(
+          `  subagents  ${count(data.subagents.length, "session")} · ${count(steps, "step")} · ${formatSpend(cost, estimates ? listCost : 0)} (their own sessions)`,
+          width,
+        ),
         tone: "muted",
       })
     }
@@ -752,37 +844,24 @@ function coveragePairs(coverage: CoverageReport): (readonly [string, string])[] 
 // Models
 // ---------------------------------------------------------------------------
 
-type ModelColumns = {
-  model: number
-  steps: number
-  prompt: number
-  cached: number
-  hit: number
-  out: number
-  cost: number
-  spread: number
-}
-
-function modelColumns(width: number): ModelColumns {
-  const layouts = [
-    { model: 30, steps: 6, prompt: 10, cached: 10, hit: 7, out: 9, cost: 9, spread: 24 },
-    { model: 26, steps: 6, prompt: 9, cached: 9, hit: 7, out: 8, cost: 8, spread: 20 },
-    { model: 20, steps: 6, prompt: 9, cached: 9, hit: 6, out: 8, cost: 8, spread: 0 },
-    { model: 18, steps: 5, prompt: 8, cached: 8, hit: 0, out: 7, cost: 8, spread: 0 },
-    { model: 14, steps: 5, prompt: 8, cached: 8, hit: 0, out: 7, cost: 0, spread: 0 },
-  ]
-  for (const layout of layouts) {
-    const total = Object.values(layout).reduce((sum, column) => sum + column, 0) + Object.values(layout).filter((column) => column > 0).length - 1
-    if (total <= width) return layout
-  }
-  return layouts[layouts.length - 1]!
-}
-
 export type ModelExtras = {
   /** Reuse stats per `modelKey`, computed from the step facts. */
   cache?: Map<string, CacheStats> | undefined
   /** Switches per `modelKey`, computed from the consecutive step pairs. */
   switches?: Map<string, SwitchRow> | undefined
+}
+
+type ModelRowView = {
+  modelID: string
+  variant: string | undefined
+  steps: string
+  prompt: string
+  cached: string
+  hit: string
+  output: string
+  cost: string
+  providers: string
+  detail: string
 }
 
 /**
@@ -791,49 +870,43 @@ export type ModelExtras = {
  * per-provider detail.
  */
 export function modelsLines(rows: readonly ModelUsage[], width: number, extras?: ModelExtras, limit = 40, estimates = true): PanelLine[] {
-  const columns = modelColumns(width)
-  const widths: number[] = [columns.model, columns.steps, columns.prompt, columns.cached]
-  const aligns: ("left" | "right")[] = ["left", "right", "right", "right"]
-  const header: string[] = ["model", "steps", "prompt", "cached"]
-  if (columns.hit > 0) {
-    widths.push(columns.hit)
-    aligns.push("right")
-    header.push("hit")
-  }
-  widths.push(columns.out)
-  aligns.push("right")
-  header.push("out")
-  if (columns.cost > 0) {
-    widths.push(columns.cost)
-    aligns.push("right")
-    header.push("cost")
-  }
-  if (columns.spread > 0) {
-    widths.push(columns.spread)
-    aligns.push("left")
-    header.push("providers")
-  }
-  const lines: PanelLine[] = [{ text: formatTableRow(header, widths, aligns), tone: HEADER_TONE }]
+  // The name cell needs the final column width; fitTable only measures the
+  // specs, so the value is filled in after the fit and before any row renders.
+  let modelWidth = 14
+  const columns = fitTable<ModelRowView>(
+    [
+      { header: "model", width: 14, max: 36, cell: (row) => modelCell(row.modelID, row.variant, modelWidth) },
+      { header: "steps", width: 6, align: "right", cell: (row) => row.steps },
+      { header: "prompt", width: 7, max: 10, align: "right", cell: (row) => row.prompt },
+      { header: "cached", width: 7, max: 10, align: "right", cell: (row) => row.cached },
+      { header: "hit", width: 6, max: 7, priority: 2, reserve: 10, align: "right", cell: (row) => row.hit },
+      { header: "out", width: 7, max: 9, priority: 3, reserve: 10, align: "right", cell: (row) => row.output },
+      { header: "cost", width: 8, max: 9, priority: 1, align: "right", cell: (row) => row.cost },
+      { header: "providers", width: 18, max: 24, priority: 4, reserve: 22, cell: (row) => row.providers },
+    ],
+    width,
+  )
+  modelWidth = columns.find((column) => column.index === 0)?.width ?? 0
+  if (columns.length === 0) return [{ text: truncate("no room for a table at this width", width), tone: "muted" }]
+  const lines: PanelLine[] = [
+    {
+      text: formatTableRow(
+        columns.map((column) => column.header),
+        columns.map((column) => column.width),
+        columns.map((column) => column.align),
+      ),
+      tone: HEADER_TONE,
+    },
+  ]
 
   for (const model of rows.slice(0, limit)) {
     const key = modelKey(model.modelID, model.variant)
-    const name = modelCell(model.modelID, model.variant, columns.model)
     const buckets = usageBuckets(model.totals)
     // The same model can come from more than one provider, so the column names
     // them; the detail line below carries the reuse and the change count.
     const providers = unique(model.providers.map((provider) => provider.providerID))
     const cache = extras?.cache?.get(key)
     const switches = extras?.switches?.get(key)
-    const cells: string[] = [name, formatCount(buckets.steps), formatTokens(buckets.prompt), formatTokens(buckets.cached)]
-    if (columns.hit > 0) cells.push(formatPercent(cache?.hit ?? buckets.hit))
-    cells.push(formatTokens(buckets.output))
-    if (columns.cost > 0) cells.push(formatSpend(buckets.cost, estimates ? buckets.listCost : 0))
-    if (columns.spread > 0) cells.push(providers.join(", "))
-    lines.push({
-      text: formatTableRow(cells, widths, aligns),
-      tone: "base",
-      row: { kind: "model", value: model.modelID, ...(model.variant !== undefined ? { variant: model.variant } : {}) },
-    })
     const details: string[] = []
     if (cache !== undefined) details.push(`p50 hit ${formatPercent(cache.hitP50)}`)
     if (switches !== undefined && switches.changes > 0) {
@@ -843,12 +916,33 @@ export function modelsLines(rows: readonly ModelUsage[], width: number, extras?:
       details.push(`${count(switches.changes, "switch", "switches")}${scope}`)
       if (switches.cacheLost > 0) details.push(`${formatTokens(switches.cacheLost)} lost on a switch`)
     }
-    if (details.length > 0) {
-      lines.push({ text: truncate(`${" ".repeat(columns.model + 1)}${details.join(" · ")}`, width), tone: "muted" })
+    const view: ModelRowView = {
+      modelID: model.modelID,
+      variant: model.variant,
+      steps: formatCount(buckets.steps),
+      prompt: formatTokens(buckets.prompt),
+      cached: formatTokens(buckets.cached),
+      hit: formatPercent(cache?.hit ?? buckets.hit),
+      output: formatTokens(buckets.output),
+      cost: formatSpend(buckets.cost, estimates ? buckets.listCost : 0),
+      providers: providers.join(", "),
+      detail: details.join(" · "),
+    }
+    lines.push({
+      text: formatTableRow(
+        columns.map((column) => column.cell(view)),
+        columns.map((column) => column.width),
+        columns.map((column) => column.align),
+      ),
+      tone: "base",
+      row: { kind: "model", value: model.modelID, ...(model.variant !== undefined ? { variant: model.variant } : {}) },
+    })
+    if (view.detail !== "") {
+      lines.push({ text: truncate(`${" ".repeat(modelWidth + 1)}${view.detail}`, width), tone: "muted" })
     }
   }
-  if (rows.length > limit) lines.push({ text: `… ${count(rows.length - limit, "more model")} · narrow the range or filter`, tone: "muted" })
-  if (rows.length === 0) lines.push({ text: "no usage recorded for this range", tone: "muted" })
+  if (rows.length > limit) lines.push({ text: truncate(`… ${count(rows.length - limit, "more model")} · narrow the range or filter`, width), tone: "muted" })
+  if (rows.length === 0) lines.push({ text: truncate("no usage recorded for this range", width), tone: "muted" })
   return lines
 }
 
@@ -861,55 +955,49 @@ function unique(values: readonly string[]): string[] {
 // ---------------------------------------------------------------------------
 
 /**
- * A table column. Header, width, alignment and cell come from the same spec, so
- * dropping an optional column can never shift the others.
+ * A table column. Header, fitting spec, alignment and cell come from the same
+ * definition, so dropping a column can never shift the others. The cell gets
+ * the final width so a name can be shortened in the middle.
  */
-type ColumnSpec<Row> = {
+type TableSpec<Row> = TableColumnFit & {
   header: string
-  width: number
-  align?: "left" | "right"
-  cell: (row: Row) => string
-  /** Columns marked optional are dropped, last one first, until the table fits. */
-  optional?: boolean
-}
-
-const tableWidth = <Row>(columns: readonly ColumnSpec<Row>[]): number => columns.reduce((sum, column) => sum + column.width, 0) + columns.length - 1
-
-function fitColumns<Row>(columns: readonly ColumnSpec<Row>[], width: number): ColumnSpec<Row>[] {
-  const chosen = [...columns]
-  while (chosen.length > 1 && tableWidth(chosen) > width) {
-    const optional = [...chosen].reverse().findIndex((column) => column.optional === true)
-    if (optional === -1) break
-    chosen.splice(chosen.length - 1 - optional, 1)
-  }
-  return chosen
+  align?: "left" | "right" | undefined
+  cell: (row: Row, width: number) => string
 }
 
 function renderTable<Row>(
   rows: readonly Row[],
-  columns: readonly ColumnSpec<Row>[],
+  columns: readonly TableSpec<Row>[],
   width: number,
   options: { limit: number; empty: string; row?: (row: Row) => PanelRow | undefined; tone?: (row: Row) => PanelTone },
 ): PanelLine[] {
-  const chosen = fitColumns(columns, width)
+  const chosen = fitTableColumns(columns, width).map(({ index, width: fitted }) => {
+    const column = columns[index]!
+    const align: "left" | "right" = column.align ?? "left"
+    return { ...column, width: fitted, align }
+  })
+  if (chosen.length === 0) return [{ text: truncate(options.empty, width), tone: "muted" }]
   const widths = chosen.map((column) => column.width)
-  const aligns = chosen.map((column) => column.align ?? "left")
-  const alignsTyped = aligns as ("left" | "right")[]
-  const lines: PanelLine[] = [{ text: formatTableRow(chosen.map((column) => column.header), widths, alignsTyped), tone: HEADER_TONE }]
-  if (rows.length === 0) lines.push({ text: options.empty, tone: "muted" })
+  const aligns = chosen.map((column) => column.align)
+  const lines: PanelLine[] = [
+    { text: formatTableRow(chosen.map((column) => column.header), widths, aligns), tone: HEADER_TONE },
+  ]
+  if (rows.length === 0) lines.push({ text: truncate(options.empty, width), tone: "muted" })
   for (const row of rows.slice(0, options.limit)) {
     const identity = options.row?.(row)
     lines.push({
       text: formatTableRow(
-        chosen.map((column) => column.cell(row)),
+        chosen.map((column) => column.cell(row, column.width)),
         widths,
-        alignsTyped,
+        aligns,
       ),
       tone: options.tone?.(row) ?? "base",
       ...(identity === undefined ? {} : { row: identity }),
     })
   }
-  if (rows.length > options.limit) lines.push({ text: `… ${count(rows.length - options.limit, "more row")}`, tone: "muted" })
+  if (rows.length > options.limit) {
+    lines.push({ text: truncate(`… ${count(rows.length - options.limit, "more row")}`, width), tone: "muted" })
+  }
   return lines
 }
 
@@ -918,16 +1006,16 @@ export function providerSummaryLines(rows: readonly ProviderSummary[], width: nu
   const lines = renderTable(
     rows,
     [
-      { header: "provider", width: 24, cell: (row) => truncate(row.provider ?? "– (unknown)", 24) },
-      { header: "models", width: 13, align: "right", optional: true, cell: (row) => formatCount(row.models.length) },
+      { header: "provider", width: 14, max: 32, cell: (row, column) => truncate(row.provider ?? "– (unknown)", column) },
+      { header: "models", width: 6, align: "right", priority: 4, cell: (row) => formatCount(row.models.length) },
       { header: "steps", width: 6, align: "right", cell: (row) => formatCount(row.usage.steps) },
-      { header: "share", width: 6, align: "right", optional: true, cell: (row) => formatPercent(row.share, 0) },
-      { header: "prompt", width: 10, align: "right", cell: (row) => formatTokens(row.cache.prompt) },
-      { header: "cached", width: 10, align: "right", cell: (row) => formatTokens(row.cache.cached) },
-      { header: "hit", width: 7, align: "right", optional: true, cell: (row) => formatPercent(row.cache.hit) },
-      { header: "tps p50", width: 8, align: "right", optional: true, cell: (row) => formatTps(row.tps) },
-      { header: "wall", width: 8, align: "right", optional: true, cell: (row) => formatMs(row.wall) },
-      { header: "cost", width: 9, align: "right", optional: true, cell: (row) => formatSpend(row.usage.cost, estimates ? row.usage.listCost : 0) },
+      { header: "share", width: 6, align: "right", priority: 3, cell: (row) => formatPercent(row.share, 0) },
+      { header: "prompt", width: 7, max: 10, align: "right", cell: (row) => formatTokens(row.cache.prompt) },
+      { header: "cached", width: 7, max: 10, align: "right", cell: (row) => formatTokens(row.cache.cached) },
+      { header: "hit", width: 6, max: 7, align: "right", priority: 2, cell: (row) => formatPercent(row.cache.hit) },
+      { header: "tps p50", width: 8, align: "right", priority: 5, cell: (row) => formatTps(row.tps) },
+      { header: "wall", width: 7, align: "right", priority: 6, cell: (row) => formatMs(row.wall) },
+      { header: "cost", width: 8, max: 9, align: "right", priority: 1, cell: (row) => formatSpend(row.usage.cost, estimates ? row.usage.listCost : 0) },
     ],
     width,
     {
@@ -946,16 +1034,16 @@ export function providerLines(rows: readonly ProviderRow[], width: number, limit
   return renderTable(
     rows,
     [
-      { header: "model", width: 26, cell: (row) => modelCell(row.modelID, row.variant, 26) },
-      { header: "provider", width: 22, cell: (row) => truncate(row.provider ?? "– (unknown)", 22) },
+      { header: "model", width: 24, max: 30, cell: (row, column) => modelCell(row.modelID, row.variant, column) },
+      { header: "provider", width: 12, max: 24, cell: (row, column) => truncate(row.provider ?? "– (unknown)", column) },
       { header: "steps", width: 6, align: "right", cell: (row) => formatCount(row.usage.steps) },
-      { header: "share", width: 6, align: "right", optional: true, cell: (row) => formatPercent(row.share, 0) },
-      { header: "prompt", width: 10, align: "right", cell: (row) => formatTokens(row.cache.prompt) },
-      { header: "cached", width: 10, align: "right", cell: (row) => formatTokens(row.cache.cached) },
-      { header: "hit", width: 7, align: "right", optional: true, cell: (row) => formatPercent(row.cache.hit) },
-      { header: "tps p50", width: 8, align: "right", optional: true, cell: (row) => formatTps(row.tps) },
-      { header: "wall", width: 8, align: "right", optional: true, cell: (row) => formatMs(row.wall) },
-      { header: "cost", width: 9, align: "right", optional: true, cell: (row) => formatSpend(row.usage.cost, estimates ? row.usage.listCost : 0) },
+      { header: "share", width: 6, align: "right", priority: 5, cell: (row) => formatPercent(row.share, 0) },
+      { header: "prompt", width: 7, max: 10, align: "right", priority: 2, cell: (row) => formatTokens(row.cache.prompt) },
+      { header: "cached", width: 7, max: 10, align: "right", priority: 3, cell: (row) => formatTokens(row.cache.cached) },
+      { header: "hit", width: 6, max: 7, align: "right", priority: 4, cell: (row) => formatPercent(row.cache.hit) },
+      { header: "tps p50", width: 8, align: "right", priority: 6, cell: (row) => formatTps(row.tps) },
+      { header: "wall", width: 7, align: "right", priority: 7, cell: (row) => formatMs(row.wall) },
+      { header: "cost", width: 8, max: 9, align: "right", priority: 1, cell: (row) => formatSpend(row.usage.cost, estimates ? row.usage.listCost : 0) },
     ],
     width,
     {
@@ -987,97 +1075,164 @@ export function cacheLines(
   width: number,
 ): PanelLine[] {
   const lines: PanelLine[] = []
+  const push = (text: string, tone: PanelTone = "base"): void => {
+    lines.push({ text: truncate(text, width), tone })
+  }
   const total = data.drops.reduce((sum, drop) => sum + drop.tokens, 0)
-  lines.push({ text: `reuse losses  ${count(data.drops.length, "event")} · ${formatTokens(total)} tokens`, tone: total > 0 ? "warning" : "base" })
+  push(`reuse losses  ${count(data.drops.length, "event")} · ${formatTokens(total)} tokens`, total > 0 ? "warning" : "base")
   for (const reason of ["expired", "compaction", "unknown"] as const) {
     const group = data.drops.filter((drop) => drop.reason === reason)
     if (group.length === 0) continue
     const tokens = group.reduce((sum, drop) => sum + drop.tokens, 0)
-    lines.push({ text: `  ${padCell(reason, 11)}${formatCount(group.length)} · ${formatTokens(tokens)}`, tone: reason === "expired" ? "warning" : "muted" })
+    push(`  ${padCell(reason, 11)}${formatCount(group.length)} · ${formatTokens(tokens)}`, reason === "expired" ? "warning" : "muted")
   }
-  if (data.drops.length === 0) lines.push({ text: "  none: prompt cache held through every gap", tone: "muted" })
+  if (data.drops.length === 0) push("  none: prompt cache held through every gap", "muted")
 
   if (data.models !== undefined && data.models.length > 0) {
     lines.push({ text: "", tone: "muted" })
-    lines.push({ text: "reuse by model", tone: HEADER_TONE })
-    const widths = width >= 100 ? [30, 7, 11, 10, 8, 8, 10] : [18, 6, 9, 9, 7, 7, 9]
-    lines.push({ text: formatTableRow(["model", "steps", "prompt", "cached", "write", "hit", "hit p50"], widths, ["left", "right", "right", "right", "right", "right", "right"]), tone: "muted" })
-    for (const row of data.models.slice(0, 10)) {
-      const name = modelCell(row.usage.modelID, row.usage.variant, widths[0]!)
-      lines.push({
-        text: formatTableRow(
-          [name, formatCount(row.cache.steps), formatTokens(row.cache.prompt), formatTokens(row.cache.cached), formatTokens(row.cache.cacheWrite), formatPercent(row.cache.hit), formatPercent(row.cache.hitP50)],
-          widths,
-          ["left", "right", "right", "right", "right", "right", "right"],
-        ),
-        tone: "base",
-        row: { kind: "model", value: row.usage.modelID, ...(row.usage.variant !== undefined ? { variant: row.usage.variant } : {}) },
-      })
+    push("reuse by model", HEADER_TONE)
+    // The model name keeps the variant visible; the width has to be known
+    // before a cell is built, so it is filled in after the fit.
+    let modelWidth = 12
+    const reuse = fitTable<CacheModelRow>(
+      [
+        { header: "model", width: 12, max: 30, cell: (row) => modelCell(row.usage.modelID, row.usage.variant, modelWidth) },
+        { header: "steps", width: 6, align: "right", cell: (row) => formatCount(row.cache.steps) },
+        { header: "prompt", width: 7, max: 10, align: "right", cell: (row) => formatTokens(row.cache.prompt) },
+        { header: "cached", width: 7, max: 10, align: "right", cell: (row) => formatTokens(row.cache.cached) },
+        { header: "write", width: 6, max: 8, align: "right", priority: 1, cell: (row) => formatTokens(row.cache.cacheWrite) },
+        { header: "hit", width: 6, max: 7, align: "right", priority: 2, cell: (row) => formatPercent(row.cache.hit) },
+        { header: "hit p50", width: 7, max: 9, align: "right", priority: 3, cell: (row) => formatPercent(row.cache.hitP50) },
+      ],
+      width,
+    )
+    modelWidth = reuse.find((column) => column.index === 0)?.width ?? 0
+    if (reuse.length > 0) {
+      lines.push({ text: formatTableRow(reuse.map((column) => column.header), reuse.map((column) => column.width), reuse.map((column) => column.align)), tone: "muted" })
+      for (const row of data.models.slice(0, 10)) {
+        lines.push({
+          text: formatTableRow(
+            reuse.map((column) => column.cell(row)),
+            reuse.map((column) => column.width),
+            reuse.map((column) => column.align),
+          ),
+          tone: "base",
+          row: { kind: "model", value: row.usage.modelID, ...(row.usage.variant !== undefined ? { variant: row.usage.variant } : {}) },
+        })
+      }
     }
   }
 
   if (data.gap !== undefined && data.gap.samples > 0) {
     lines.push({ text: "", tone: "muted" })
-    lines.push({ text: "cache survival against idle time", tone: HEADER_TONE })
-    const widths = [9, 8, 9, 9, 10]
-    lines.push({ text: formatTableRow(["gap", "pairs", "kept", "drops", "lost"], widths, ["left", "right", "right", "right", "right"]), tone: "muted" })
-    for (const bucket of data.gap.buckets) {
-      if (bucket.samples === 0) continue
-      lines.push({
-        text: formatTableRow(
-          [bucket.label, formatCount(bucket.samples), formatPercent(bucket.retainedRatio, 0), formatCount(bucket.drops), formatTokens(bucket.lostTokens)],
-          widths,
-          ["left", "right", "right", "right", "right"],
-        ),
-        tone: bucket.drops > 0 ? "warning" : "base",
-      })
+    push("cache survival against idle time", HEADER_TONE)
+    const buckets = data.gap.buckets
+    const survival = fitTable<(typeof buckets)[number]>(
+      [
+        { header: "gap", width: 8, max: 12, cell: (bucket) => bucket.label },
+        { header: "pairs", width: 6, align: "right", cell: (bucket) => formatCount(bucket.samples) },
+        { header: "kept", width: 7, align: "right", cell: (bucket) => formatPercent(bucket.retainedRatio, 0) },
+        { header: "drops", width: 7, align: "right", cell: (bucket) => formatCount(bucket.drops) },
+        { header: "lost", width: 8, align: "right", cell: (bucket) => formatTokens(bucket.lostTokens) },
+      ],
+      width,
+    )
+    if (survival.length > 0) {
+      lines.push({ text: formatTableRow(survival.map((column) => column.header), survival.map((column) => column.width), survival.map((column) => column.align)), tone: "muted" })
+      for (const bucket of buckets) {
+        if (bucket.samples === 0) continue
+        lines.push({
+          text: formatTableRow(
+            survival.map((column) => column.cell(bucket)),
+            survival.map((column) => column.width),
+            survival.map((column) => column.align),
+          ),
+          tone: bucket.drops > 0 ? "warning" : "base",
+        })
+      }
     }
     if (data.gap.providers.length > 1) {
       lines.push({ text: "", tone: "muted" })
-      lines.push({ text: "reuse kept, by provider", tone: HEADER_TONE })
-      const providerWidths = [26, 8, 9, 9]
-      lines.push({ text: formatTableRow(["provider", "pairs", "kept", "lost"], providerWidths, ["left", "right", "right", "right"]), tone: "muted" })
-      for (const row of data.gap.providers.slice(0, 8)) {
+      push("reuse kept, by provider", HEADER_TONE)
+      const providers = data.gap.providers
+      const reuse = fitTable<(typeof providers)[number]>(
+        [
+          { header: "provider", width: 12, max: 30, cell: (row) => row.provider },
+          { header: "pairs", width: 6, align: "right", cell: (row) => formatCount(row.samples) },
+          { header: "kept", width: 7, align: "right", cell: (row) => formatPercent(row.retainedRatio, 0) },
+          { header: "lost", width: 8, align: "right", cell: (row) => formatTokens(row.lostTokens) },
+        ],
+        width,
+      )
+      if (reuse.length > 0) {
+        lines.push({ text: formatTableRow(reuse.map((column) => column.header), reuse.map((column) => column.width), reuse.map((column) => column.align)), tone: "muted" })
+        for (const row of providers.slice(0, 8)) {
+          lines.push({
+            text: formatTableRow(
+              reuse.map((column) => column.cell(row)),
+              reuse.map((column) => column.width),
+              reuse.map((column) => column.align),
+            ),
+            tone: "base",
+          })
+        }
+      }
+    }
+  }
+
+  lines.push({ text: "", tone: "muted" })
+  push("observed cache TTL bounds", HEADER_TONE)
+  if (data.evidence.length === 0) {
+    push("  no comparable step pairs yet", "muted")
+  } else {
+    const evidence = fitTable<TtlEvidenceRow>(
+      [
+        { header: "model", width: 12, max: 44, cell: (row) => `${row.providerID}/${row.modelID}` },
+        { header: "hits up to", width: 10, align: "right", cell: (row) => formatGap(row.maxHitGapMs) },
+        { header: "drops from", width: 10, align: "right", cell: (row) => formatGap(row.minDropGapMs) },
+        { header: "samples", width: 7, align: "right", priority: 1, cell: (row) => formatCount(row.samples) },
+      ],
+      width,
+    )
+    if (evidence.length > 0) {
+      lines.push({ text: formatTableRow(evidence.map((column) => column.header), evidence.map((column) => column.width), evidence.map((column) => column.align)), tone: "muted" })
+      for (const row of data.evidence.slice(0, 10)) {
         lines.push({
-          text: formatTableRow([row.provider, formatCount(row.samples), formatPercent(row.retainedRatio, 0), formatTokens(row.lostTokens)], providerWidths, ["left", "right", "right", "right"]),
+          text: formatTableRow(
+            evidence.map((column) => column.cell(row)),
+            evidence.map((column) => column.width),
+            evidence.map((column) => column.align),
+          ),
           tone: "base",
         })
       }
     }
   }
 
-  lines.push({ text: "", tone: "muted" })
-  lines.push({ text: "observed cache TTL bounds", tone: HEADER_TONE })
-  if (data.evidence.length === 0) {
-    lines.push({ text: "  no comparable step pairs yet", tone: "muted" })
-  } else {
-    const widths = [Math.max(18, Math.floor(width * 0.4)), 14, 12, 9]
-    lines.push({ text: formatTableRow(["model", "hits up to", "drops from", "samples"], widths, ["left", "right", "right", "right"]), tone: "muted" })
-    for (const row of data.evidence.slice(0, 10)) {
-      lines.push({
-        text: formatTableRow(
-          [`${row.providerID}/${row.modelID}`, formatGap(row.maxHitGapMs), formatGap(row.minDropGapMs), formatCount(row.samples)],
-          widths,
-          ["left", "right", "right", "right"],
-        ),
-        tone: "base",
-      })
-    }
-  }
-
   if (data.drops.length > 0) {
     lines.push({ text: "", tone: "muted" })
-    lines.push({ text: "recent losses", tone: HEADER_TONE })
-    for (const drop of [...data.drops].sort((a, b) => b.at - a.at).slice(0, 8)) {
-      const when = new Date(drop.at).toLocaleTimeString("en-GB")
-      lines.push({
-        text: formatTableRow(
-          [when, `${drop.providerID ?? ""}/${drop.modelID ?? ""}`, `−${formatTokens(drop.tokens)}`, `${formatGap(drop.gapMs)} idle · ${drop.reason}`],
-          [10, Math.max(20, Math.floor(width * 0.42)), 10, 24],
-          ["left", "left", "right", "left"],
-        ),
-        tone: drop.reason === "expired" ? "warning" : "base",
-      })
+    push("recent losses", HEADER_TONE)
+    const losses = fitTable<CacheDropRow>(
+      [
+        { header: "when", width: 8, cell: (drop) => new Date(drop.at).toLocaleTimeString("en-GB") },
+        { header: "provider/model", width: 14, max: 40, cell: (drop) => `${drop.providerID ?? ""}/${drop.modelID ?? ""}` },
+        { header: "tokens", width: 7, align: "right", cell: (drop) => `−${formatTokens(drop.tokens)}` },
+        { header: "idle", width: 12, max: 24, priority: 1, cell: (drop) => `${formatGap(drop.gapMs)} idle · ${drop.reason}` },
+      ],
+      width,
+    )
+    if (losses.length > 0) {
+      lines.push({ text: formatTableRow(losses.map((column) => column.header), losses.map((column) => column.width), losses.map((column) => column.align)), tone: "muted" })
+      for (const drop of [...data.drops].sort((left, right) => right.at - left.at).slice(0, 8)) {
+        lines.push({
+          text: formatTableRow(
+            losses.map((column) => column.cell(drop)),
+            losses.map((column) => column.width),
+            losses.map((column) => column.align),
+          ),
+          tone: drop.reason === "expired" ? "warning" : "base",
+        })
+      }
     }
   }
   return lines
@@ -1086,6 +1241,17 @@ export function cacheLines(
 // ---------------------------------------------------------------------------
 // Periods
 // ---------------------------------------------------------------------------
+
+type PeriodView = {
+  label: string
+  steps: string
+  sessions: string
+  prompt: string
+  cached: string
+  hit: string
+  output: string
+  cost: string
+}
 
 export function periodLines(
   rows: readonly PeriodRow[],
@@ -1113,59 +1279,90 @@ export function periodLines(
   )
   const overall = usageBuckets(totals)
   lines.push({
-    text: `${granularityLabel(granularity)} · ${count(rows.length, "period")} · ${count(totals.steps, "step")} · hit ${formatPercent(overall.hit)}`,
+    text: truncate(
+      `${granularityLabel(granularity)} · ${count(rows.length, "period")} · ${count(totals.steps, "step")} · hit ${formatPercent(overall.hit)}`,
+      width,
+    ),
     tone: "muted",
   })
   if (rows.length > 1) {
-    lines.push({ text: `steps   ${sparkline(rows.map((row) => row.usage.steps))}`, tone: "muted" })
-    lines.push({ text: `cached  ${sparkline(rows.map((row) => row.usage.cached))}`, tone: "muted" })
+    const bars = Math.max(4, width - 8)
+    lines.push({ text: truncate(`steps   ${sparkline(rows.map((row) => row.usage.steps), bars)}`, width), tone: "muted" })
+    lines.push({ text: truncate(`cached  ${sparkline(rows.map((row) => row.usage.cached), bars)}`, width), tone: "muted" })
     lines.push({
-      text: `cost    ${sparkline(rows.map((row) => Math.round((estimates ? row.usage.cost + row.usage.listCost : row.usage.cost) * 10_000)))}`,
+      text: truncate(
+        `cost    ${sparkline(rows.map((row) => Math.round((estimates ? row.usage.cost + row.usage.listCost : row.usage.cost) * 10_000)), bars)}`,
+        width,
+      ),
       tone: "muted",
     })
   }
-  const withSessions = tableWidths(width, [[12, 7, 7, 11, 10, 7, 9, 9]]).length === 8
-  const widths = withSessions ? [12, 7, 7, 11, 10, 7, 9, 9] : [12, 7, 11, 10, 7, 9, 9]
-  const aligns: ("left" | "right")[] = widths.map((_, index) => (index === 0 ? "left" : "right"))
-  const header = withSessions ? ["period", "steps", "sess", "prompt", "cached", "hit", "out", "cost"] : ["period", "steps", "prompt", "cached", "hit", "out", "cost"]
-  lines.push({ text: formatTableRow(header, widths, aligns), tone: HEADER_TONE })
+  const columns = fitTable<PeriodView>(
+    [
+      { header: "period", width: 10, max: 24, cell: (row) => row.label },
+      { header: "steps", width: 6, align: "right", cell: (row) => row.steps },
+      { header: "sess", width: 6, align: "right", priority: 5, cell: (row) => row.sessions },
+      { header: "prompt", width: 7, max: 10, align: "right", priority: 1, cell: (row) => row.prompt },
+      { header: "cached", width: 7, max: 10, align: "right", priority: 2, cell: (row) => row.cached },
+      { header: "hit", width: 6, max: 7, align: "right", priority: 3, cell: (row) => row.hit },
+      { header: "out", width: 7, max: 9, align: "right", priority: 4, cell: (row) => row.output },
+      { header: "cost", width: 8, max: 9, align: "right", cell: (row) => row.cost },
+    ],
+    width,
+  )
+  if (columns.length === 0) return [...lines, { text: truncate("no room for a table at this width", width), tone: "muted" }]
+  const header = formatTableRow(
+    columns.map((column) => column.header),
+    columns.map((column) => column.width),
+    columns.map((column) => column.align),
+  )
+  lines.push({ text: header, tone: HEADER_TONE })
 
   const newest = [...rows].sort((left, right) => right.at - left.at).slice(0, limit)
   for (const row of newest) {
     const buckets = usageBuckets(row.usage)
-    const cells = [
-      row.label,
-      formatCount(row.steps),
-      ...(withSessions ? [formatCount(row.sessions)] : []),
-      formatTokens(buckets.prompt),
-      formatTokens(buckets.cached),
-      formatPercent(buckets.hit, 0),
-      formatTokens(buckets.output),
-      formatSpend(buckets.cost, estimates ? buckets.listCost : 0),
-    ]
-    lines.push({ text: formatTableRow(cells, widths, aligns), tone: "base", row: { kind: "period", value: row.key } })
+    const view: PeriodView = {
+      label: row.label,
+      steps: formatCount(row.steps),
+      sessions: formatCount(row.sessions),
+      prompt: formatTokens(buckets.prompt),
+      cached: formatTokens(buckets.cached),
+      hit: formatPercent(buckets.hit, 0),
+      output: formatTokens(buckets.output),
+      cost: formatSpend(buckets.cost, estimates ? buckets.listCost : 0),
+    }
+    lines.push({
+      text: formatTableRow(
+        columns.map((column) => column.cell(view)),
+        columns.map((column) => column.width),
+        columns.map((column) => column.align),
+      ),
+      tone: "base",
+      row: { kind: "period", value: row.key },
+    })
   }
   lines.push({ text: "", tone: "muted" })
+  const total: PeriodView = {
+    label: "total",
+    steps: formatCount(totals.steps),
+    // A session active in several periods is one session, not one per period:
+    // the total row uses the range's distinct count when given.
+    sessions: formatCount(totalSessions ?? totals.sessions),
+    prompt: formatTokens(overall.prompt),
+    cached: formatTokens(overall.cached),
+    hit: formatPercent(overall.hit, 0),
+    output: formatTokens(overall.output),
+    cost: formatSpend(overall.cost, estimates ? overall.listCost : 0),
+  }
   lines.push({
     text: formatTableRow(
-      [
-        "total",
-        formatCount(totals.steps),
-        // A session active in several periods is one session, not one per
-        // period: the total row uses the range's distinct count when given.
-        ...(withSessions ? [formatCount(totalSessions ?? totals.sessions)] : []),
-        formatTokens(overall.prompt),
-        formatTokens(overall.cached),
-        formatPercent(overall.hit, 0),
-        formatTokens(overall.output),
-        formatSpend(overall.cost, estimates ? overall.listCost : 0),
-      ],
-      widths,
-      aligns,
+      columns.map((column) => column.cell(total)),
+      columns.map((column) => column.width),
+      columns.map((column) => column.align),
     ),
     tone: HEADER_TONE,
   })
-  if (rows.length === 0) lines.push({ text: "no usage recorded for this range", tone: "muted" })
+  if (rows.length === 0) lines.push({ text: truncate("no usage recorded for this range", width), tone: "muted" })
   return lines
 }
 
@@ -1173,58 +1370,91 @@ export function periodLines(
 // Latency
 // ---------------------------------------------------------------------------
 
+/** One metric line for a panel too narrow for the fixed percentile table. */
+function latencyMetric(label: string, values: readonly string[], width: number): string {
+  const prefix = padCell(label, 11)
+  let text = `${prefix}${values[0] ?? "–"}`
+  for (let index = 1; index < values.length; index += 1) {
+    const next = `${text} · ${values[index]!}`
+    if (next.length > width) break
+    text = next
+  }
+  return text
+}
+
 export function latencyLines(report: LatencyReport, width: number, groups?: readonly LatencyGroupRow[] | undefined, limit = 12, estimates = true): PanelLine[] {
   const lines: PanelLine[] = []
-  lines.push({
-    text: formatTableRow(
-      ["wall", "p50", formatMs(report.wall.p50), "p90", formatMs(report.wall.p90), "p99", formatMs(report.wall.p99), `n ${formatCount(report.wall.count)}`],
-      [10, 4, 9, 4, 9, 4, 9, 12],
-    ),
-    tone: "base",
-  })
-  lines.push({
-    text: formatTableRow(["stream", "p50", formatMs(report.stream.p50), "p90", formatMs(report.stream.p90), "p99", formatMs(report.stream.p99)], [10, 4, 9, 4, 9, 4, 9]),
-    tone: "base",
-  })
-  lines.push({
-    text: formatTableRow(["throughput", "p50", formatTps(report.tps.p50), "p90", formatTps(report.tps.p90), "p99", formatTps(report.tps.p99)], [10, 4, 9, 4, 9, 4, 9]),
-    tone: "base",
-  })
+  if (width >= 68) {
+    lines.push({
+      text: formatTableRow(
+        ["wall", "p50", formatMs(report.wall.p50), "p90", formatMs(report.wall.p90), "p99", formatMs(report.wall.p99), `n ${formatCount(report.wall.count)}`],
+        [10, 4, 9, 4, 9, 4, 9, 12],
+      ),
+      tone: "base",
+    })
+    lines.push({
+      text: formatTableRow(["stream", "p50", formatMs(report.stream.p50), "p90", formatMs(report.stream.p90), "p99", formatMs(report.stream.p99)], [10, 4, 9, 4, 9, 4, 9]),
+      tone: "base",
+    })
+    lines.push({
+      text: formatTableRow(["throughput", "p50", formatTps(report.tps.p50), "p90", formatTps(report.tps.p90), "p99", formatTps(report.tps.p99)], [10, 4, 9, 4, 9, 4, 9]),
+      tone: "base",
+    })
+  } else {
+    // The three-row percentile table needs 68 columns. Below that each metric
+    // keeps p50 and adds p90/p99 while they fit, instead of overflowing.
+    lines.push({
+      text: latencyMetric("wall", [`p50 ${formatMs(report.wall.p50)}`, `p90 ${formatMs(report.wall.p90)}`, `p99 ${formatMs(report.wall.p99)}`, `n ${formatCount(report.wall.count)}`], width),
+      tone: "base",
+    })
+    lines.push({
+      text: latencyMetric("stream", [`p50 ${formatMs(report.stream.p50)}`, `p90 ${formatMs(report.stream.p90)}`, `p99 ${formatMs(report.stream.p99)}`], width),
+      tone: "base",
+    })
+    lines.push({
+      text: latencyMetric("throughput", [`p50 ${formatTps(report.tps.p50)}`, `p90 ${formatTps(report.tps.p90)}`, `p99 ${formatTps(report.tps.p99)}`], width),
+      tone: "base",
+    })
+  }
   lines.push({ text: "", tone: "muted" })
   lines.push({
     text: truncate("wall = request to completed · stream = request to last chunk · throughput = output+reasoning tokens/s", width),
     tone: "muted",
   })
-  if (report.wall.count === 0) lines.push({ text: "no completed steps for this range", tone: "muted" })
+  if (report.wall.count === 0) lines.push({ text: truncate("no completed steps for this range", width), tone: "muted" })
 
   if (groups !== undefined && groups.length > 0) {
     lines.push({ text: "", tone: "muted" })
     lines.push({ text: "by group", tone: HEADER_TONE })
-    const widths = width >= 110 ? [24, 6, 9, 9, 9, 9, 9, 9] : [16, 5, 8, 8, 8, 8, 8, 8]
-    const aligns: ("left" | "right")[] = ["left", "right", "right", "right", "right", "right", "right", "right"]
-    lines.push({ text: formatTableRow(["group", "n", "wall p50", "wall p90", "stream", "tps p50", "tps p90", "cost"], widths, aligns), tone: "muted" })
-    for (const row of groups.slice(0, limit)) {
-      const thin = row.count < 5
-      lines.push({
-        text: formatTableRow(
-          [
-            row.label,
-            formatCount(row.count),
-            formatMs(row.wall.p50),
-            formatMs(row.wall.p90),
-            formatMs(row.stream.p50),
-            formatTps(row.tps.p50),
-            formatTps(row.tps.p90),
-            formatSpend(row.usage.cost, estimates ? row.usage.listCost : 0),
-          ],
-          widths,
-          aligns,
-        ),
-        tone: thin ? "muted" : "base",
-        row: { kind: "model", value: row.key },
-      })
+    const columns = fitTable<LatencyGroupRow>(
+      [
+        { header: "group", width: 8, max: 32, cell: (row) => row.label },
+        { header: "n", width: 4, align: "right", cell: (row) => formatCount(row.count) },
+        { header: "wall p50", width: 8, align: "right", cell: (row) => formatMs(row.wall.p50) },
+        { header: "wall p90", width: 8, max: 9, align: "right", priority: 1, cell: (row) => formatMs(row.wall.p90) },
+        { header: "stream", width: 6, max: 9, align: "right", priority: 2, cell: (row) => formatMs(row.stream.p50) },
+        { header: "tps p50", width: 8, max: 9, align: "right", cell: (row) => formatTps(row.tps.p50) },
+        { header: "tps p90", width: 8, max: 9, align: "right", priority: 3, cell: (row) => formatTps(row.tps.p90) },
+        { header: "cost", width: 8, max: 9, align: "right", cell: (row) => formatSpend(row.usage.cost, estimates ? row.usage.listCost : 0) },
+      ],
+      width,
+    )
+    if (columns.length > 0) {
+      lines.push({ text: formatTableRow(columns.map((column) => column.header), columns.map((column) => column.width), columns.map((column) => column.align)), tone: "muted" })
+      for (const row of groups.slice(0, limit)) {
+        const thin = row.count < 5
+        lines.push({
+          text: formatTableRow(
+            columns.map((column) => column.cell(row)),
+            columns.map((column) => column.width),
+            columns.map((column) => column.align),
+          ),
+          tone: thin ? "muted" : "base",
+          row: { kind: "model", value: row.key },
+        })
+      }
     }
-    lines.push({ text: "n < 5 is dimmed: too few samples to compare", tone: "muted" })
+    lines.push({ text: truncate("n < 5 is dimmed: too few samples to compare", width), tone: "muted" })
   }
   return lines
 }
@@ -1232,6 +1462,16 @@ export function latencyLines(report: LatencyReport, width: number, groups?: read
 // ---------------------------------------------------------------------------
 // Sessions
 // ---------------------------------------------------------------------------
+
+type SessionView = {
+  title: string
+  steps: string
+  prompt: string
+  cached: string
+  hit: string
+  output: string
+  cost: string
+}
 
 export function sessionsLines(
   rows: readonly SessionUsage[],
@@ -1244,10 +1484,25 @@ export function sessionsLines(
 ): PanelLine[] {
   const limit = options?.limit ?? 20
   const estimates = options?.estimates !== false
-  const widths = [Math.max(18, Math.floor(width * 0.36)), 7, 11, 10, 7, 9, 9]
-  const aligns: ("left" | "right")[] = ["left", "right", "right", "right", "right", "right", "right"]
+  const columns = fitTable<SessionView>(
+    [
+      { header: "title", width: 10, max: 48, cell: (row) => row.title },
+      { header: "steps", width: 6, align: "right", cell: (row) => row.steps },
+      { header: "prompt", width: 7, max: 10, align: "right", priority: 1, cell: (row) => row.prompt },
+      { header: "cached", width: 7, max: 10, align: "right", priority: 2, cell: (row) => row.cached },
+      { header: "hit", width: 6, max: 7, align: "right", priority: 3, cell: (row) => row.hit },
+      { header: "out", width: 7, max: 9, align: "right", priority: 4, cell: (row) => row.output },
+      // The cost is the one column a narrow panel must keep: the list is a
+      // spend report before it is a token report.
+      { header: "cost", width: 8, max: 9, align: "right", cell: (row) => row.cost },
+    ],
+    width,
+  )
   const lines: PanelLine[] = [
-    { text: formatTableRow(["title", "steps", "prompt", "cached", "hit", "out", "cost"], widths, aligns), tone: HEADER_TONE },
+    {
+      text: formatTableRow(columns.map((column) => column.header), columns.map((column) => column.width), columns.map((column) => column.align)),
+      tone: HEADER_TONE,
+    },
   ]
   const byID = new Map(rows.map((row) => [row.sessionID, row]))
   const ordered = rows.filter((row) => row.parentID === undefined || !byID.has(row.parentID))
@@ -1256,21 +1511,21 @@ export function sessionsLines(
 
   for (const row of orderedAll.slice(0, limit)) {
     const child = row.parentID !== undefined && byID.has(row.parentID)
-    const title = truncate(row.title ?? row.sessionID, Math.max(8, widths[0]! - (child ? 2 : 0)))
     const buckets = usageBuckets(row)
+    const view: SessionView = {
+      title: `${child ? "↳ " : ""}${row.title ?? row.sessionID}`,
+      steps: formatCount(buckets.steps),
+      prompt: formatTokens(buckets.prompt),
+      cached: formatTokens(buckets.cached),
+      hit: formatPercent(buckets.hit, 0),
+      output: formatTokens(buckets.output),
+      cost: formatSpend(buckets.cost, estimates ? buckets.listCost : 0),
+    }
     lines.push({
       text: formatTableRow(
-        [
-          `${child ? "↳ " : ""}${title}`,
-          formatCount(buckets.steps),
-          formatTokens(buckets.prompt),
-          formatTokens(buckets.cached),
-          formatPercent(buckets.hit, 0),
-          formatTokens(buckets.output),
-          formatSpend(buckets.cost, estimates ? buckets.listCost : 0),
-        ],
-        widths,
-        aligns,
+        columns.map((column) => column.cell(view)),
+        columns.map((column) => column.width),
+        columns.map((column) => column.align),
       ),
       tone: child ? "muted" : "base",
       row: { kind: "session", value: row.sessionID },
@@ -1288,15 +1543,18 @@ export function sessionsLines(
     const share = rows.reduce((sum, row) => sum + row.steps, 0)
     lines.push({ text: "", tone: "muted" })
     lines.push({
-      text: `subagents ${formatCount(options.rollup.subagentSteps)} steps (${formatPercent(share > 0 ? options.rollup.subagentSteps / share : undefined)}) · ${formatSpend(
-        options.rollup.subagentCost,
-        estimates ? (options.rollup.subagentListCost ?? 0) : 0,
-      )}`,
+      text: truncate(
+        `subagents ${formatCount(options.rollup.subagentSteps)} steps (${formatPercent(share > 0 ? options.rollup.subagentSteps / share : undefined)}) · ${formatSpend(
+          options.rollup.subagentCost,
+          estimates ? (options.rollup.subagentListCost ?? 0) : 0,
+        )}`,
+        width,
+      ),
       tone: "muted",
     })
   }
-  if (rows.length > limit) lines.push({ text: `… ${count(rows.length - limit, "more session")} · narrow the range`, tone: "muted" })
-  if (rows.length === 0) lines.push({ text: "no sessions recorded for this range", tone: "muted" })
+  if (rows.length > limit) lines.push({ text: truncate(`… ${count(rows.length - limit, "more session")} · narrow the range`, width), tone: "muted" })
+  if (rows.length === 0) lines.push({ text: truncate("no sessions recorded for this range", width), tone: "muted" })
   return lines
 }
 
@@ -1310,18 +1568,24 @@ export function dbLines(data: { info: DbInfo; busy?: boolean | undefined; now: n
   const size = (bytes: number) => `${(bytes / 1_048_576).toFixed(1)} MB`
   lines.push({ text: truncate(data.info.path, width), tone: "base" })
   lines.push({
-    text: `${size(data.info.bytes)}${data.info.walBytes === undefined ? "" : ` + ${size(data.info.walBytes)} wal`} · schema v${data.info.schemaVersion}`,
+    text: truncate(
+      `${size(data.info.bytes)}${data.info.walBytes === undefined ? "" : ` + ${size(data.info.walBytes)} wal`} · schema v${data.info.schemaVersion}`,
+      width,
+    ),
     tone: "muted",
   })
   lines.push({ text: "", tone: "muted" })
   lines.push({ text: "what it holds", tone: HEADER_TONE })
   for (const table of data.info.tables) {
-    lines.push({ text: `  ${padCell(table.name, 12)}${formatCount(table.rows)} rows`, tone: table.rows === 0 ? "muted" : "base" })
+    lines.push({ text: truncate(`  ${padCell(table.name, 12)}${formatCount(table.rows)} rows`, width), tone: table.rows === 0 ? "muted" : "base" })
   }
   lines.push({
-    text: `  window      ${data.info.firstAt === undefined ? "–" : new Date(data.info.firstAt).toLocaleDateString("en-GB")} → ${
-      data.info.lastAt === undefined ? "–" : new Date(data.info.lastAt).toLocaleDateString("en-GB")
-    }`,
+    text: truncate(
+      `  window      ${data.info.firstAt === undefined ? "–" : new Date(data.info.firstAt).toLocaleDateString("en-GB")} → ${
+        data.info.lastAt === undefined ? "–" : new Date(data.info.lastAt).toLocaleDateString("en-GB")
+      }`,
+      width,
+    ),
     tone: "muted",
   })
 
@@ -1354,7 +1618,7 @@ export function dbLines(data: { info: DbInfo; busy?: boolean | undefined; now: n
       tone: data.info.schemaVersion < 10 || data.info.unpriced > 0 ? "base" : "muted",
     })
   }
-  const widths = [10, 13, 10]
+  const widths = [9, 11, 10]
   lines.push({ text: formatTableRow(["keep", "prunes", "older than"], widths, ["left", "right", "left"]), tone: "muted" })
   for (const option of data.info.removable) {
     const before = new Date(data.now - option.days * 24 * 60 * 60 * 1000).toLocaleDateString("en-GB")
@@ -1374,7 +1638,7 @@ export function dbLines(data: { info: DbInfo; busy?: boolean | undefined; now: n
   })
   if (data.busy === true) {
     lines.push({ text: "", tone: "muted" })
-    lines.push({ text: "the recorder is writing: try the vacuum again in a moment", tone: "warning" })
+    lines.push({ text: truncate("the recorder is writing: try the vacuum again in a moment", width), tone: "warning" })
   }
   return lines
 }
@@ -1414,31 +1678,87 @@ export function turnStats(turn: TurnUsage): TurnStats {
 }
 
 /**
+ * A budget form of the turn line for a panel too narrow for the live line.
+ * It always keeps the money and the identity, then adds the token volumes
+ * while they fit. `turnsLines` uses the full line whenever it fits, so this
+ * only changes the rows that would otherwise have their tail cut off.
+ */
+export function compactTurnLine(stats: TurnStats, width: number, options?: LineFormatOptions): string {
+  const labels = { ...DEFAULT_LABELS, ...options?.labels }
+  const fields = { ...DEFAULT_FIELDS, ...options?.fields }
+  const estimates = options?.estimates !== false
+  const headParts: string[] = []
+  if (fields.clock && stats.endAt !== undefined) headParts.push(formatClock(stats.endAt))
+  if (stats.providerID !== undefined) {
+    let identity = stats.providerID
+    if (fields.model && stats.modelID !== undefined) identity += `/${stats.modelID}`
+    if (fields.variant && stats.variant) identity += ` ${stats.variant}`
+    headParts.push(identity)
+  }
+  let head = headParts.join(" ")
+  const totals = options?.turnTotals === "sum" ? stats.totals : stats.latest
+  const display = displayTotals(totals)
+  const money = fields.cost ? formatMoney(stats.totals.cost, estimates ? stats.totals.listCost : 0, labels.estimate) : undefined
+  const cost = money === undefined ? undefined : `${labels.cost} ${money}`.trim()
+  const warning =
+    fields.cacheExpiry && stats.cacheExpired
+      ? `⚠ ${labels.cacheExpired} (−${formatTokens(stats.cacheDropTokens)}${stats.drops.length > 1 ? ` ×${stats.drops.length}` : ""})`
+      : undefined
+  // Money and the cache warning are the facts that must survive; the tokens
+  // are added only while the line still fits.
+  let suffix = [warning, cost].filter((part): part is string => part !== undefined).join(" · ")
+  if (suffix !== "" && suffix.length + 3 > width) suffix = cost ?? suffix
+  head = truncate(head, Math.max(0, width - (suffix === "" ? 0 : suffix.length + 3)))
+  if (!fields.turn || stats.totals.steps === 0) return [head, suffix].filter((part) => part !== "").join(" · ")
+  const input =
+    display.prompt === display.input
+      ? `${labels.input} ${formatTokens(display.input)}`
+      : `${labels.input} ${formatTokens(display.input)} (${formatTokens(display.prompt)})`
+  const volumes = [
+    input,
+    `${labels.cached} ${formatTokens(display.cached)}`,
+    `${labels.output} ${formatTokens(display.output)}`,
+    ...(fields.reasoning ? [`${labels.reasoning} ${formatTokens(display.reasoning)}`] : []),
+  ]
+  let numbers = ""
+  for (const volume of volumes) {
+    const next = numbers === "" ? volume : `${numbers}, ${volume}`
+    if ([head, next, suffix].filter((part) => part !== "").join(" · ").length > width) break
+    numbers = next
+  }
+  return [head, numbers, suffix].filter((part) => part !== "").join(" · ")
+}
+
+/**
  * Per-prompt history: one line per finished turn, rendered by the same
  * formatter as the live line (without the session segment, which would repeat
- * the same totals on every row).
+ * the same totals on every row). A narrow panel uses `compactTurnLine` rather
+ * than cutting the money off the end of the line.
  */
 export function turnsLines(rows: readonly TurnUsage[], width: number, options?: LineFormatOptions & { sessionTitles?: Map<string, string> | undefined }): PanelLine[] {
   const lines: PanelLine[] = []
   const warning = rows.filter((turn) => turn.drops.length > 0).length
   lines.push({
-    text: `${count(rows.length, "turn")} · newest first${warning > 0 ? ` · ${count(warning, "turn")} with a cache loss` : ""}`,
+    text: truncate(`${count(rows.length, "turn")} · newest first${warning > 0 ? ` · ${count(warning, "turn")} with a cache loss` : ""}`, width),
     tone: "muted",
   })
   const showSession = options?.sessionTitles !== undefined
   for (const turn of rows) {
-    const line = formatLine(turnStats(turn), {
+    const stats = turnStats(turn)
+    const line = formatLine(stats, {
       ...options,
       fields: { ...options?.fields, session: false },
     })
     const title = showSession ? `${truncate(options!.sessionTitles!.get(turn.sessionID) ?? turn.sessionID, 18)}  ` : ""
+    const available = Math.max(0, width - title.length)
+    const text = `${title}${line.length <= available ? line : compactTurnLine(stats, available, { ...options, fields: { ...options?.fields, session: false } })}`
     lines.push({
-      text: truncate(`${title}${line}`, width),
+      text: truncate(text, width),
       tone: turn.drops.length > 0 || turn.providerChanged ? "warning" : "base",
       row: { kind: "turn", value: turn.sessionID },
     })
   }
-  if (rows.length === 0) lines.push({ text: "no finished turns for this range", tone: "muted" })
+  if (rows.length === 0) lines.push({ text: truncate("no finished turns for this range", width), tone: "muted" })
   return lines
 }
 

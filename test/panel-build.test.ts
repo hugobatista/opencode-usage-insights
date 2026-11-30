@@ -277,10 +277,19 @@ describe("buildPanel", () => {
       })
     }
     const lines = buildPanel(request(db, { view: "periods", granularity: "day" }))
+    const header = lines.find((line) => line.text.startsWith("period"))!
     const total = lines.find((line) => line.text.startsWith("total"))!
-    // Columns: period (12), steps (7), sess (7), … separated by single spaces.
-    expect(total.text.slice(13, 20).trim()).toBe("2") // steps, both days
-    expect(total.text.slice(21, 28).trim()).toBe("1") // one session, not two
+    // The period column grows with the panel, so the columns are located by
+    // their header instead of by a hard-coded offset.
+    const column = (start: string, end: string): string => {
+      const from = header.text.indexOf(start)
+      const to = header.text.indexOf(end)
+      expect(from).toBeGreaterThanOrEqual(0)
+      expect(to).toBeGreaterThan(from)
+      return total.text.slice(from, to).trim()
+    }
+    expect(column("steps", "sess")).toBe("2") // steps, both days
+    expect(column("sess", "prompt")).toBe("1") // one session, not two
     db.close()
   })
 
@@ -684,4 +693,54 @@ describe("each view builds", () => {
       db.close()
     })
   }
+})
+
+describe("the responsive panel", () => {
+  // The widths the Desktop can measure: the narrowest supported report, the
+  // 520px default, the widened panel in the bug report, and the server cap.
+  const widths = [34, 40, 48, 60, 68, 72, 86, 97, 120, 200]
+
+  test("no view or detail emits a line wider than the panel it asked for", () => {
+    const db = seed()
+    for (const width of widths) {
+      for (const view of PANEL_VIEWS) {
+        const lines = buildPanel(
+          request(db, { view, width, ...(view === "db" ? { database: dbInfoOf(db) } : {}) }),
+        )
+        for (const line of lines) {
+          expect(line.text.length, `${view} @ ${width}: ${line.text}`).toBeLessThanOrEqual(width)
+        }
+      }
+      const modelDetail = buildPanel(request(db, { view: "models", width, detail: { kind: "model", value: "model-a" } }))
+      const providerDetail = buildPanel(request(db, { view: "providers", width, detail: { kind: "provider", value: "opencode" } }))
+      for (const line of [...modelDetail, ...providerDetail]) {
+        expect(line.text.length, `detail @ ${width}: ${line.text}`).toBeLessThanOrEqual(width)
+      }
+    }
+    db.close()
+  })
+
+  test("the spend columns survive a narrow panel", () => {
+    const db = seed()
+    for (const width of [40, 68]) {
+      const sessions = buildPanel(request(db, { view: "sessions", width })).filter((line) => line.row?.kind === "session")
+      expect(sessions.length).toBeGreaterThan(0)
+      for (const line of sessions) expect(line.text).toContain("$")
+      const periods = buildPanel(request(db, { view: "periods", width })).filter((line) => line.row?.kind === "period")
+      expect(periods.length).toBeGreaterThan(0)
+      for (const line of periods) expect(line.text).toContain("$")
+    }
+    db.close()
+  })
+
+  test("a wide panel lets the model name and the providers through", () => {
+    const db = seed()
+    const lines = buildPanel(request(db, { view: "models", width: 120 }))
+    const header = lines[0]!.text
+    expect(header).toContain("model")
+    expect(header).toContain("providers")
+    expect(text(lines)).toContain("model-a")
+    expect(text(lines)).toContain("opencode")
+    db.close()
+  })
 })

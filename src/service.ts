@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite"
 import { basename } from "node:path"
-import { clampPanelWidth, clampTurnsLimit } from "./limits"
+import { clampPanelWidth, clampTurnsLimit, MAX_HISTORY_WIDTH } from "./limits"
 import { buildPanel, type PanelRequest } from "./panel-build"
 import {
   defaultSort,
@@ -146,7 +146,7 @@ export function createService(db: () => Database, options: ServiceOptions) {
 
   function turnHistory(input: TurnsInput): TurnsOutput {
     const handle = db()
-    const width = clamp(input.width, 20, 120)
+    const width = clamp(input.width, 20, MAX_HISTORY_WIDTH)
     const limit = clampTurnsLimit(input.limit)
     const summary = sessionSummaryLines(overview(handle, undefined, { sessionID: input.sessionID }), width, options.pricing)
     const history = sidebarLines(turns(handle, { sessionID: input.sessionID, limit }), {

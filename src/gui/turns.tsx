@@ -1,12 +1,14 @@
 /** @jsxImportSource solid-js */
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { createLatest, usePanel, usePlugin, type MountedSession } from "@opencode/plugin/gui"
+import { MAX_HISTORY_WIDTH } from "../limits"
 import { goSidebarLines, type PanelLine } from "../panel-data"
 import { QUOTA_POLL_MS } from "../quota"
 import { fetchGoQuota } from "../quota-client"
 import { usageApi } from "../rpc-client"
 import { subscriptionName } from "./go"
 import { toneClass } from "./line"
+import { createPanelMeasure } from "./measure"
 
 /**
  * The dedicated Turns insights tab. It is the full session history — the TUI
@@ -23,23 +25,37 @@ export function TurnsPanel(props: {
 }) {
   const ctx = usePlugin()
   const panel = usePanel()
+  const [columns, setColumns] = createSignal(0)
+  const measure = createPanelMeasure({
+    font: () => ctx.appearance.font("mono"),
+    animate: () => panel.animate(),
+  })
 
   const source = createMemo(() => {
-    if (!panel.visible()) return undefined
+    if (!panel.visible() || columns() === 0) return undefined
     return {
       client: props.session.server.client,
       id: props.session.id,
       directory: props.session.directory,
       refresh: props.refresh(),
+      width: Math.min(MAX_HISTORY_WIDTH, columns()),
     }
   })
 
   const result = createLatest(source, (value, signal) =>
     usageApi(value.client, { directory: value.directory }).turns(
-      { sessionID: value.id, limit: props.limit, width: 64 },
+      { sessionID: value.id, limit: props.limit, width: value.width },
       signal,
     ),
   )
+
+  // One request in flight, like the usage panel: the width that settles while
+  // a reply is on its way is applied when that reply lands.
+  createEffect(() => {
+    const next = measure.columns()
+    if (next === 0 || result.loading) return
+    if (next !== columns()) setColumns(next)
+  })
 
   const [quotaTick, setQuotaTick] = createSignal(0)
   createEffect(() => {
@@ -59,7 +75,7 @@ export function TurnsPanel(props: {
     fetchGoQuota(value.client, { directory: value.directory }, signal),
   )
   const subscription = createMemo(() => subscriptionName(props.session, props.quotaName))
-  const quotaLines = createMemo(() => goSidebarLines(quota.latest, Date.now(), 64, subscription()))
+  const quotaLines = createMemo(() => goSidebarLines(quota.latest, Date.now(), columns(), subscription()))
 
   const lines = (source: readonly PanelLine[]): PanelLine[] => source.filter((line) => line.hint !== true)
 
@@ -74,6 +90,11 @@ export function TurnsPanel(props: {
 
   return (
     <div data-component="oui-panel">
+      <span data-slot="oui-ruler-wrap" aria-hidden="true">
+        <span data-slot="oui-ruler" ref={measure.ruler}>
+          {"0".repeat(100)}
+        </span>
+      </span>
       <div data-slot="oui-header">
         <div data-slot="oui-title-row">
           <span data-slot="oui-title">{ctx.t("panel.turns")}</span>
@@ -81,7 +102,7 @@ export function TurnsPanel(props: {
         </div>
       </div>
 
-      <div data-slot="oui-body" data-scrollable>
+      <div data-slot="oui-body" data-scrollable ref={measure.body}>
         <Show
           when={result.latest}
           fallback={

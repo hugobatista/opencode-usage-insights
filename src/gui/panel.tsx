@@ -22,6 +22,7 @@ import { usageApi } from "../rpc-client"
 import type { FiltersOutput, PanelInput } from "../rpc"
 import { GoQuotaView, subscriptionName } from "./go"
 import { toneClass } from "./line"
+import { createPanelMeasure } from "./measure"
 
 /**
  * The desktop `/usage-insights` panel. The database views are formatted by the
@@ -58,18 +59,22 @@ export function UsagePanel(props: Props) {
   const settings = createMemo(() => sanitizeSettings(props.settings(), props.views))
   const subscription = createMemo(() => subscriptionName(props.session, props.quotaName))
   const view = (): PanelView => settings().view
-  const width = (): number => (panel.placement() === "mobile" ? 48 : 72)
+  const [columns, setColumns] = createSignal(0)
+  const measure = createPanelMeasure({
+    font: () => ctx.appearance.font("mono"),
+    animate: () => panel.animate(),
+  })
   const api = () => usageApi(props.session.server.client, { directory: props.session.directory })
 
   const request = createMemo<PanelInput | undefined>(() => {
     props.refresh()
-    if (!panel.visible() || view() === QUOTA_VIEW) return undefined
+    if (!panel.visible() || view() === QUOTA_VIEW || columns() === 0) return undefined
     const current = settings()
     return {
       sessionID: props.session.id,
       settings: current,
       ...(detail() !== undefined ? { detail: detail() } : {}),
-      width: width(),
+      width: columns(),
       busy: busy(),
     }
   })
@@ -83,6 +88,15 @@ export function UsagePanel(props: Props) {
   const result = createLatest(source, (value, signal) =>
     usageApi(value.client, { directory: value.directory }).panel(value.input, signal),
   )
+
+  // One request in flight: a width measured while the previous reply is on
+  // its way waits for it instead of queueing another panel query. Dragging the
+  // region then costs one request when the drag ends, not one per frame.
+  createEffect(() => {
+    const next = measure.columns()
+    if (next === 0 || result.loading) return
+    if (next !== columns()) setColumns(next)
+  })
 
   // The quota view is live host state, not a database row. Poll only while the
   // view is visible; the manual Refresh button bumps the same tick.
@@ -333,6 +347,11 @@ export function UsagePanel(props: Props) {
 
   return (
     <div data-component="oui-panel">
+      <span data-slot="oui-ruler-wrap" aria-hidden="true">
+        <span data-slot="oui-ruler" ref={measure.ruler}>
+          {"0".repeat(100)}
+        </span>
+      </span>
       <div data-slot="oui-header">
         <div data-slot="oui-title-row">
           <span data-slot="oui-title">{ctx.t("panel.title")}</span>
@@ -406,7 +425,7 @@ export function UsagePanel(props: Props) {
         )}
       </Show>
 
-      <div data-slot="oui-body" data-scrollable>
+      <div data-slot="oui-body" data-scrollable ref={measure.body}>
         <Show
           when={view() === QUOTA_VIEW}
           fallback={

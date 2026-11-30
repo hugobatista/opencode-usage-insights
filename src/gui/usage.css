@@ -2,6 +2,9 @@
    plugin follows the user's theme in light and dark mode. */
 
 [data-component="oui-panel"] {
+  --oui-mono-size: 12px;
+  --oui-mono-line: 18px;
+  position: relative;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -24,16 +27,23 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
 }
 
 [data-slot="oui-title"] {
+  flex: none;
   font-size: 13px;
   line-height: 18px;
   font-weight: 600;
   letter-spacing: -0.04px;
+  white-space: nowrap;
 }
 
 [data-slot="oui-subtitle"] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 11px;
   line-height: 16px;
   color: var(--v2-text-text-muted);
@@ -54,6 +64,11 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* Keep the vertical gutter out of the content width before the first line
+     makes the body scrollable: the measured columns must not shrink (and ask
+     for a second layout) when the scrollbar appears. Overlay scrollbars take
+     no gutter, so this costs nothing there. */
+  scrollbar-gutter: stable;
   padding: 6px 0 12px;
 }
 
@@ -63,9 +78,31 @@
   min-width: max-content;
   padding: 0 12px;
   font-family: var(--v2-font-family-mono, var(--font-family-mono, monospace));
-  font-size: 12px;
-  line-height: 18px;
+  font-size: var(--oui-mono-size);
+  line-height: var(--oui-mono-line);
   white-space: pre;
+}
+
+/* The hidden ruler is the panel's character grid: 100 cells in the same font
+   as the lines. It is clipped, out of flow, and never interactive. */
+[data-slot="oui-ruler-wrap"] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+[data-slot="oui-ruler"] {
+  display: block;
+  width: max-content;
+  white-space: pre;
+  font-family: var(--v2-font-family-mono, var(--font-family-mono, monospace));
+  font-size: var(--oui-mono-size);
+  line-height: var(--oui-mono-line);
 }
 
 [data-slot="oui-line"] {
@@ -123,8 +160,13 @@ button[data-slot="oui-line"][data-selectable="true"]:focus-visible {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   padding: 8px 12px 4px;
   flex: none;
+}
+
+[data-slot="oui-detail-head"] [data-slot="oui-subtitle"] {
+  flex: 1;
 }
 
 [data-slot="oui-divider"] {

@@ -17,6 +17,7 @@ import {
   formatPercent,
   formatTableRow,
   formatTps,
+  fitTableColumns,
   goQuotaLines,
   goSidebarLines,
   helpLines,
@@ -265,6 +266,51 @@ describe("formatting helpers", () => {
   })
 })
 
+describe("fitTableColumns", () => {
+  // model (grows), steps, an optional cost, an optional idle column that must
+  // leave room for the model before it is taken.
+  const columns = [
+    { width: 10, max: 30 },
+    { width: 6 },
+    { width: 8, priority: 1 },
+    { width: 8, priority: 2, reserve: 5 },
+  ]
+
+  test("drops optional columns and gives the leftover to the text column", () => {
+    // 10 + 6 + one gap = 17; the first optional needs 26.
+    expect(fitTableColumns(columns, 20)).toEqual([
+      { index: 0, width: 13 },
+      { index: 1, width: 6 },
+    ])
+    expect(fitTableColumns(columns, 26)).toEqual([
+      { index: 0, width: 10 },
+      { index: 1, width: 6 },
+      { index: 2, width: 8 },
+    ])
+  })
+
+  test("adds options in priority order and honours a reserve", () => {
+    // The idle column fits the raw width but not the space the model needs.
+    expect(fitTableColumns(columns, 39)).toEqual([
+      { index: 0, width: 23 },
+      { index: 1, width: 6 },
+      { index: 2, width: 8 },
+    ])
+    expect(fitTableColumns(columns, 40)).toEqual([
+      { index: 0, width: 15 },
+      { index: 1, width: 6 },
+      { index: 2, width: 8 },
+      { index: 3, width: 8 },
+    ])
+  })
+
+  test("drops the last required column when even the core cannot fit", () => {
+    expect(fitTableColumns(columns, 15)).toEqual([{ index: 0, width: 15 }])
+    expect(fitTableColumns([{ width: 10 }], 40)).toEqual([{ index: 0, width: 10 }])
+    expect(fitTableColumns([], 40)).toEqual([])
+  })
+})
+
 describe("overviewLines", () => {
   test("summarises the range with counts and cached ratio", () => {
     const lines = overviewLines({ usage: overview(), session: undefined, range: "7d" }, 100)
@@ -291,6 +337,33 @@ describe("overviewLines", () => {
     expect(text(mixed)).toContain(`${padCell("cost", 11)}$0.1200 + ≈ $3.40`)
     const hidden = overviewLines({ usage: overview({ cost: 0, listCost: 0.0344 }), session: undefined, range: "all", estimates: false }, 100)
     expect(text(hidden)).toContain(`${padCell("cost", 11)}$0`)
+  })
+
+  test("caps the sparkline and splits a long coverage pair on a narrow panel", () => {
+    const lines = overviewLines(
+      {
+        usage: overview(),
+        session: undefined,
+        range: "all",
+        activity: Array.from({ length: 60 }, (_, index) => index + 1),
+        coverage: {
+          steps: 10,
+          models: 3,
+          providers: 2,
+          missingModel: 1,
+          unsettled: 0,
+          missingTps: 1,
+          firstAt: 1_800_000_000_000,
+          lastAt: 1_800_000_600_000,
+        },
+      },
+      40,
+    )
+    for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(40)
+    // The window value gets its own indented line instead of overflowing.
+    expect(text(lines)).toContain("window")
+    expect(text(lines)).toContain("→")
+    expect(text(lines)).toContain("activity")
   })
 
   test("shows the compaction/title part of a complete cost total", () => {
@@ -411,12 +484,25 @@ describe("modelsLines", () => {
     expect(text(lines)).not.toContain("switch")
   })
 
-  test("drops the cost column on narrow panels and notes hidden models", () => {
+  test("keeps the cost column while it fits and notes hidden models", () => {
     const rows = Array.from({ length: 4 }, (_, index) => model({ modelID: `model-${index}` }))
-    // At 48 columns only the essential columns fit: the cost column goes.
+    // At 48 columns the cost is worth more than the output column: it stays
+    // and the table still fits. At 40 it no longer fits and is dropped.
     const narrow = modelsLines(rows, 48, undefined, 2)
-    expect(narrow[0]!.text).not.toContain("cost")
+    expect(narrow[0]!.text).toContain("cost")
+    expect(narrow[0]!.text).not.toContain("out")
+    expect(modelsLines(rows, 40, undefined, 2)[0]!.text).not.toContain("cost")
     expect(text(narrow)).toContain("… 2 more models")
+  })
+
+  test("uses the width: the model name and the cost stay on a widened panel", () => {
+    const rows = [model({ modelID: "deepseek-v4.1-flash-free", variant: "max" })]
+    for (const width of [68, 97, 120]) {
+      const lines = modelsLines(rows, width)
+      expect(lines[1]!.text).toContain("deepseek-v4.1-flash-free max")
+      expect(lines[1]!.text).toContain("$0.4200")
+      for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(width)
+    }
   })
 
   test("explains an empty range", () => {
@@ -514,6 +600,10 @@ describe("sessionsLines", () => {
     expect(text(lines)).toContain("/project")
     expect(text(lines)).toContain("$1.25")
     expect(text(lines)).toContain("96%")
+    // A narrow panel keeps the spend column and still fits the width.
+    const narrow = sessionsLines(rows, 68)
+    expect(text(narrow)).toContain("$1.25")
+    for (const line of narrow) expect(line.text.length).toBeLessThanOrEqual(68)
   })
 
   test("includes non-step usage in the session cost and names it", () => {
@@ -842,6 +932,16 @@ describe("turnsLines", () => {
     )
     expect(lines[1]!.text).not.toContain("sess")
     expect(lines[1]!.tone).toBe("base")
+  })
+
+  test("keeps the cost on a narrow panel instead of cutting the tail", () => {
+    for (const width of [68, 97]) {
+      const lines = turnsLines([turn()], width)
+      expect(lines[1]!.text).toContain("cost $0.0100")
+      expect(lines[1]!.text.length).toBeLessThanOrEqual(width)
+    }
+    // The volumes are added back while they fit.
+    expect(turnsLines([turn()], 97)[1]!.text).toContain("in 1.62k")
   })
 
   test("counts the steps of a tool-call loop and flags a changed provider", () => {

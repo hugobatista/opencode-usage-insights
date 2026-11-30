@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test"
-import { MAX_PANEL_WIDTH, MAX_TURNS, clampPanelWidth, clampTurnsLimit } from "../src/limits"
+import { MAX_HISTORY_WIDTH, MAX_PANEL_WIDTH, MAX_TURNS, clampPanelWidth, clampTurnsLimit, panelColumns } from "../src/limits"
 import { UsageInsights } from "../src/rpc"
 
 describe("the shared request limits", () => {
   test("match the RPC schemas", () => {
     expect(UsageInsights.methods.panel.input.properties.width.maximum).toBe(MAX_PANEL_WIDTH)
+    expect(UsageInsights.methods.turns.input.properties.width.maximum).toBe(MAX_HISTORY_WIDTH)
     expect(UsageInsights.methods.turns.input.properties.limit.maximum).toBe(MAX_TURNS)
   })
 
@@ -16,6 +17,21 @@ describe("the shared request limits", () => {
     expect(clampPanelWidth(19)).toBe(20)
     expect(clampPanelWidth(60.6)).toBe(61)
     expect(clampPanelWidth(Number.NaN)).toBe(20)
+  })
+
+  test("turn a measured body into the grid the server formats", () => {
+    // 496px of body at a 7.2px advance: the default 520px panel less padding.
+    expect(panelColumns(496, 7.2)).toBe(68)
+    expect(panelColumns(700, 7.2)).toBe(97)
+    expect(panelColumns(495, 7.2)).toBe(68)
+    expect(panelColumns(494, 7.2)).toBe(68)
+    expect(panelColumns(3_600, 7.2)).toBe(MAX_PANEL_WIDTH)
+    // A body that is not laid out yields 0, which the caller keeps as "no
+    // measurement" instead of asking the server for the minimum panel.
+    expect(panelColumns(0, 7.2)).toBe(0)
+    expect(panelColumns(-10, 7.2)).toBe(0)
+    expect(panelColumns(Number.NaN, 7.2)).toBe(0)
+    expect(panelColumns(496, 0)).toBe(0)
   })
 
   test("clamp a turn limit before the RPC sees it", () => {

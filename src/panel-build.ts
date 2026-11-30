@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite"
 import { formatTokens } from "./core"
+import { clampPanelWidth } from "./limits"
 import {
   cacheDropsOf,
   cachePairs,
@@ -44,6 +45,7 @@ import {
   cacheLines,
   dbLines,
   formatCount,
+  kvGrid,
   latencyLines,
   modelsLines,
   overviewLines,
@@ -51,6 +53,7 @@ import {
   providerSummaryLines,
   providerLines,
   sessionsLines,
+  truncate,
   turnsLines,
   type CacheModelRow,
   type Granularity,
@@ -116,11 +119,20 @@ export function detailLabel(row: PanelRow): string {
 
 /** Build the panel lines for the request. Never throws: a failure is a line. */
 export function buildPanel(request: PanelRequest): PanelLine[] {
+  // The service clamps before it asks, but this function is also the report's
+  // and the tests' entry point: keep the formatters and the final guard on one
+  // width whatever the caller used.
+  const width = clampPanelWidth(request.width)
   try {
-    return build(request)
+    // The view formatters fit their tables, but a note or a detail line can
+    // still be wider than a very narrow panel. This is the last line of
+    // defence: nothing reaches a renderer wider than the width it asked for.
+    return build({ ...request, width }).map((line) =>
+      line.text.length <= width ? line : { ...line, text: truncate(line.text, width) },
+    )
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    return [{ text: `stats query failed: ${message}`, tone: "warning" }]
+    return [{ text: truncate(`stats query failed: ${message}`, width), tone: "warning" }]
   }
 }
 
@@ -294,14 +306,20 @@ function buildDetail(
     const steps = stepRows(db, { range, filters: scoped })
     return [
       head,
-      {
-        // The same buckets as the line and the views: `in` is uncached (fresh +
-        // writes) and `prompt` is everything the provider saw.
-        text: `steps ${stats.steps} · in ${formatTokens(stats.prompt - stats.cached)} · prompt ${formatTokens(stats.prompt)} · cached ${formatTokens(
-          stats.cached,
-        )} · write ${formatTokens(stats.cacheWrite)} · hit ${percent(stats.hit)} · p50 ${percent(stats.hitP50)}`,
-        tone: "muted",
-      },
+      // One pair per line at a narrow width, two when they fit: the stats head
+      // used to be a single 87-column line that a 68-column panel cut.
+      ...kvGrid(
+        [
+          ["steps", formatCount(stats.steps)],
+          ["in", formatTokens(stats.prompt - stats.cached)],
+          ["prompt", formatTokens(stats.prompt)],
+          ["cached", formatTokens(stats.cached)],
+          ["write", formatTokens(stats.cacheWrite)],
+          ["hit", percent(stats.hit)],
+          ["p50", percent(stats.hitP50)],
+        ],
+        width,
+      ),
       { text: "", tone: "muted" },
       ...providerLines(providerBreakdownOf(steps), width, 40, estimates),
       { text: "", tone: "muted" },
@@ -324,12 +342,17 @@ function buildDetail(
     const stats = cacheStatsOf(db, { range, filters: scoped })
     return [
       head,
-      {
-        text: `steps ${stats.steps} · in ${formatTokens(stats.prompt - stats.cached)} · prompt ${formatTokens(stats.prompt)} · cached ${formatTokens(
-          stats.cached,
-        )} · hit ${percent(stats.hit)} · p50 ${percent(stats.hitP50)}`,
-        tone: "muted",
-      },
+      ...kvGrid(
+        [
+          ["steps", formatCount(stats.steps)],
+          ["in", formatTokens(stats.prompt - stats.cached)],
+          ["prompt", formatTokens(stats.prompt)],
+          ["cached", formatTokens(stats.cached)],
+          ["hit", percent(stats.hit)],
+          ["p50", percent(stats.hitP50)],
+        ],
+        width,
+      ),
       { text: "", tone: "muted" },
       ...providerLines(providerBreakdownOf(steps), width, 40, estimates),
       { text: "", tone: "muted" },
