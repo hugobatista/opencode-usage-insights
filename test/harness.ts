@@ -12,11 +12,18 @@ import { RGBA } from "@opentui/core"
 import solid from "@opentui/solid/bun-plugin"
 import { createSignal } from "solid-js"
 import type { Database } from "bun:sqlite"
-import type { LineFields, LineLabels, TurnTotalsView } from "../src/core"
 import { DEFAULT_SETTINGS, type PanelSettings } from "../src/panel-data"
 import type { RuntimeMessage, RuntimeModelRef, RuntimeTokenUsage } from "../src/line"
 import { priceTable, type ModelInfoLike } from "../src/pricing"
 import { createService } from "../src/service"
+import {
+  defaultSettingsEnvelope,
+  mergeUsageSettings,
+  sanitizeSettingsEnvelope,
+  type ServerPolicy,
+  type UsageSettingsEnvelope,
+  type UsageSettingsPatch,
+} from "../src/settings"
 import { openStatsDbReadOnly } from "../src/stats/db"
 import { resolveDbPath } from "../src/stats/paths"
 
@@ -40,6 +47,7 @@ export type KeymapCommand = {
   description?: string
   bind?: boolean | string
   palette?: boolean
+  enabled?: boolean | (() => boolean)
   slash?: { name: string; aliases?: string[]; arguments?: boolean }
   run: (input?: string) => void
 }
@@ -90,7 +98,12 @@ export type HarnessThemeOverrides = {
 }
 
 export type HarnessConfig = {
-  options?: Record<string, unknown>
+  /** The shared settings the mocked settings RPC starts with. */
+  settings?: UsageSettingsPatch
+  /** Override the read-only server policy returned with the settings. */
+  policy?: Partial<ServerPolicy>
+  /** Database path the mocked stats service reads; defaults to resolveDbPath(). */
+  dbPath?: string
   sessions?: SessionSeed[]
   /** Catalog prices the TUI line and the backfill read. */
   models?: readonly ModelInfoLike[]
@@ -148,50 +161,91 @@ export function createHarness(config: HarnessConfig = {}) {
 
   const theme = mergeTheme(DEFAULT_HARNESS_THEME, config.theme)
 
-  const options = config.options as
-    | {
-        pricing?: "auto" | "off"
-        quota?: "auto" | "off"
-        quotaName?: string
-        labels?: Partial<LineLabels>
-        fields?: Partial<LineFields>
-        turnTotals?: TurnTotalsView
-      }
-    | undefined
-  const dbPath = resolveDbPath()
+  const dbPath = resolveDbPath(config.dbPath)
   let serviceDb: Database | undefined
   const read = (): Database => {
     if (serviceDb === undefined) serviceDb = openStatsDbReadOnly(dbPath)
     return serviceDb
   }
-  const pricing = options?.pricing !== "off"
-  const service = createService(read, {
-    path: dbPath,
-    pricing,
-    maintenance: true,
-    exposePaths: false,
-    format: {
-      ...(options?.labels !== undefined ? { labels: options.labels } : {}),
-      ...(options?.fields !== undefined ? { fields: options.fields } : {}),
-      ...(options?.turnTotals !== undefined ? { turnTotals: options.turnTotals } : {}),
-      estimates: pricing,
-    },
-    priceTable: () => priceTable(config.models),
+
+  const initialPolicy = { ...defaultSettingsEnvelope().policy, ...(config.policy ?? {}) }
+  const initialSettings =
+    config.settings === undefined
+      ? defaultSettingsEnvelope().settings
+      : mergeUsageSettings(defaultSettingsEnvelope().settings, config.settings)
+  let settingsEnvelope: UsageSettingsEnvelope = sanitizeSettingsEnvelope({
+    settings: initialSettings,
+    policy: initialPolicy,
   })
-  const rpc = {
-    panel: (input: unknown) => Promise.resolve().then(() => service.panel(input as never)),
-    turns: (input: unknown) => Promise.resolve().then(() => service.turnHistory(input as never)),
-    listCost: (input: unknown) => Promise.resolve().then(() => service.listCost(input as never)),
-    filters: () => Promise.resolve().then(() => service.filters()),
-    dbInfo: () => Promise.resolve().then(() => service.dbInfo()),
-    prune: (input: unknown) => Promise.resolve().then(() => service.prune(input as never)),
-    wipe: (input: unknown) => Promise.resolve().then(() => service.wipe(input as never)),
-    vacuum: (input: unknown) => Promise.resolve().then(() => service.compact(input as never)),
-    backfill: (input: unknown) => Promise.resolve().then(() => service.backfill(input as never)),
+  const settingsEvents: Array<{ handler: (event: { data?: unknown }) => void; live: boolean }> = []
+  const emitSettings = (): void => {
+    for (const entry of settingsEvents) if (entry.live) entry.handler({ data: settingsEnvelope })
+  }
+
+  function createHarnessService() {
+    return createService(read, {
+      path: dbPath,
+      pricing: settingsEnvelope.settings.pricing,
+      maintenance: settingsEnvelope.policy.maintenance,
+      exposePaths: settingsEnvelope.policy.exposePaths,
+      format: {
+        labels: settingsEnvelope.settings.labels,
+        fields: settingsEnvelope.settings.fields,
+        turnTotals: settingsEnvelope.settings.turnTotals,
+        estimates: settingsEnvelope.settings.pricing,
+      },
+      priceTable: () => priceTable(config.models),
+    })
+  }
+  let service = createHarnessService()
+  let serviceKey = JSON.stringify({ settings: settingsEnvelope.settings, policy: settingsEnvelope.policy })
+  function currentService() {
+    const key = JSON.stringify({ settings: settingsEnvelope.settings, policy: settingsEnvelope.policy })
+    if (key !== serviceKey) {
+      service = createHarnessService()
+      serviceKey = key
+    }
+    return service
+  }
+  const dataRpc = {
+    panel: (input: unknown) => Promise.resolve().then(() => currentService().panel(input as never)),
+    turns: (input: unknown) => Promise.resolve().then(() => currentService().turnHistory(input as never)),
+    listCost: (input: unknown) => Promise.resolve().then(() => currentService().listCost(input as never)),
+    filters: () => Promise.resolve().then(() => currentService().filters()),
+    dbInfo: () => Promise.resolve().then(() => currentService().dbInfo()),
+    prune: (input: unknown) => Promise.resolve().then(() => currentService().prune(input as never)),
+    wipe: (input: unknown) => Promise.resolve().then(() => currentService().wipe(input as never)),
+    vacuum: (input: unknown) => Promise.resolve().then(() => currentService().compact(input as never)),
+    backfill: (input: unknown) => Promise.resolve().then(() => currentService().backfill(input as never)),
     events: { on: () => () => {} },
   }
+  const settingsRpc = {
+    get: () => Promise.resolve(settingsEnvelope),
+    set: (input: { patch: UsageSettingsPatch }) => {
+      settingsEnvelope = {
+        ...settingsEnvelope,
+        settings: mergeUsageSettings(settingsEnvelope.settings, input.patch),
+      }
+      emitSettings()
+      return Promise.resolve(settingsEnvelope)
+    },
+    reset: () => {
+      settingsEnvelope = defaultSettingsEnvelope(settingsEnvelope.policy)
+      emitSettings()
+      return Promise.resolve(settingsEnvelope)
+    },
+    events: {
+      on: (_name: string, handler: (event: { data?: unknown }) => void) => {
+        const entry = { handler, live: true }
+        settingsEvents.push(entry)
+        return () => {
+          entry.live = false
+        }
+      },
+    },
+  }
   const client = {
-    rpc: () => rpc,
+    rpc: (definition: { id?: string }) => (definition.id === "usage-insights.settings" ? settingsRpc : dataRpc),
     experimental: {
       usage: {
         limits: (input?: unknown) => {
@@ -205,7 +259,7 @@ export function createHarness(config: HarnessConfig = {}) {
 
   const ctx = {
     client,
-    options: config.options ?? {},
+    options: {},
     location: { directory: "/project" },
     data: {
       on: (type: string, handler: (payload: unknown) => void) => {
@@ -267,6 +321,9 @@ export function createHarness(config: HarnessConfig = {}) {
           dialogs.push(options)
           return Promise.resolve(config.confirm ?? true)
         },
+        select: () => Promise.resolve(undefined),
+        prompt: () => Promise.resolve(undefined),
+        alert: () => Promise.resolve(),
       },
     },
     keymap: {
@@ -319,6 +376,10 @@ export function createHarness(config: HarnessConfig = {}) {
     setStatus: (sessionID: string, next: "idle" | "running") => statusSignals.get(sessionID)?.[1](next),
     lineText: (sessionID: string) => pluginModule.__test.lineText!(sessionID),
     state: () => pluginModule.__test.state!(),
+    settings: () => settingsEnvelope.settings,
+    policy: () => settingsEnvelope.policy,
+    updateSettings: (patch: UsageSettingsPatch) => settingsRpc.set({ patch }).then(() => undefined),
+    resetSettings: () => settingsRpc.reset().then(() => undefined),
     settle: async () => {
       await Promise.resolve()
       await new Promise((resolve) => setTimeout(resolve, 0))

@@ -3,8 +3,7 @@ import { Plugin } from "@opencode/plugin/tui"
 import type { Context } from "@opencode/plugin/tui/context"
 import { StyledText, fg, type ColorInput } from "@opentui/core"
 import { Show, createEffect, createMemo, createRenderEffect, createSignal, onCleanup } from "solid-js"
-import { computeTurn, type LineFields, type LineLabels, type TurnStats, type TurnTotalsView } from "./core"
-import { clampTurnsLimit } from "./limits"
+import { computeTurn, type TurnStats } from "./core"
 import { lineParts, lineText, sessionTotals, toTranscriptTail, type LinePart, type RuntimeMessage, type RuntimeSessionInfo } from "./line"
 import {
   CLIENT_VIEWS,
@@ -22,7 +21,19 @@ import { costOf, priceTable, type PriceFn, type PriceTable } from "./pricing"
 import { fetchGoQuota } from "./quota-client"
 import { QUOTA_POLL_MS, quotaNameOf, type QuotaFetch, type QuotaResource } from "./quota"
 import { usageApi } from "./rpc-client"
+import { createSettingsSync } from "./settings-client"
+import {
+  defaultSettingsEnvelope,
+  defaultUsageSettings,
+  mergeUsageSettings,
+  resolveUsageSettings,
+  type ServerPolicy,
+  type UsageSettings,
+  type UsageSettingsEnvelope,
+  type UsageSettingsPatch,
+} from "./settings"
 import { TurnsSidebar } from "./sidebar"
+import { openUsageInsightsSettings, type SettingsDialogState } from "./tui-settings"
 
 /**
  * TUI side of the plugin. Two contributions:
@@ -41,46 +52,6 @@ import { TurnsSidebar } from "./sidebar"
  * remote server. When the RPC is unavailable, the line still works and the
  * panel explains itself.
  */
-
-export type Options = {
-  /** Turn the TUI side off: no line and no panel. */
-  enabled?: boolean | undefined
-  /** Server-side database path override; the TUI reads it through the RPC. */
-  db?: string | undefined
-  /** Allow the panel's prune, wipe, vacuum and backfill actions. Defaults to true. */
-  maintenance?: boolean | undefined
-  /**
-   * List-price estimates for steps the host reports as costing nothing.
-   * `off` hides them on the line, in the panel and in the sidebar, and
-   * disables the historical backfill. Defaults to `auto`.
-   */
-  pricing?: "auto" | "off" | undefined
-  /**
-   * How the turn segment counts prompt usage: `latest` (default) shows the
-   * prompt size the turn ended with, `sum` adds every step of the turn.
-   */
-  turnTotals?: TurnTotalsView | undefined
-  /** Telemetry line field toggles. */
-  fields?: Partial<LineFields> | undefined
-  /** Telemetry line label overrides. */
-  labels?: Partial<LineLabels> | undefined
-  /** Show the per-prompt history in the session sidebar (default true). */
-  sidebar?: boolean | undefined
-  /** How many turns the sidebar history shows (default 8, clamped to 1–50). */
-  sidebarTurns?: number | undefined
-  /**
-   * Read the host's OpenCode Go allowance and show the `go` view and the
-   * sidebar forecast. `off` makes no usage-limits request at all.
-   */
-  quota?: "auto" | "off" | undefined
-  /** Full subscription label; defaults to the host provider name or OpenCode Go. */
-  quotaName?: string | undefined
-  /**
-   * Show the `/usage-insights` statistics panel and its command (default
-   * true). `false` keeps the live line and the sidebar history.
-   */
-  panel?: boolean | undefined
-}
 
 /**
  * Shortest interval between two panel rebuilds. A tool-call loop ends several
@@ -106,13 +77,89 @@ export const __test: {
 export default Plugin.define({
   id: "usage-insights",
   setup(ctx: Context) {
-    const options = (ctx.options ?? {}) as Options
-    if (options.enabled === false) return
-    const panelEnabled = options.panel !== false
-    const pricing = options.pricing !== "off"
-    const quotaEnabled = options.quota !== "off"
-    const quotaActive = quotaEnabled && (options.sidebar !== false || panelEnabled)
-    const views: readonly PanelView[] = quotaEnabled ? CLIENT_VIEWS : PANEL_VIEWS
+    const [usageSettings, setUsageSettings] = createSignal<UsageSettings>(defaultUsageSettings())
+    const [policy, setPolicy] = createSignal<ServerPolicy>(defaultSettingsEnvelope().policy)
+    const [settingsError, setSettingsError] = createSignal<string | undefined>(undefined)
+    // The first `get` is the boundary between the built-in defaults and the
+    // server's value. Do not poll the Go endpoint or rebuild views against the
+    // defaults while it is in flight.
+    const [settingsLoaded, setSettingsLoaded] = createSignal(false)
+    let firstSettings = true
+    let saving = false
+
+    const envelope = (): UsageSettingsEnvelope => ({ settings: usageSettings(), policy: policy() })
+
+    const sync = createSettingsSync({
+      client: () => ctx.client,
+      set: (next) => {
+        setUsageSettings(next.settings)
+        setPolicy(next.policy)
+        setSettingsError(undefined)
+        setSettingsLoaded(true)
+        // The server formats the panel rows, so a label or field change is
+        // only visible after the next read. The first load is not a change:
+        // bumping there would throttle the first real write event.
+        if (!firstSettings) bumpRefresh()
+        firstSettings = false
+      },
+      canApply: () => !saving,
+      acceptEvent: (next) => {
+        // Our own echo is already the local value.
+        if (saving) return false
+        return JSON.stringify(next) !== JSON.stringify(envelope())
+      },
+      onLoadError: (message) => {
+        setSettingsError(message)
+        setSettingsLoaded(true)
+        firstSettings = false
+      },
+      onSaveError: (message) => {
+        setSettingsError(message)
+        ctx.ui.toast.show({ message: `Usage insights settings: ${message}`, variant: "error" })
+      },
+    })
+    sync.connect()
+
+    const panelEnabled = (): boolean => usageSettings().panel
+    const pricing = (): boolean => usageSettings().pricing
+    const quotaEnabled = (): boolean => usageSettings().quota
+    // The Go poll waits for the first settings load, but the view itself is
+    // always available: a stored `go` view must not fall back to `overview`.
+    const quotaActive = (): boolean =>
+      settingsLoaded() && quotaEnabled() && (usageSettings().sidebar || panelEnabled())
+    const views = createMemo<readonly PanelView[]>(() => (quotaEnabled() ? CLIENT_VIEWS : PANEL_VIEWS))
+    const resolved = createMemo(() => resolveUsageSettings(usageSettings()))
+
+    async function saveSettings(patch: UsageSettingsPatch): Promise<void> {
+      setUsageSettings((current) => mergeUsageSettings(current, patch))
+      saving = true
+      try {
+        await sync.update(patch)
+        bumpRefresh()
+      } finally {
+        saving = false
+      }
+    }
+
+    async function resetSettings(): Promise<void> {
+      setUsageSettings(defaultUsageSettings())
+      saving = true
+      try {
+        await sync.reset()
+        bumpRefresh()
+      } finally {
+        saving = false
+      }
+    }
+
+    const settingsState: SettingsDialogState = {
+      settings: usageSettings,
+      policy,
+      error: settingsError,
+      refresh: () => sync.refresh(true),
+      update: saveSettings,
+      reset: resetSettings,
+    }
 
     function providerName(): string | undefined {
       try {
@@ -123,7 +170,7 @@ export default Plugin.define({
       }
     }
 
-    const quotaName = quotaNameOf(options.quotaName, providerName())
+    const quotaName = (): string => quotaNameOf(resolved().quotaName, providerName())
     const PRICE_TTL_MS = 5 * 60 * 1000
     let priceCache: { table: PriceTable; at: number } | undefined
 
@@ -142,16 +189,16 @@ export default Plugin.define({
      * degrades to an explanatory line, never to a failed plugin.
      */
     const [quotaState, setQuotaState] = createSignal<QuotaFetch | undefined>(undefined)
-    const [quotaLoading, setQuotaLoading] = createSignal(quotaActive)
+    const [quotaLoading, setQuotaLoading] = createSignal(quotaActive())
     const [quotaError, setQuotaError] = createSignal<string | undefined>(undefined)
     const [quotaTick, setQuotaTick] = createSignal(0)
     let quotaGeneration = 0
     const refreshQuota = (): void => {
-      if (quotaActive) setQuotaTick((value) => value + 1)
+      if (quotaActive()) setQuotaTick((value) => value + 1)
     }
 
     createEffect(() => {
-      if (!quotaActive) return
+      if (!quotaActive()) return
       quotaTick()
       const generation = ++quotaGeneration
       const controller = new AbortController()
@@ -173,7 +220,7 @@ export default Plugin.define({
     })
 
     createEffect(() => {
-      if (!quotaActive) return
+      if (!quotaActive()) return
       const timer = setInterval(() => setQuotaTick((value) => value + 1), QUOTA_POLL_MS)
       onCleanup(() => clearInterval(timer))
     })
@@ -191,7 +238,7 @@ export default Plugin.define({
      * usable when the collection is temporarily unavailable.
      */
     function priceTableFor(): PriceTable | undefined {
-      if (!pricing) return undefined
+      if (!pricing()) return undefined
       const now = Date.now()
       if (priceCache !== undefined && now - priceCache.at < PRICE_TTL_MS) return priceCache.table
       try {
@@ -214,9 +261,9 @@ export default Plugin.define({
     // Panel state lives in the host's durable store, so the view, range, sort,
     // bucket and filters survive a restart and the command palette and the
     // panel keys mutate the same object.
-    const [settings, updateSettings] = ctx.storage.store<PanelSettings>("panel", { initial: DEFAULT_SETTINGS })
-    const patchSettings = (mutation: (draft: PanelSettings) => void): void => {
-      void updateSettings(mutation)
+    const [panelSettings, updatePanelSettings] = ctx.storage.store<PanelSettings>("panel", { initial: DEFAULT_SETTINGS })
+    const patchPanelSettings = (mutation: (draft: PanelSettings) => void): void => {
+      void updatePanelSettings(mutation)
     }
     // Bumped when a step or an execution ends: the panel and the sidebar read
     // the server database, which is not reactive by itself.
@@ -253,7 +300,7 @@ export default Plugin.define({
 
     /** The session's recorded list estimate, for the `sess` segment. */
     function listCostFor(sessionID: string): number {
-      if (!pricing) return 0
+      if (!pricing()) return 0
       return listCosts()[sessionID] ?? 0
     }
 
@@ -263,7 +310,7 @@ export default Plugin.define({
      * the RPC answers; a server that cannot answer degrades to charged money.
      */
     async function loadListCost(sessionID: string): Promise<void> {
-      if (!pricing) return
+      if (!pricing()) return
       if (pendingListCost.has(sessionID)) {
         // A write landed while the previous read was in flight. Do not drop
         // it: repeat once the current request settles, or the line keeps an
@@ -311,7 +358,7 @@ export default Plugin.define({
       if (!sessionIdle(sessionID)) return undefined
       // Track the shared write signal: a backfill, prune or wipe changes the session
       // estimate without changing the transcript, and the line must recompute.
-      if (pricing) refresh()
+      if (pricing()) refresh()
       const messages = ctx.data.session.message.list(sessionID) as unknown as RuntimeMessage[]
       const info = ctx.data.session.get(sessionID) as unknown as RuntimeSessionInfo | undefined
       // The host supplies the charged session total; the plugin database supplies
@@ -330,14 +377,7 @@ export default Plugin.define({
     type LineNode = { content: StyledText | string }
 
     function Line(props: { readonly sessionID: string }) {
-      const parts = createMemo(() =>
-        lineParts(lineFor(props.sessionID), {
-          labels: options.labels,
-          fields: options.fields,
-          turnTotals: options.turnTotals,
-          estimates: pricing,
-        }),
-      )
+      const parts = createMemo(() => lineParts(lineFor(props.sessionID), resolved().format))
       createEffect(() => {
         props.sessionID
         refresh()
@@ -370,38 +410,36 @@ export default Plugin.define({
       render: (input) => <Line sessionID={input.sessionID} />,
     })
 
-    const disposePanel = panelEnabled
-      ? ctx.ui.slot({
-          append: "session.panel",
-          render: (input) =>
-            input.name === PANEL_NAME ? (
-              <Panel
-                input={input}
-                ctx={ctx}
-                deps={{ refresh, bump: bumpRefresh }}
-                settings={settings}
-                update={patchSettings}
-                maintenance={options.maintenance !== false}
-                views={views}
-                quota={quotaResource}
-                quotaName={quotaName}
-              />
-            ) : null,
-        })
-      : () => {}
+    const disposePanel = ctx.ui.slot({
+      append: "session.panel",
+      render: (input) =>
+        input.name === PANEL_NAME && panelEnabled() ? (
+          <Panel
+            input={input}
+            ctx={ctx}
+            deps={{ refresh, bump: bumpRefresh }}
+            settings={panelSettings}
+            update={patchPanelSettings}
+            maintenance={policy().maintenance}
+            views={views()}
+            quota={quotaResource}
+            quotaName={quotaName()}
+          />
+        ) : null,
+    })
 
     const disposeSidebar = ctx.ui.slot({
       append: "sidebar.content",
       render: (input) =>
-        options.sidebar === false ? null : (
+        usageSettings().sidebar ? (
           <TurnsSidebar
             sessionID={input.sessionID}
             ctx={ctx}
-            deps={{ refresh, limit: clampTurnsLimit(options.sidebarTurns ?? 8) }}
-            quota={quotaEnabled ? quotaState : undefined}
-            quotaName={quotaName}
+            deps={{ refresh, limit: () => resolved().sidebarTurns }}
+            quota={() => (quotaEnabled() ? quotaState() : undefined)}
+            quotaName={quotaName()}
           />
-        ),
+        ) : null,
     })
 
     /**
@@ -415,9 +453,9 @@ export default Plugin.define({
      * so the command tokens are dropped before deciding.
      */
     function open(input?: string): boolean {
-      const parsed = parseArgs(input, views)
+      const parsed = parseArgs(input, views())
       if (parsed.view !== undefined || parsed.range !== undefined) {
-        patchSettings((draft) => {
+        patchPanelSettings((draft) => {
           if (parsed.view !== undefined) draft.view = parsed.view
           if (parsed.range !== undefined) draft.range = parsed.range
         })
@@ -433,37 +471,46 @@ export default Plugin.define({
       return ctx.ui.panel.open(PANEL_NAME)
     }
 
-    if (panelEnabled) {
-      ctx.keymap.layer(() => {
-        // The explicit block body avoids a TypeScript TSX parser quirk: a
-        // parenthesized object literal as an arrow body can be misread as arrow
-        // parameters when a later `) =>` exists in the same file.
-        //
-        // `mode: "global"` is required: without it the layer is pinned to the
-        // default `base` input mode, and the host only exposes a layer's palette
-        // and slash commands while that mode is active — so `/usage-insights` was
-        // invisible in the prompt completion and the command palette.
-        return {
-          mode: "global",
-          commands: [
-            {
-              id: "usage-insights.stats",
-              title: "Usage insights",
-              description: "Open the usage statistics panel",
-              group: "Usage insights",
-              bind: false,
-              palette: true,
-              slash: { name: "usage-insights", aliases: ["insights"], arguments: true },
-              run: (input?: string) => {
-                if (!open(input)) {
-                  ctx.ui.toast.show({ message: "Open a session first, then run /usage-insights", variant: "warning" })
-                }
-              },
+    ctx.keymap.layer(() => {
+      // The explicit block body avoids a TypeScript TSX parser quirk: a
+      // parenthesized object literal as an arrow body can be misread as arrow
+      // parameters when a later `) =>` exists in the same file.
+      //
+      // `mode: "global"` is required: without it the layer is pinned to the
+      // default `base` input mode, and the host only exposes a layer's palette
+      // and slash commands while that mode is active — so `/usage-insights` was
+      // invisible in the prompt completion and the command palette.
+      return {
+        mode: "global",
+        commands: [
+          {
+            id: "usage-insights.stats",
+            title: "Usage insights",
+            description: "Open the usage statistics panel",
+            group: "Usage insights",
+            bind: false,
+            palette: true,
+            enabled: () => panelEnabled(),
+            slash: { name: "usage-insights", aliases: ["insights"], arguments: true },
+            run: (input?: string) => {
+              if (!open(input)) {
+                ctx.ui.toast.show({ message: "Open a session first, then run /usage-insights", variant: "warning" })
+              }
             },
-          ],
-        }
-      })
-    }
+          },
+          {
+            id: "usage-insights.settings",
+            title: "Usage insights settings",
+            description: "Line, panel and allowance settings shared with the Desktop",
+            group: "Usage insights",
+            bind: false,
+            palette: true,
+            slash: { name: "insights-settings", aliases: ["usage-insights-settings"] },
+            run: () => void openUsageInsightsSettings(ctx, settingsState),
+          },
+        ],
+      }
+    })
 
     const watchRecorded = (): (() => void) => {
       try {
@@ -491,28 +538,25 @@ export default Plugin.define({
       ctx.data.on("model.updated", () => {
         priceCache = undefined
       }),
+      // A restarted server gets a new client; reload the shared settings and
+      // resubscribe to their event stream.
+      ctx.data.on("server.connected", () => sync.connect()),
     ]
 
     __test.line = lineFor
     __test.lineText = (sessionID: string) => {
       void loadListCost(sessionID)
-      return lineText(
-        lineParts(lineFor(sessionID), {
-          labels: options.labels,
-          fields: options.fields,
-          turnTotals: options.turnTotals,
-          estimates: pricing,
-        }),
-      )
+      return lineText(lineParts(lineFor(sessionID), resolved().format))
     }
     __test.open = open
     __test.state = () => {
-      const current = sanitizeSettings(settings, views)
+      const current = sanitizeSettings(panelSettings, views())
       return { view: current.view, range: current.range }
     }
 
     return () => {
       if (refreshTimer !== undefined) clearTimeout(refreshTimer)
+      sync.stop()
       for (const dispose of disposeEvents) dispose()
       disposeLine()
       disposePanel()

@@ -17,8 +17,6 @@ import {
 } from "@opencode/plugin/gui"
 import { Schema } from "effect"
 import { Suspense, createMemo, createSignal, lazy, onCleanup } from "solid-js"
-import type { LineFields, LineLabels, TurnTotalsView } from "./core"
-import { clampTurnsLimit } from "./limits"
 import {
   CLIENT_VIEWS,
   DEFAULT_SETTINGS,
@@ -34,6 +32,18 @@ import { usageApi } from "./rpc-client"
 import type { RuntimeMessage, RuntimeSessionInfo } from "./line"
 import { badgeForSession, type GuiBadge, type GuiLineOptions } from "./gui/line"
 import { UsageBadge } from "./gui/badge"
+import { UsageSettingsSections } from "./gui/settings-page"
+import { createSettingsSync, type SettingsSync } from "./settings-client"
+import {
+  defaultSettingsEnvelope,
+  defaultUsageSettings,
+  mergeUsagePatches,
+  mergeUsageSettings,
+  resolveUsageSettings,
+  type ServerPolicy,
+  type UsageSettingsEnvelope,
+  type UsageSettingsPatch,
+} from "./settings"
 import css from "./gui/usage.css?inline"
 import icon from "./gui/icons/usage.svg?raw"
 import en from "./gui/i18n/en"
@@ -47,25 +57,6 @@ const TurnsPanel = lazy(() => import("./gui/turns").then((module) => ({ default:
  * and the panel and the turn history come from the server's worker-backed
  * service. The same RPC is used by the TUI.
  */
-
-export type Options = {
-  enabled?: boolean | undefined
-  /** Server-side; the GUI reads the database through the RPC. */
-  db?: string | undefined
-  pricing?: "auto" | "off" | undefined
-  maintenance?: boolean | undefined
-  exposePaths?: boolean | undefined
-  turnTotals?: TurnTotalsView | undefined
-  fields?: Partial<LineFields> | undefined
-  labels?: Partial<LineLabels> | undefined
-  /** How many turns the Turns insights tab shows (default 8, clamped to 1–50). */
-  sidebarTurns?: number | undefined
-  /** Read the host's OpenCode Go allowance for the `go` view. */
-  quota?: "auto" | "off" | undefined
-  /** Full subscription label; defaults to OpenCode Go. */
-  quotaName?: string | undefined
-  panel?: boolean | undefined
-}
 
 const PanelStore = Store.global(
   Schema.Struct({
@@ -83,36 +74,199 @@ const PanelStore = Store.global(
 
 const PRICE_TTL_MS = 5 * 60 * 1000
 const REFRESH_THROTTLE_MS = 300
+/** Text fields save after a short pause so typing does not hit the RPC. */
+const SAVE_DEBOUNCE_MS = 200
 
 export default Plugin.define({
   stores: { panel: PanelStore },
   icons: { usage: icon },
   i18n: { en },
   setup(ctx) {
-    const options = (ctx.options ?? {}) as Options
-    if (options.enabled === false) return
-
-    const panelEnabled = options.panel !== false
-    const pricing = options.pricing !== "off"
-    const quotaEnabled = options.quota !== "off"
-    const quotaName = options.quotaName
-    const views: readonly PanelView[] = quotaEnabled ? CLIENT_VIEWS : PANEL_VIEWS
+    const [envelope, setEnvelope] = createSignal<UsageSettingsEnvelope>(defaultSettingsEnvelope())
+    const [settingsError, setSettingsError] = createSignal<string | undefined>(undefined)
+    // The first `get` separates the built-in defaults from the server's value;
+    // do not poll the Go endpoint against the defaults while it is in flight.
+    const [settingsLoaded, setSettingsLoaded] = createSignal(false)
+    const settings = createMemo(() => envelope().settings)
+    const resolved = createMemo(() => resolveUsageSettings(settings()))
+    const policy = createMemo<ServerPolicy>(() => envelope().policy)
+    const panelEnabled = (): boolean => settings().panel
+    const pricing = (): boolean => settings().pricing
+    const quotaEnabled = (): boolean => settings().quota
+    // The view stays available before the first load so a stored `go` view is
+    // not reset to `overview`; only the poll waits for the server's value.
+    const quotaReady = (): boolean => settingsLoaded() && quotaEnabled()
+    const quotaName = (): string | undefined => resolved().quotaName
+    const views = createMemo<readonly PanelView[]>(() => (quotaEnabled() ? CLIENT_VIEWS : PANEL_VIEWS))
+    const limit = (): number => resolved().sidebarTurns
     const key = `${ctx.id}:usage`
-    const limit = clampTurnsLimit(options.sidebarTurns ?? 8)
 
-    const settings = createMemo(() => sanitizeSettings(ctx.stores.panel.value as Partial<PanelSettings>, views))
+    function builtinServer() {
+      for (const id of ctx.servers.list()) {
+        const server = ctx.servers.get(id)
+        if (server?.builtin) return server
+      }
+      return undefined
+    }
+
+    // Settings are per server. Follow the server of the routed session, and
+    // fall back to the app's own server on Home and before the app mounts.
+    const settingsServer = () => ctx.sessions.current()?.server ?? builtinServer()
+    const serverName = createMemo(() => settingsServer()?.name)
+
+    let currentSync: SettingsSync | undefined
+    let saveTimer: ReturnType<typeof setTimeout> | undefined
+    let saveChain: Promise<void> = Promise.resolve()
+    let pendingPatch: UsageSettingsPatch | undefined
+    let pendingSync: SettingsSync | undefined
+    let saveInFlight = 0
+    let skippedSettingsEvent = false
+    let firstSettings = true
+
+    function updateSettings(patch: UsageSettingsPatch): void {
+      // The local value updates first so the settings page and the badge react
+      // immediately; the server response replaces it with the canonical copy.
+      setEnvelope((current) => ({ ...current, settings: mergeUsageSettings(current.settings, patch) }))
+      pendingPatch = mergeUsagePatches(pendingPatch, patch)
+      pendingSync = currentSync
+      clearTimeout(saveTimer)
+      saveTimer = setTimeout(() => {
+        saveTimer = undefined
+        flushSave()
+      }, SAVE_DEBOUNCE_MS)
+    }
+
+    function flushSave(): void {
+      const patch = pendingPatch
+      const target = pendingSync
+      pendingPatch = undefined
+      pendingSync = undefined
+      if (patch === undefined) return
+      const sync = target ?? currentSync
+      if (sync === undefined) {
+        setSettingsError("the settings service is unavailable")
+        return
+      }
+      saveInFlight += 1
+      saveChain = saveChain
+        .then(() => sync.update(patch))
+        .catch(() => {})
+        .finally(() => {
+          saveInFlight = Math.max(0, saveInFlight - 1)
+          if (saveInFlight === 0 && pendingPatch === undefined && saveTimer === undefined && skippedSettingsEvent) {
+            skippedSettingsEvent = false
+            void sync.refresh()
+          }
+        })
+    }
+
+    function resetSettings(): void {
+      clearTimeout(saveTimer)
+      saveTimer = undefined
+      pendingPatch = undefined
+      pendingSync = undefined
+      setEnvelope((current) => ({ ...current, settings: defaultUsageSettings() }))
+      const sync = currentSync
+      if (sync === undefined) {
+        setSettingsError("the settings service is unavailable")
+        return
+      }
+      saveInFlight += 1
+      saveChain = saveChain
+        .then(() => sync.reset())
+        .catch(() => {})
+        .finally(() => {
+          saveInFlight = Math.max(0, saveInFlight - 1)
+          if (saveInFlight === 0 && pendingPatch === undefined && saveTimer === undefined && skippedSettingsEvent) {
+            skippedSettingsEvent = false
+            void sync.refresh()
+          }
+        })
+    }
+
+    createKeyed(
+      () => settingsServer(),
+      (server) => {
+        setEnvelope(defaultSettingsEnvelope())
+        setSettingsError(undefined)
+        setSettingsLoaded(false)
+        firstSettings = true
+        if (server === undefined) return
+        let sync: SettingsSync
+        sync = createSettingsSync({
+          client: () => server.client,
+          set: (next) => {
+            // An old server's response or event must not overwrite the
+            // settings of the server now routed.
+            if (currentSync !== sync) return
+            setEnvelope(next)
+            setSettingsError(undefined)
+            setSettingsLoaded(true)
+            // The server formats the panel rows; a label or field change is
+            // only visible after the next read. The first load is not a
+            // change: bumping there would throttle the first write event.
+            if (!firstSettings) bumpRefresh()
+            firstSettings = false
+          },
+          canApply: () => saveInFlight === 0 && saveTimer === undefined,
+          acceptEvent: (next) => {
+            if (saveInFlight > 0 || saveTimer !== undefined) {
+              skippedSettingsEvent = true
+              return false
+            }
+            return JSON.stringify(next) !== JSON.stringify(envelope())
+          },
+          onLoadError: (message) => {
+            if (currentSync !== sync) return
+            setSettingsError(message)
+            setSettingsLoaded(true)
+            firstSettings = false
+          },
+          onSaveError: (message) => {
+            if (currentSync !== sync) return
+            setSettingsError(message)
+            ctx.toast.show({
+              title: ctx.t("command.settings.title"),
+              description: message,
+              variant: "error",
+            })
+          },
+        })
+        currentSync = sync
+        sync.connect()
+        const off = (() => {
+          try {
+            return server.data.on("server.connected", () => sync.connect())
+          } catch {
+            return () => {}
+          }
+        })()
+        onCleanup(() => {
+          off()
+          if (currentSync === sync) currentSync = undefined
+          // A patch queued for this server must still reach it after the user
+          // routed another session. The response is ignored by the guard above.
+          if (saveTimer !== undefined) {
+            clearTimeout(saveTimer)
+            saveTimer = undefined
+            flushSave()
+          }
+          // A new server's first load must not wait for the old server's queue.
+          saveInFlight = 0
+          skippedSettingsEvent = false
+          void saveChain.finally(() => sync.stop())
+        })
+      },
+    )
+
     const update = (mutation: (draft: PanelSettings) => void): void => {
       ctx.stores.panel.update((draft) => {
         mutation(draft as unknown as PanelSettings)
       })
     }
+    const panelSettings = createMemo(() => sanitizeSettings(ctx.stores.panel.value as Partial<PanelSettings>, views()))
 
-    const lineOptions = (): GuiLineOptions => ({
-      labels: options.labels,
-      fields: options.fields,
-      turnTotals: options.turnTotals,
-      estimates: pricing,
-    })
+    const lineOptions = (): GuiLineOptions => resolved().format
 
     const [refresh, setRefresh] = createSignal(0)
     let refreshTimer: ReturnType<typeof setTimeout> | undefined
@@ -135,6 +289,8 @@ export default Plugin.define({
     }
     onCleanup(() => {
       if (refreshTimer !== undefined) clearTimeout(refreshTimer)
+      if (saveTimer !== undefined) clearTimeout(saveTimer)
+      saveTimer = undefined
     })
 
     // The server emits `recorded` after a write. Re-read the panel and the
@@ -157,7 +313,7 @@ export default Plugin.define({
 
     const listCost = createLatest(
       () => {
-        if (!pricing) return
+        if (!pricing()) return
         const session = ctx.sessions.current()
         if (!session) return
         return {
@@ -179,7 +335,7 @@ export default Plugin.define({
 
     let priceCache: { key: string; table: PriceTable; at: number } | undefined
     function priceFor(session: MountedSession): PriceFn | undefined {
-      if (!pricing) return undefined
+      if (!pricing()) return undefined
       const cacheKey = `${session.server.id}\n${session.location?.directory ?? session.directory}`
       const now = Date.now()
       if (priceCache === undefined || priceCache.key !== cacheKey || now - priceCache.at >= PRICE_TTL_MS) {
@@ -249,7 +405,7 @@ export default Plugin.define({
         ctx.toast.show({ title: ctx.t("command.title"), description: ctx.t("command.noSession"), variant: "error" })
         return
       }
-      const parsed = parseArgs(input, views)
+      const parsed = parseArgs(input, views())
       if (parsed.view !== undefined || parsed.range !== undefined) {
         update((draft) => {
           if (parsed.view !== undefined) {
@@ -264,114 +420,126 @@ export default Plugin.define({
 
     ctx.add(Style, css)
 
-    if (panelEnabled) {
-      const command = (id: string, name: string, hidden?: true): CommandItem => ({
-        id,
-        title: ctx.t("command.title"),
-        description: ctx.t("command.description"),
-        group: ctx.t("command.group"),
-        section: "session",
-        ...(hidden === true ? { hidden: true as const } : {}),
-        slash: { name, arguments: true },
-        run: (input) => runCommand(input),
-      })
-      ctx.add(Command, () => command("usage-insights", "usage-insights"))
-      // The GUI slash type has no aliases: a hidden second command keeps
-      // `/insights` working without a duplicate palette entry.
-      ctx.add(Command, () => command("insights", "insights", true))
+    ctx.add(Command, () => ({
+      id: "usage-insights.settings",
+      title: ctx.t("command.settings.title"),
+      description: ctx.t("command.settings.description"),
+      group: ctx.t("command.group"),
+      run: () => ctx.layout.settings("usage-insights"),
+    }))
 
-      const usageTab: PanelTab = {
-        id: "usage",
-        get title() {
-          return ctx.t("panel.title")
-        },
-        closable: "hover",
-        fallback: true,
-      }
-      const turnsTab: PanelTab = {
-        id: "turns",
-        get title() {
-          return ctx.t("panel.turns")
-        },
-        closable: "hover",
-      }
+    const command = (id: string, name: string, hidden?: true): CommandItem => ({
+      id,
+      title: ctx.t("command.title"),
+      description: ctx.t("command.description"),
+      group: ctx.t("command.group"),
+      section: "session",
+      ...(hidden === true ? { hidden: true as const } : {}),
+      slash: { name, arguments: true },
+      run: (input) => runCommand(input),
+    })
+    ctx.add(Command, () => (panelEnabled() ? command("usage-insights", "usage-insights") : undefined))
+    // The GUI slash type has no aliases: a hidden second command keeps
+    // `/insights` working without a duplicate palette entry.
+    ctx.add(Command, () => (panelEnabled() ? command("insights", "insights", true) : undefined))
 
-      ctx.add(Panel, {
-        id: "usage",
-        region: "side",
-        width: 520,
-        mobile: {
-          get title() {
-            return ctx.t("panel.title")
-          },
-          order: 50,
-          kind: "tab",
-          icon: ctx.icons.usage,
-          cached: true,
-        },
-        list: (input) =>
-          input.open
-            .map((id) => (id === "usage" ? usageTab : id === "turns" ? turnsTab : undefined))
-            .filter((tab): tab is PanelTab => tab !== undefined),
-        render: (props) =>
-          props.tab.id === "turns" ? (
-            <Suspense fallback={<div data-slot="oui-loading">{ctx.t("panel.loading")}</div>}>
-              <TurnsPanel
-                session={props.session}
-                refresh={refresh}
-                limit={limit}
-                quotaEnabled={quotaEnabled}
-                quotaName={quotaName}
-              />
-            </Suspense>
-          ) : (
-            <Suspense fallback={<div data-slot="oui-loading">{ctx.t("panel.loading")}</div>}>
-              <UsagePanel
-                session={props.session}
-                settings={settings}
-                update={update}
-                refresh={refresh}
-                bump={bumpRefresh}
-                pricing={pricing}
-                maintenance={options.maintenance !== false}
-                views={views}
-                quotaEnabled={quotaEnabled}
-                quotaName={quotaName}
-              />
-            </Suspense>
-          ),
-      })
-
-      ctx.add(MenuItem, (): MenuItemItem => {
-        const session = ctx.sessions.current()
-        return {
-          menu: "session.panel",
-          id: "usage",
-          title: ctx.t("panel.title"),
-          icon: ctx.icons.usage,
-          opened: session !== undefined && ctx.layout.state(key, session) !== "closed",
-          run: () => {
-            const current = ctx.sessions.current()
-            if (current) openPanel(current)
-          },
-        }
-      })
-
-      ctx.add(MenuItem, (): MenuItemItem => {
-        const session = ctx.sessions.current()
-        return {
-          menu: "session.panel",
-          id: "turns",
-          title: ctx.t("panel.turns"),
-          icon: ctx.icons.usage,
-          opened: session !== undefined && ctx.layout.state(`${ctx.id}:turns`, session) !== "closed",
-          run: () => {
-            const current = ctx.sessions.current()
-            if (current) openTurns(current)
-          },
-        }
-      })
+    const usageTab: PanelTab = {
+      id: "usage",
+      get title() {
+        return ctx.t("panel.title")
+      },
+      closable: "hover",
+      fallback: true,
     }
+    const turnsTab: PanelTab = {
+      id: "turns",
+      get title() {
+        return ctx.t("panel.turns")
+      },
+      closable: "hover",
+    }
+
+    ctx.add(Panel, () =>
+      panelEnabled()
+        ? {
+            id: "usage",
+            region: "side" as const,
+            width: 520,
+            mobile: {
+              get title() {
+                return ctx.t("panel.title")
+              },
+              order: 50,
+              kind: "tab" as const,
+              icon: ctx.icons.usage,
+              cached: true,
+            },
+            list: (input) =>
+              input.open
+                .map((id) => (id === "usage" ? usageTab : id === "turns" ? turnsTab : undefined))
+                .filter((tab): tab is PanelTab => tab !== undefined),
+            render: (props) =>
+              props.tab.id === "turns" ? (
+                <Suspense fallback={<div data-slot="oui-loading">{ctx.t("panel.loading")}</div>}>
+                  <TurnsPanel
+                    session={props.session}
+                    refresh={refresh}
+                    limit={limit()}
+                    quotaEnabled={quotaReady()}
+                    quotaName={quotaName()}
+                  />
+                </Suspense>
+              ) : (
+                <Suspense fallback={<div data-slot="oui-loading">{ctx.t("panel.loading")}</div>}>
+                  <UsagePanel
+                    session={props.session}
+                    settings={panelSettings}
+                    update={update}
+                    refresh={refresh}
+                    bump={bumpRefresh}
+                    pricing={pricing()}
+                    maintenance={policy().maintenance}
+                    views={views()}
+                    quotaEnabled={quotaReady()}
+                    quotaName={quotaName()}
+                  />
+                </Suspense>
+              ),
+          }
+        : undefined,
+    )
+
+    ctx.add(MenuItem, (): MenuItemItem | undefined => {
+      if (!panelEnabled()) return undefined
+      const session = ctx.sessions.current()
+      return {
+        menu: "session.panel",
+        id: "usage",
+        title: ctx.t("panel.title"),
+        icon: ctx.icons.usage,
+        opened: session !== undefined && ctx.layout.state(key, session) !== "closed",
+        run: () => {
+          const current = ctx.sessions.current()
+          if (current) openPanel(current)
+        },
+      }
+    })
+
+    ctx.add(MenuItem, (): MenuItemItem | undefined => {
+      if (!panelEnabled()) return undefined
+      const session = ctx.sessions.current()
+      return {
+        menu: "session.panel",
+        id: "turns",
+        title: ctx.t("panel.turns"),
+        icon: ctx.icons.usage,
+        opened: session !== undefined && ctx.layout.state(`${ctx.id}:turns`, session) !== "closed",
+        run: () => {
+          const current = ctx.sessions.current()
+          if (current) openTurns(current)
+        },
+      }
+    })
 
     // The rates are the one thing a reader cannot infer from the numbers, so
     // the settings page documents both windows and the fallback beside them.
@@ -382,6 +550,48 @@ export default Plugin.define({
       },
       get entries() {
         return [
+          {
+            id: "usage-settings-pricing",
+            title: ctx.t("usageSettings.pricing"),
+            description: ctx.t("usageSettings.pricing.description"),
+            keywords: "pricing estimates cost",
+          },
+          {
+            id: "usage-settings-panel",
+            title: ctx.t("usageSettings.panel"),
+            description: ctx.t("usageSettings.panel.description"),
+            keywords: "panel command surface",
+          },
+          {
+            id: "usage-settings-sidebar",
+            title: ctx.t("usageSettings.sidebar"),
+            description: ctx.t("usageSettings.sidebar.description"),
+            keywords: "sidebar history turns",
+          },
+          {
+            id: "usage-settings-quota",
+            title: ctx.t("usageSettings.quota"),
+            description: ctx.t("usageSettings.quota.description"),
+            keywords: "go allowance quota forecast",
+          },
+          {
+            id: "usage-settings-maintenance",
+            title: ctx.t("usageSettings.maintenance"),
+            description: ctx.t("usageSettings.maintenance.description"),
+            keywords: "maintenance prune wipe vacuum backfill server policy",
+          },
+          {
+            id: "usage-settings-db",
+            title: ctx.t("usageSettings.db"),
+            description: ctx.t("usageSettings.db.description"),
+            keywords: "database path sqlite server policy",
+          },
+          {
+            id: "usage-settings-reset",
+            title: ctx.t("usageSettings.reset"),
+            description: ctx.t("usageSettings.reset.description"),
+            keywords: "reset defaults restore",
+          },
           {
             id: "settings-usage-tps",
             title: ctx.t("settings.tps.title"),
@@ -403,6 +613,18 @@ export default Plugin.define({
       },
       render: () => (
         <ctx.ui.SettingsLayout title={ctx.t("settings.title")} description={ctx.t("settings.description")}>
+          <UsageSettingsSections
+            settings={settings}
+            policy={policy}
+            serverName={serverName}
+            update={updateSettings}
+            reset={resetSettings}
+            refresh={() => {
+              if (currentSync === undefined) setSettingsError("the settings service is unavailable")
+              else void currentSync.refresh(true)
+            }}
+            error={settingsError}
+          />
           <ctx.ui.SettingsSection title={ctx.t("settings.rates")}>
             <ctx.ui.SettingsRow
               id="settings-usage-tps"
@@ -421,6 +643,7 @@ export default Plugin.define({
             />
           </ctx.ui.SettingsSection>
           <ctx.ui.SettingsSection title={ctx.t("settings.formulas")} footer={<span>{ctx.t("settings.note")}</span>}>
+            <ctx.ui.SettingsRow id="settings-usage-formulas" title={ctx.t("settings.formulas")} />
             <ctx.ui.Code content={ctx.t("settings.formula.tps")} language="text" />
             <ctx.ui.Code content={ctx.t("settings.formula.rtps")} language="text" />
             <ctx.ui.Code content={ctx.t("settings.formula.ttft")} language="text" />
@@ -437,7 +660,7 @@ export default Plugin.define({
           view={() => badgeForMounted(input.session)}
           icon={ctx.icons.usage}
           compact={input.compact}
-          panelEnabled={panelEnabled}
+          panelEnabled={panelEnabled()}
           open={() => openTurns(input.session)}
         />
       ),

@@ -33,9 +33,11 @@ number; the per-turn block keeps the two pieces a turn can report.
 
 ## Settings
 
-![Settings · Usage insights in OpenCode Desktop](images/desktop-settings.png)
+![The rates and formulas section of Settings · Usage insights in OpenCode Desktop](images/desktop-settings.png)
 
-**Settings → Usage insights** documents the three measures, the formulas, the
-fallback for old steps and the hidden-reasoning caveat. It is a read-only page;
-the plugin's options remain in your `opencode.json` (see the
-[Configuration](../README.md#configuration) section).
+**Settings → Usage insights** edits the shared line, panel and Go allowance
+settings, and documents the three measures, the formulas, the fallback for old
+steps and the hidden-reasoning caveat. The same value is used by the TUI's
+`/insights-settings` command; changes apply live to every connected window (see
+the [Settings](../README.md#settings) section). The database path and the two
+security switches are server policy, not editable here.

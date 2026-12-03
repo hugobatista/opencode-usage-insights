@@ -15,10 +15,10 @@ The recorder writes to the per-user state directory of the current OS:
 | macOS | `~/Library/Application Support/opencode/opencode-usage-insights/usage.db` |
 | Windows | `%LOCALAPPDATA%\opencode\opencode-usage-insights\usage.db` |
 
-`OPENCODE_USAGE_INSIGHTS_DB=/path/to/usage.db` overrides the path, and the
-`db` option overrides both. The database is opened with `journal_mode = WAL`, so
-the worker's reader and the server's writer never block each other. The TUI and
-the Desktop GUI never open the file: they call the server's usage RPC.
+`OPENCODE_USAGE_INSIGHTS_DB=/path/to/usage.db` overrides the path. The database
+is opened with `journal_mode = WAL`, so the worker's reader and the server's
+writer never block each other. The TUI and the Desktop GUI never open the file:
+they call the server's usage RPC.
 Every write is an upsert keyed by message id, which makes recording idempotent:
 replayed events, restarts and re-imports never duplicate rows.
 
@@ -61,6 +61,45 @@ panel and the turn history — it can never write, never migrate and never hold
 the writer's lock — and prune, wipe, the list-price backfill and compact use a
 separate short-lived writer inside the worker with a 250 ms busy timeout, so
 maintenance fails fast with a message instead of stalling the recorder.
+
+## Settings
+
+The server owns the canonical settings object in the plugin's KV
+(`ctx.storage`, key `settings`). A separate RPC (`usage-insights.settings`)
+provides `get`, a partial `set`, `reset` and an `updated` event. It is
+deliberately independent of the usage-data RPC: a database that cannot open must
+not take the settings editors with it, so the user can still change the line or
+turn the panels off while the panel data itself reports why it is unavailable.
+
+Both clients use `src/settings-client.ts`. A save is optimistic in the UI and
+sends only the changed patch; the server merges it, sanitizes the result, writes
+the full object and emits the canonical envelope. The TUI and the Desktop ignore
+an event while they have an edit in flight and compare their own echo, so a
+remote update cannot overwrite text a user is typing. `server.connected`
+reconnects the event subscription after a server restart.
+
+The first `get` is a load barrier. Neither the TUI nor the Desktop starts the Go
+poll against the built-in defaults while the server's value is in flight, and
+the initial value does not bump the panel refresh: the first real write event
+must not be throttled by the load.
+
+Settings are **per server**. The TUI reads the server it is connected to; the
+Desktop follows the routed session's server and falls back to its built-in
+server on Home.
+
+Three values are server policy, not shared settings, and come from the
+environment at startup: `OPENCODE_USAGE_INSIGHTS_DB`,
+`OPENCODE_USAGE_INSIGHTS_MAINTENANCE` and
+`OPENCODE_USAGE_INSIGHTS_EXPOSE_PATHS`. `maintenance` is a safety switch for a
+server reachable from another machine and `exposePaths` controls whether
+filesystem paths leave the server at all, so neither is editable over the RPC.
+A pricing or format change reconfigures the worker; the recorder's price
+function reads the current settings on every step, so a live toggle needs no
+rebuild of the event stream. The database path is fixed for the life of the
+server process; change it with the environment and restart. If the database is
+unavailable at startup, the event stream stays alive and the next data request
+retries the open; only events after that open are recorded, because the host
+event stream is not replayed.
 
 ## The identity of a step
 
@@ -223,8 +262,9 @@ line falls back to the host total with no estimate.
 The backfill only considers steps with a provider, a model and at least one
 token; it prices free models as `0` and leaves models the host's current model
 list no longer contains as `NULL`, so `e` can be retried after the list changes.
-`pricing: "off"` stops new estimates, hides stored ones in the line, panel and
-sidebar, and disables the backfill. It does not delete the column.
+Turning **List-price estimates** off stops new estimates, hides stored ones in
+the line, panel and sidebar, and disables the backfill. It does not delete the
+column.
 
 ## Non-step usage
 
@@ -250,8 +290,8 @@ unaffected: it already reads the host's session total, which includes this
 usage; the estimate half is still `SUM(list_cost)` over steps, so nothing is
 added twice.
 
-This is host money, not a list-price estimate, so `pricing: "off"` does not hide
-it. A database written by an older plugin is healed at open: the stored
+This is host money, not a list-price estimate, so turning estimates off does
+not hide it. A database written by an older plugin is healed at open: the stored
 compaction events already carry `cost` and `tokens`, so a migration recovers
 them with a stable synthetic ID. Title usage was never stored anywhere before
 the upgrade and stays missing; the line keeps showing the host's whole session
@@ -290,10 +330,10 @@ The payload has one meter per window:
 is the window's reset. The monthly reset is also the paid-period renewal; the UI
 calls it `renews` and prints the exact local date and time. The payload carries
 neither a cycle start nor a plan type: Go, Go Plus and Go Teams share the same
-meters. The UI therefore shows `quotaName` when configured, else the host
-provider name, else the full `OpenCode Go`; a Go Plus/Teams user can set
-`quotaName` to their plan name. The compact blocks show that name before the
-numbers.
+meters. The UI therefore shows the **Allowance label** setting when configured,
+else the host provider name, else the full `OpenCode Go`; a Go Plus/Teams user
+can set the label to their plan name. The compact blocks show that name before
+the numbers.
 
 The payload carries no cycle start, so the forecast infers it as one calendar
 month before the reset:
@@ -329,7 +369,8 @@ subprocess, no credentials, no telemetry. Everything it records stays in the
 SQLite file in the user's own state directory. The one extra call is local: the
 `go` view asks the OpenCode server for the allowance the host already fetched
 from the OpenCode Console. The plugin never sees the Console API key and never
-contacts the Console itself; `quota: "off"` stops that read.
+contacts the Console itself; turning the **Allowance view** setting off stops
+that read.
 
 **What is stored.** Per step: timings, token counts, charged cost and the
 list-price estimate when the host reported `$0`, the provider/model/variant it
@@ -357,9 +398,10 @@ arguments, no file contents, no environment variables.
 - **A bounded, validated RPC.** The TUI and the Desktop GUI read the worker
   through JSON-Schema-validated methods with closed objects, enums and clamps.
   There is no SQL, path, import or export method. Maintenance is gated by the
-  `maintenance` option and an explicit confirmation; the worker runs every query
-  off the server's event loop and the client queue is bounded while the worker
-  is in use. Reads have a 10 s watchdog; prune, wipe, vacuum and backfill get
+  `OPENCODE_USAGE_INSIGHTS_MAINTENANCE` server policy and an explicit
+  confirmation; the worker runs every query off the server's event loop and the
+  client queue is bounded while the worker is in use. Reads have a 10 s
+  watchdog; prune, wipe, vacuum and backfill get
   five minutes because rewriting a large file is legitimately slower. The
   in-process fallback shares the server's event loop and has no separate queue.
 - **Validated input.** Anything that reaches the database from outside — a

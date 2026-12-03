@@ -90,6 +90,7 @@ export class StatsClient {
   private startPromise: Promise<void> | undefined
   private starting: WorkerLike | undefined
   private startAbort: (() => void) | undefined
+  private abortStart: (() => void) | undefined
   private fallbackService: Service | undefined
   private fallbackMode = false
   private stopped = false
@@ -97,6 +98,28 @@ export class StatsClient {
   private readonly pending = new Map<number, Pending>()
 
   constructor(private readonly config: StatsClientOptions) {}
+
+  /**
+   * Apply new service options. A live worker is stopped and restarted on the
+   * next request, so a settings change cannot leave a query formatted with the
+   * previous labels or still allow a maintenance action the server just
+   * disabled. Reads in flight are rejected as `unavailable`; the client
+   * retries them on its next refresh.
+   */
+  reconfigure(options: Omit<ServiceOptions, "path" | "priceTable">): void {
+    this.config.options = options
+    // The fallback service captured the previous options; recreate it on the
+    // next call. The worker reads them from its init message.
+    this.fallbackService = undefined
+    // A worker that is still starting was launched with the previous init
+    // message. Abort it without switching to the fallback; the request waiting
+    // on it gets an `unavailable` error and the next one starts with the new
+    // options.
+    if (this.worker !== undefined || this.starting !== undefined) {
+      // A normal settings change is not a failure; do not log it as one.
+      this.hardReset("the usage service was reconfigured", false)
+    }
+  }
 
   /** A request with no caller-side cancellation. */
   request<T>(method: StatsMethod, input: unknown, options: { signal?: AbortSignal | undefined } = {}): Promise<T> {
@@ -120,7 +143,9 @@ export class StatsClient {
     // it. Without this the worker can survive a plugin reload: the pending
     // request never settles, and a late `ready` attaches a live worker to a
     // stopped client.
+    this.abortStart?.()
     this.startAbort?.()
+    this.abortStart = undefined
     this.worker?.terminate()
     this.worker = undefined
     this.starting = undefined
@@ -179,13 +204,14 @@ export class StatsClient {
       }
       this.starting = worker
       let timer: ReturnType<typeof setTimeout> | undefined
-      const finish = (ok: boolean, reason?: string): void => {
+      const finish = (ok: boolean, reason?: string, useFallback = true): void => {
         if (settled) return
         settled = true
         if (timer !== undefined) clearTimeout(timer)
         this.startPromise = undefined
         this.starting = undefined
         this.startAbort = undefined
+        this.abortStart = undefined
         // stop() may run while the worker is starting. Resolve the start
         // promise for the request waiting on it, but never attach the worker
         // or switch the client to the fallback after shutdown.
@@ -197,11 +223,12 @@ export class StatsClient {
         }
         if (!ok) {
           worker.terminate()
-          this.useFallback(reason ?? "the usage worker did not start")
+          if (useFallback) this.useFallback(reason ?? "the usage worker did not start")
         }
         resolve()
       }
-      this.startAbort = () => finish(false, "the usage service stopped")
+      this.startAbort = () => finish(false, "the usage service stopped", false)
+      this.abortStart = () => finish(false, "the usage service was reconfigured", false)
       timer = setTimeout(
         () => finish(false, "the usage worker did not start in time"),
         this.config.timeouts?.start ?? START_TIMEOUT_MS,
@@ -330,9 +357,13 @@ export class StatsClient {
     }
   }
 
-  private hardReset(message: string): void {
-    this.config.log?.(message)
+  private hardReset(message: string, log = true): void {
+    if (log) this.config.log?.(message)
     this.rejectAll(new StatsError("unavailable", message))
+    // Settle a start that is still waiting, without treating it as a worker
+    // failure that would switch the client to the fallback.
+    this.abortStart?.()
+    this.abortStart = undefined
     this.worker?.terminate()
     this.worker = undefined
     this.starting?.terminate()

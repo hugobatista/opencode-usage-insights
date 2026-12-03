@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { statSync } from "node:fs"
 
 /**
- * SQLite database used when no `db` option is configured: the per-user state
+ * SQLite database used when no path is configured: the per-user state
  * directory of the current OS, never a shared temp directory.
  *
  * The subdirectory is the plugin's package name, never a generic one: the
@@ -39,9 +39,10 @@ export function expandHome(path: string, home: string = homedir()): string {
 }
 
 /**
- * Resolve the effective database path: explicit plugin option first, then the
- * `OPENCODE_USAGE_INSIGHTS_DB` escape hatch (handy for dev and tests), then
- * the per-OS state directory. A leading `~` is expanded in all three.
+ * Resolve the effective database path: an explicit override first (used by
+ * tests and the CLI), then the `OPENCODE_USAGE_INSIGHTS_DB` server policy, then
+ * the per-OS state directory. A leading `~` is expanded in all three. The
+ * server no longer reads a `db` option from `opencode.json(c)`.
  */
 export function resolveDbPath(
   configured?: string | undefined,

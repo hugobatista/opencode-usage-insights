@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DEFAULT_SETTINGS } from "../src/panel-data"
 import type { PanelInput, PruneInput, TurnsInput, WipeInput } from "../src/rpc"
+import { defaultUsageSettings, mergeUsageSettings, type UsageSettings, type UsageSettingsPatch } from "../src/settings"
 import { openStatsDb, recordPrompt, recordStep, upsertSession } from "../src/stats/db"
 
 const directory = mkdtempSync(join(tmpdir(), "usage-insights-server-"))
@@ -44,16 +45,30 @@ function seed(): void {
   db.close()
 }
 
-async function start(options: Record<string, unknown> = {}): Promise<{
+type StartConfig = {
+  settings?: UsageSettingsPatch
+  policy?: { maintenance?: boolean; exposePaths?: boolean }
+  dbPath?: string
+}
+
+async function start(config: StartConfig = {}): Promise<{
   handlers: Handlers
+  settings: Handlers
   cleanup: () => Promise<void>
   emitted: unknown[]
+  settingsEmitted: unknown[]
+  storage: Map<string, unknown>
 }> {
   const mod = await import("../src/index")
-  let handlers: Handlers = {}
-  const emitted: unknown[] = []
+  const rpcById = new Map<string, Handlers>()
+  const emittedById = new Map<string, unknown[]>()
+  const storage = new Map<string, unknown>()
+  if (config.settings !== undefined) {
+    storage.set("settings", mergeUsageSettings(defaultUsageSettings(), config.settings))
+  }
+
   const ctx = {
-    options: { db: path, ...options },
+    options: {},
     location: { directory },
     model: {
       list: () =>
@@ -67,10 +82,29 @@ async function start(options: Record<string, unknown> = {}): Promise<{
           ],
         }),
     },
+    storage: {
+      get: async (key: string) => storage.get(key) as never,
+      set: async (key: string, value: unknown) => {
+        storage.set(key, value)
+      },
+      remove: async (key: string) => {
+        storage.delete(key)
+      },
+      scan: async () => ({ entries: [] }),
+    },
     rpc: {
-      register: async (_definition: unknown, next: Handlers) => {
-        handlers = next
-        return { dispose: async () => {}, events: { emit: async (...args: unknown[]) => { emitted.push(args) } } }
+      register: async (definition: { id: string }, next: Handlers) => {
+        rpcById.set(definition.id, next)
+        const emitted: unknown[] = []
+        emittedById.set(definition.id, emitted)
+        return {
+          dispose: async () => {},
+          events: {
+            emit: async (name: string, payload: unknown) => {
+              emitted.push([name, payload])
+            },
+          },
+        }
       },
     },
     event: {
@@ -80,9 +114,38 @@ async function start(options: Record<string, unknown> = {}): Promise<{
     },
     app: { name: "opencode", version: "2.4.2", channel: "prod" },
   }
-  const cleanup = (await mod.default.setup(ctx as never)) as (() => Promise<void>) | undefined
+
+  const previousDb = process.env.OPENCODE_USAGE_INSIGHTS_DB
+  const previousMaintenance = process.env.OPENCODE_USAGE_INSIGHTS_MAINTENANCE
+  const previousPaths = process.env.OPENCODE_USAGE_INSIGHTS_EXPOSE_PATHS
+  process.env.OPENCODE_USAGE_INSIGHTS_DB = config.dbPath ?? path
+  if (config.policy?.maintenance !== undefined) {
+    process.env.OPENCODE_USAGE_INSIGHTS_MAINTENANCE = String(config.policy.maintenance)
+  }
+  if (config.policy?.exposePaths !== undefined) {
+    process.env.OPENCODE_USAGE_INSIGHTS_EXPOSE_PATHS = String(config.policy.exposePaths)
+  }
+
+  let cleanup: (() => Promise<void>) | undefined
+  try {
+    cleanup = (await mod.default.setup(ctx as never)) as (() => Promise<void>) | undefined
+  } finally {
+    if (previousDb === undefined) delete process.env.OPENCODE_USAGE_INSIGHTS_DB
+    else process.env.OPENCODE_USAGE_INSIGHTS_DB = previousDb
+    if (previousMaintenance === undefined) delete process.env.OPENCODE_USAGE_INSIGHTS_MAINTENANCE
+    else process.env.OPENCODE_USAGE_INSIGHTS_MAINTENANCE = previousMaintenance
+    if (previousPaths === undefined) delete process.env.OPENCODE_USAGE_INSIGHTS_EXPOSE_PATHS
+    else process.env.OPENCODE_USAGE_INSIGHTS_EXPOSE_PATHS = previousPaths
+  }
   if (cleanup === undefined) throw new Error("the server plugin did not start")
-  return { handlers, cleanup, emitted }
+  return {
+    handlers: rpcById.get("usage-insights") ?? {},
+    settings: rpcById.get("usage-insights.settings") ?? {},
+    cleanup,
+    emitted: emittedById.get("usage-insights") ?? [],
+    settingsEmitted: emittedById.get("usage-insights.settings") ?? [],
+    storage,
+  }
 }
 
 const settings = { ...DEFAULT_SETTINGS, view: "overview" as const }
@@ -116,7 +179,7 @@ describe("the usage RPC server", () => {
 
   test("redacts the database path by default", async () => {
     seed()
-    const server = await start({ exposePaths: false })
+    const server = await start()
     try {
       const panel = (await server.handlers.panel!({
         sessionID: "ses_server",
@@ -131,7 +194,7 @@ describe("the usage RPC server", () => {
 
   test("refuses maintenance when it is disabled", async () => {
     seed()
-    const server = await start({ maintenance: false })
+    const server = await start({ policy: { maintenance: false } })
     try {
       const result = (await server.handlers.prune!(
         { days: 30, confirm: true } satisfies PruneInput,
@@ -219,6 +282,80 @@ describe("the usage RPC server", () => {
         { error: (type, message) => ({ type, message }) },
       )) as { type: string }
       expect(result.type).toBe("invalid")
+    } finally {
+      await server.cleanup()
+    }
+  })
+})
+
+describe("the shared settings RPC", () => {
+  test("returns the defaults and the server policy when nothing is stored", async () => {
+    const server = await start()
+    try {
+      const result = (await server.settings.get!({})) as {
+        settings: UsageSettings
+        policy: { maintenance: boolean; exposePaths: boolean }
+      }
+      expect(result.settings).toEqual(defaultUsageSettings())
+      expect(result.policy).toEqual({ maintenance: true, exposePaths: false })
+    } finally {
+      await server.cleanup()
+    }
+  })
+
+  test("merges a partial update, persists it and notifies every client", async () => {
+    const server = await start()
+    try {
+      const result = (await server.settings.set!({
+        patch: { pricing: false, labels: { turn: "step" } },
+      })) as { settings: UsageSettings }
+      expect(result.settings.pricing).toBe(false)
+      expect(result.settings.labels.turn).toBe("step")
+      // Unrelated fields keep their previous value.
+      expect(result.settings.sidebar).toBe(true)
+      expect(server.storage.get("settings")).toMatchObject({ pricing: false })
+      expect(server.settingsEmitted.some((entry) => Array.isArray(entry) && entry[0] === "updated")).toBe(true)
+    } finally {
+      await server.cleanup()
+    }
+  })
+
+  test("reset removes the stored value and returns the defaults", async () => {
+    const server = await start({ settings: { panel: false } })
+    try {
+      const reset = (await server.settings.reset!({})) as { settings: UsageSettings }
+      expect(reset.settings).toEqual(defaultUsageSettings())
+      expect(server.storage.has("settings")).toBe(false)
+    } finally {
+      await server.cleanup()
+    }
+  })
+
+  test("a pricing update disables the historical backfill", async () => {
+    seed()
+    const server = await start()
+    try {
+      await server.settings.set!({ patch: { pricing: false } })
+      const result = (await server.handlers.backfill!(
+        { confirm: true },
+        { error: (type, message) => ({ type, message }) },
+      )) as { type: string }
+      expect(result.type).toBe("disabled")
+    } finally {
+      await server.cleanup()
+    }
+  })
+
+  test("keeps maintenance as a read-only server policy", async () => {
+    const server = await start({ policy: { maintenance: false } })
+    try {
+      const result = (await server.settings.get!({})) as { policy: { maintenance: boolean } }
+      expect(result.policy.maintenance).toBe(false)
+      const prune = (await server.handlers.prune!(
+        { days: 30, confirm: true } satisfies PruneInput,
+        { error: (type, message) => ({ type, message }) },
+      )) as { type: string }
+      expect(prune.type).toBe("disabled")
     } finally {
       await server.cleanup()
     }

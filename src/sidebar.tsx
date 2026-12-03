@@ -17,8 +17,8 @@ import type { TurnsOutput } from "./rpc"
 export type TurnsSidebarDeps = {
   /** Bumped by the TUI when a step or an execution ends. */
   refresh: () => number
-  /** How many turns to show. */
-  limit: number
+  /** How many turns to show, read reactively so a settings edit applies. */
+  limit: () => number
   /** Column budget of the sidebar, shared with the summary. */
   budget?: number | undefined
 }
@@ -27,7 +27,7 @@ export function TurnsSidebar(props: {
   readonly sessionID: string
   readonly ctx: Context
   readonly deps: TurnsSidebarDeps
-  /** Live Go allowance; omitted when `quota: "off"`. */
+  /** Live Go allowance; omitted when the shared allowance setting is off. */
   readonly quota?: (() => QuotaFetch | undefined) | undefined
   /** Full subscription label. */
   readonly quotaName?: string | undefined
@@ -54,7 +54,7 @@ export function TurnsSidebar(props: {
     props.deps.refresh()
     const input = {
       sessionID: props.sessionID,
-      limit: props.deps.limit,
+      limit: props.deps.limit(),
       width: props.deps.budget ?? 34,
     }
     const current = ++generation

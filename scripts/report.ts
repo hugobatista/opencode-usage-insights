@@ -63,7 +63,7 @@ flags  --db <path>          database override (default: ${defaultDbPath()})
        --provider <name>    only steps that ran through this provider
        --sort <key>         sort key of the view (models: steps cached out cost, …)
        --asc                sort ascending (default: descending)
-       --no-estimates       hide list-price estimates, like pricing: "off"
+       --no-estimates       hide list-price estimates, like the estimates setting off
        --json               print the raw query rows as JSON
        --ndjson             export the whole database as NDJSON
        --import <file>      merge an NDJSON export into the database and exit

@@ -96,15 +96,12 @@ If you prefer to edit the configuration yourself:
 }
 ```
 
-To pass [options](#configuration), use the object form:
-
-```jsonc
-{
-  "plugins": [
-    { "package": "opencode-usage-insights", "options": { "sidebarTurns": 8 } }
-  ]
-}
-```
+The package entry is a **string**. The plugin's settings live on the server and
+are edited in the app ([Settings](#settings)); `options` in `opencode.json(c)`
+are no longer read. If an older entry used the object form, replace it with the
+package string. This is a deliberate breaking change: it removes the split
+between TUI options and Desktop options, and lets both surfaces share one live
+value.
 
 Or register a local checkout. Point at the **package root**, not `src/`: the
 loader reads the package `exports`, which resolve the server, TUI, RPC and GUI
@@ -123,8 +120,8 @@ bun run build
 
 For GUI development, keep `bun run dev:gui` running in another terminal; each
 rebuild reloads the Desktop GUI in every window without restarting the server.
-Configuration changes reload on their own; after changing server or TUI source,
-restart the background service with `opencode service restart`. The host's own
+Shared settings apply live; after changing server or TUI source, restart the
+background service with `opencode service restart`. The host's own
 `/usage` command remains the place for the Console budget details; the plugin's
 command is `/usage-insights`.
 
@@ -142,15 +139,16 @@ finishes, the Desktop badge appears in the session header, and `/usage-insights`
 | --- | --- |
 | `14:32:07` | When the response ended (`completed`, else `streamed`, else `created`). |
 | `Δ 3m12s` | Time since the previous prompt of the same session. |
-| `opencode-go/deepseek-v4.1-flash max` | The identity of the turn: the configured provider the model ran through and the model (the variant as a trailing word; `fields.model`/`fields.variant` hide either). Yellow with `changed` when the provider differs from the previous prompt, `model changed` when only the model does. |
-| `in 85.4k (1.62M), cached 1.53M, out 3.7k, cost $0.21` | `in` is the uncached prompt; the parenthesised value is the whole prompt (only when different); `cached` its cached part; `out` generated tokens (visible + reasoning); `cost` the bill. Several steps read `3 steps · …` and report the last step's tokens (`latest`); cost sums the turn. `turnTotals: "sum"` sums every step. |
-| `cost $0.21` | Money, not tokens: a turn sums every step's cost whatever the token view shows. A cost of zero is left out, so a free model reads as free. `fields.cost: false` hides it. |
-| `cost ≈ $0.21` | A **list-price estimate**, not money charged. When the host reports `cost: 0` for a paid model (OpenCode 2.2.0+ with an OpenCode Go subscription), the plugin prices the step from the host's model list. A turn mixing covered and paid steps keeps both parts visible: `cost $0.12 + ≈ $3.40`. `pricing: "off"` hides estimates everywhere; `fields.cost: false` hides both. |
+| `opencode-go/deepseek-v4.1-flash max` | The identity of the turn: the configured provider the model ran through and the model (the variant as a trailing word; the provider/model and variant fields can be hidden in Settings). Yellow with `changed` when the provider differs from the previous prompt, `model changed` when only the model does. |
+| `in 85.4k (1.62M), cached 1.53M, out 3.7k, cost $0.21` | `in` is the uncached prompt; the parenthesised value is the whole prompt (only when different); `cached` its cached part; `out` generated tokens (visible + reasoning); `cost` the bill. Several steps read `3 steps · …` and report the last step's tokens (`latest`); cost sums the turn. **Turn totals → Sum every step** in Settings sums every step. |
+| `cost $0.21` | Money, not tokens: a turn sums every step's cost whatever the token view shows. A cost of zero is left out, so a free model reads as free. Turn the cost field off in Settings to hide it. |
+| `cost ≈ $0.21` | A **list-price estimate**, not money charged. When the host reports `cost: 0` for a paid model (OpenCode 2.2.0+ with an OpenCode Go subscription), the plugin prices the step from the host's model list. A turn mixing covered and paid steps keeps both parts visible: `cost $0.12 + ≈ $3.40`. **List-price estimates** in Settings hides estimates everywhere; the cost field hides both. |
 | `sess in 2.1M (14.5M), cached 12.4M, out 88k, cost $1.90` | The session totals: tokens and charged money come from the host (including its compaction and title generations), and the list estimate comes from the steps the plugin recorded. A Go session reads `cost ≈ $3.40`; a session mixing charged and covered steps keeps both parts, `cost $0.12 + ≈ $3.40`. |
 | `⚠ cache expired (−11.7k)` | Yellow. The prompt cache read fell by that many tokens against a comparable previous step; `×N` when several steps in the turn lost cache. |
 
 The turn segment carries no label by default — the numbers are the turn's, and
-`sess` marks the session's; `labels.turn` (e.g. `"turn"`) brings a prefix back.
+`sess` marks the session's; the turn label in Settings (e.g. `"turn"`) brings a
+prefix back.
 
 `≈` marks a **list-price estimate**, never a charge. It appears when the host
 reports `$0` for a model the catalog still prices; a known free model has no
@@ -190,10 +188,10 @@ $0.0210
 
 Hovering shows the full telemetry line. While a turn runs the badge shows the
 session's accumulated spend instead (`≈$1.90`) and returns to the turn's
-spend when it ends. Clicking it opens **Turns insights**. The `fields`, `labels`,
-`turnTotals` and `pricing` options apply to the line, badge tooltip and panel;
-`fields.cost: false` hides the badge, and `fields.session: false` keeps it
-hidden while a turn runs.
+spend when it ends. Clicking it opens **Turns insights**. The shared line
+settings apply to the line, badge tooltip and panel; turning off the cost field
+hides the badge, and turning off the session field keeps it hidden while a turn
+runs.
 
 ### Usage insights and Turns insights
 
@@ -223,17 +221,24 @@ does not move the TUI panel, and vice versa.
 
 ![Turns insights in OpenCode Desktop](docs/images/desktop-turns.png)
 
-### Settings
+### Desktop settings
 
-**Settings → Usage insights** documents both rate windows, TTFT, the formulas
-and the fallback for old steps. It is read-only; the options stay in
-`opencode.json`.
+**Settings → Usage insights** edits the same shared settings as the TUI's
+`/insights-settings` command: list-price estimates, turn totals, every line
+field and label, the panels, the sidebar, the Go allowance and its label.
+Changes apply live to every open TUI and Desktop window. The page also documents
+both rate windows, TTFT, the formulas and the fallback for old steps.
 
-![Settings · Usage insights in OpenCode Desktop](docs/images/desktop-settings.png)
+The server is the single source of truth. Settings are per server, so a TUI or
+Desktop connected to another server reads and writes that server's value. The
+database path and the two security switches are server policy, not app settings
+(see [Server policy](#server-policy)).
+
+![The rates and formulas section of Settings · Usage insights in OpenCode Desktop](docs/images/desktop-settings.png)
 
 ### The server side
 
-The server part registers the usage RPC and starts a **database worker**. The worker owns a read-only SQLite connection for the panel and the
+The server part registers the usage RPC and the shared settings RPC, and starts a **database worker**. The worker owns a read-only SQLite connection for the panel and the
 turn history, and opens a short write connection for `prune`, `wipe`, `vacuum`
 and `backfill`. Panel queries therefore never block the agent's event loop, and
 the TUI does not open SQLite either: it works against a local or a remote server.
@@ -243,20 +248,30 @@ the header badge estimate). If it cannot start (for example in a development
 runtime), the server falls back to an in-process service and logs it; the
 plugin still works, but the fallback shares the server's event loop.
 
-### Desktop options
+### Server policy
 
-All options are in [Configuration](#configuration). The two security-relevant
-ones are `maintenance` (default `true`; set `false` on a server reachable from
-other machines) and `exposePaths` (default `false`; keeps the absolute database
-path out of the `db` view).
+Three things are deliberately not editable over the RPC: the database path, the
+maintenance switch and the path redaction. They are read from the environment
+when the server part starts:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OPENCODE_USAGE_INSIGHTS_DB` | per-OS state path | SQLite path override, resolved by the server. |
+| `OPENCODE_USAGE_INSIGHTS_MAINTENANCE` | `true` | `0`/`false` disables `prune`, `wipe`, `vacuum` and `backfill`. |
+| `OPENCODE_USAGE_INSIGHTS_EXPOSE_PATHS` | `false` | `1`/`true` returns the absolute database path in the `db` view. |
+
+The settings editors show the active policy read-only. Set maintenance off on a
+server reachable from other machines unless you need the destructive buttons
+there. Changing a policy needs a server restart; the shared settings do not.
 
 ### Remote servers
 
 The TUI and Desktop call the RPC on the server that owns the session. A TUI
 connected to a remote server shows that server's usage; the Desktop GUI is
-loaded from its own background server, but the panel targets the session's
-server. The plugin's server part must be installed and enabled on that server.
-If it is not, the panel explains that usage data is unavailable.
+loaded from its own background server, but the panel and the shared settings
+target the session's server. The plugin's server part must be installed on that
+server. If it is not, the panel explains that usage data is unavailable, and the
+settings editors fall back to defaults.
 
 ## How costs are calculated
 
@@ -287,8 +302,9 @@ record carries none. See [docs/internals.md](docs/internals.md#non-step-usage).
 The live line's turn estimate uses the client's current model list; the `sess`
 segment and historical views use the stored estimate, which freezes the price at
 recording time. If the plugin started mid-session, the estimate covers only the
-recorded steps; the charged total still follows the host. `pricing: "off"` hides
-estimates and disables the backfill without deleting data.
+recorded steps; the charged total still follows the host. Turning **List-price
+estimates** off in Settings hides estimates and disables the backfill without
+deleting data.
 
 | Situation | Line | Panel |
 | --- | --- | --- |
@@ -355,7 +371,7 @@ durable storage, so the panel reopens where it was left.
 | `latency` | Wall time, streaming window, TTFT, TPS and request TPS as p50/p90/p99 overall; the per-model table (per provider when a model is filtered) adds the TTFT p50 beside TPS. `n < 5` is dimmed. |
 | `sessions` | Each session with steps, prompts, tokens, `hit`, cost (including compaction/title usage, named on the detail line), its directory and how many models it used; subagent sessions are indented under their parent and rolled up. |
 | `turns` | The per-prompt history: one line per finished turn, rendered exactly like the live line. Cost is assistant steps only. `a` widens it to every session, titled. |
-| `db` | File name (full path with `exposePaths: true`), contents and age. The retention table lists `30`/`90`/`365`-day prunes with step counts and cutoff; `↑`/`↓` + `enter` prunes from a cutoff, and the row below the table wipes every recorded step, session and event (both ask first). `v` reclaims space. It counts `$0` steps without an estimate; `e` backfills at today's list price. |
+| `db` | File name (full path with `OPENCODE_USAGE_INSIGHTS_EXPOSE_PATHS=1`), contents and age. The retention table lists `30`/`90`/`365`-day prunes with step counts and cutoff; `↑`/`↓` + `enter` prunes from a cutoff, and the row below the table wipes every recorded step, session and event (both ask first). `v` reclaims space. It counts `$0` steps without an estimate; `e` backfills at today's list price. |
 | `go` | Live **OpenCode Go** allowance: the 5-hour (`rolling`), weekly and monthly meters, their reset countdowns, and a forecast of the monthly percentage at its renewal from the cycle's average pace. It also names the exact renewal instant. Read by the client from the host's usage-limits endpoint; no database rows. The TUI sidebar and the Desktop Turns insights tab carry the compact form, and the Desktop view draws the current-versus-forecast bars. |
 
 The panel sums the stored per-step buckets over the selected range, so a number
@@ -446,49 +462,53 @@ renews 15 Dec 22:06
 ```
 
 The values come from the host's local usage-limits endpoint. The plugin never
-reads the Console API key and makes no external request; `quota: "off"` hides
-the view, the TUI sidebar block and the Desktop Turns block, and stops the poll.
+reads the Console API key and makes no external request; turning **Allowance
+view** off in Settings hides the view, the TUI sidebar block and the Desktop
+Turns block, and stops the poll.
 
 The host payload names the meters but not the paid plan (Go, Go Plus or Go
-Teams); the UI therefore uses the provider display name or `quotaName`, and
-falls back to the full `OpenCode Go`. Set `quotaName` to your plan name if you
-want Go Plus/Teams reflected. The name line is shown above the numbers in both
-sidebars and in the `go` view header.
+Teams); the UI therefore uses the provider display name or the **Allowance
+label** setting, and falls back to the full `OpenCode Go`. Set the label in
+Settings if you want Go Plus/Teams reflected. The name line is shown above the
+numbers in both sidebars and in the `go` view header.
 
-## Configuration
+## Settings
 
-Options apply to all three parts (each side reads the ones it needs):
+Settings live on the server in the plugin's KV and are shared by every TUI and
+Desktop window connected to that server. A save in the Desktop updates the TUI
+immediately, and vice versa. The settings are **per server**: a client connected
+to another server reads that server's value.
 
-| Option | Default | Meaning |
+- **Desktop:** Settings → Usage insights.
+- **TUI:** command palette → **Usage insights settings**, or
+  `/insights-settings` (`/usage-insights-settings` also works).
+- **Reset to defaults:** the TUI's settings command and the Desktop page both
+  restore the table below.
+
+| Setting | Default | Meaning |
 | --- | --- | --- |
-| `enabled` | `true` | `false` disables that side completely — no line, no panel, no recording. |
-| `db` | per-OS state path | SQLite path override, resolved by the **server**. The TUI and Desktop read it through the RPC and never open the file. |
-| `turnTotals` | `"latest"` | How the turn segment counts prompt usage: `latest` shows the prompt size the turn ended with; `sum` adds every step of the turn. |
-| `pricing` | `"auto"` | `"off"` disables list-price estimates everywhere: no new `list_cost` records, no `≈` on the line, badge, panel or sidebar, and no historical backfill. Charged money is unaffected. |
-| `sidebar` | `true` | TUI-only: show the session summary and the per-prompt history in the session sidebar. The Desktop history is the Turns insights tab. |
+| `pricing` | `true` | Price steps the host reports as free, and show the `≈` estimates. Off hides them everywhere and disables the historical backfill without deleting data. |
+| `turnTotals` | `"latest"` | `latest` shows the prompt size the turn ended with; `sum` adds every step of the turn. |
+| `fields` | all on except `reasoning` | Which segments the telemetry line shows. |
+| `labels` | the built-in English labels | Text shown for each line segment. An empty label hides it. |
+| `panel` | `true` | Show the `/usage-insights` statistics panel and its commands. |
+| `sidebar` | `true` | TUI only: show the session summary and per-prompt history in the sidebar. The Desktop history is the Turns insights tab. |
 | `sidebarTurns` | `8` | How many turns the TUI sidebar and the Desktop Turns insights tab show (`1`–`50`; values outside are clamped). |
-| `panel` | `true` | Show the `/usage-insights` statistics panel and its command in the TUI and Desktop. `false` keeps the line and the history. |
-| `quota` | `"auto"` | Client-side OpenCode Go allowance. `"off"` hides the `go` view, the TUI sidebar and Desktop Turns blocks, and makes no usage-limits request. |
-| `quotaName` | `"OpenCode Go"` | Full subscription label shown in the `go` view and compact blocks. Set `"OpenCode Go Plus"` (or your Go Teams/Plus name) when the plan is not the standard Go; the host usage payload does not carry `planType`. |
-| `maintenance` | `true` | Allow the RPC to prune, wipe, vacuum and backfill. Set `false` on servers reachable from other machines. |
-| `exposePaths` | `false` | Return the absolute database path in the `db` view; the default returns only the file name. |
-| `fields` | see below | Toggle line segments. |
-| `labels` | see below | Override line labels (the plugin is English-only by default). |
+| `quota` | `true` | Read the host's OpenCode Go meters and show the `go` view, sidebar block and forecast. Off makes no usage-limits request. |
+| `quotaName` | empty | Full subscription label. Empty uses the provider display name, then `OpenCode Go`. |
 
-### Fields and labels
+Panel view, range, sort, bucket and filter state stay local to each client: they
+are view state, not configuration, so two windows on different sessions do not
+move each other's panel. The database path, maintenance switch and path redaction
+are not shared settings; see [Server policy](#server-policy).
 
-```jsonc
-{
-  "options": {
-    "fields": { "clock": true, "delta": true, "model": true, "variant": true, "turn": true, "session": true, "reasoning": false, "cost": true, "cacheExpiry": true },
-    "turnTotals": "latest",
-    "labels": { "delta": "Δ", "turn": "", "session": "sess", "step": "step", "steps": "steps", "input": "in", "cached": "cached", "output": "out", "reasoning": "reason", "cost": "cost", "estimate": "≈", "cacheExpired": "cache expired", "providerChanged": "changed", "modelChanged": "model changed" }
-  }
-}
-```
+### Upgrading from options
 
-`fields: { "clock": false, "delta": false, "session": false }` turns the line
-into a pure `provider/model · turn …` reading.
+`options` in `opencode.json(c)` are no longer read. There is no automatic
+migration: keep the package entry as a string and re-enter any customization in
+Settings → Usage insights or `/insights-settings`. A stale options object logs a
+warning on the server. Removing the package entry is the way to disable the
+plugin; the old `enabled` option is gone.
 
 ## Database and privacy
 
@@ -500,8 +520,8 @@ The recorder writes to the per-user state directory:
 | macOS | `~/Library/Application Support/opencode/opencode-usage-insights/usage.db` |
 | Windows | `%LOCALAPPDATA%\opencode\opencode-usage-insights\usage.db` |
 
-`OPENCODE_USAGE_INSIGHTS_DB=/path/to/usage.db` overrides the path, and the `db`
-option overrides both. The file is private to the user: its directory is created
+`OPENCODE_USAGE_INSIGHTS_DB=/path/to/usage.db` overrides the path. The file is
+private to the user: its directory is created
 `0700` and the file `0600` (POSIX), re-applied on every open. The TUI and the
 Desktop GUI never open the file. They call the usage RPC; the server's worker
 holds a read-only connection for the panel and the history, so a view can never
@@ -528,22 +548,24 @@ errors). The plugin therefore applies least privilege at the surface:
 
 - **Read-only by default for queries.** `panel`, `turns`, `listCost`, `filters`
   and `dbInfo` run on the worker's read-only SQLite connection. The only writes
-  are `prune`, `wipe`, `vacuum` and `backfill`, gated by `maintenance` and an
-  explicit confirmation.
+  are `prune`, `wipe`, `vacuum` and `backfill`, gated by the
+  `OPENCODE_USAGE_INSIGHTS_MAINTENANCE` server policy and an explicit
+  confirmation.
 - **No free-form access.** There is no SQL, path, import or export method. Inputs
   are validated by JSON Schema with closed objects, enums, length limits and
   numeric clamps; the service validates them again. SQL is parameterized.
 - **Minimal output.** The RPC returns usage metadata — session titles,
   directories, models, providers, tokens, costs and the database shape — never
   prompts or responses. Database paths are returned as a file name unless
-  `exposePaths: true`.
+  `OPENCODE_USAGE_INSIGHTS_EXPOSE_PATHS=1`.
 - **Availability.** The worker keeps panel queries off the server's event loop;
   the client queue is bounded while the worker is in use. Reads have a 10 s
   watchdog; maintenance gets five minutes. Generic errors are returned; details
   stay in the server log.
 
-For a server reachable from another machine, set `maintenance: false` unless you
-need the maintenance buttons there. The RPC is only as protected as the server:
+For a server reachable from another machine, set
+`OPENCODE_USAGE_INSIGHTS_MAINTENANCE=0` unless you need the maintenance buttons
+there. The RPC is only as protected as the server:
 do not expose an OpenCode server without its password/auth. The usage database
 is per server user; every authenticated client on that server sees the same
 sessions and aggregates. If you need per-user or per-tenant isolation, do not
@@ -560,7 +582,7 @@ bun run report all                      # every view
 bun run report providers --model deepseek-v4.1-flash
 bun run report periods --granularity month
 bun run report models --provider opencode-go
-bun run report --no-estimates           # charged money only, like pricing: "off"
+bun run report --no-estimates           # charged money only, like the estimates setting off
 bun run report --json                   # raw rows and every analysis, for scripting
 bun run report --ndjson > backup.jsonl  # export the whole database
 bun run report --import backup.jsonl    # merge an export (idempotent)
@@ -603,8 +625,13 @@ bundle in every Desktop window. Server or TUI source changes still need
 - `src/quota.ts`, `src/quota-client.ts` — the OpenCode Go meter types, the
   monthly forecast, formatting, and the local usage-limits read. No Console
   credentials and no external request.
-- `src/rpc.ts`, `src/rpc-client.ts` — the shared RPC contract and its typed
-  client wrapper.
+- `src/rpc.ts`, `src/rpc-client.ts` — the shared usage RPC contract and its
+  typed client wrapper.
+- `src/settings.ts`, `src/settings-rpc.ts`, `src/settings-client.ts` — the
+  shared settings model, its separate RPC contract, and the sync helper both
+  clients use. The server owns the canonical value in plugin storage.
+- `src/tui-settings.ts`, `src/gui/settings-page.tsx` — the TUI dialog editor and
+  the Desktop settings sections.
 - `src/service.ts`, `src/stats-worker.ts`, `src/stats-client.ts` — the database
   service, the worker that runs it off the server's event loop, and the bounded
   server-side client with its in-process fallback.
@@ -612,8 +639,8 @@ bundle in every Desktop window. Server or TUI source changes still need
   assembly, the TUI panel component, and the TUI sidebar contribution.
 - `src/gui.tsx`, `src/gui/` — the Desktop entry, header badge, panels, line
   helpers, CSS, icon and copy.
-- `src/index.ts`, `src/tui.tsx` — the server (recorder + RPC + worker) and TUI
-  parts.
+- `src/index.ts`, `src/tui.tsx` — the server (recorder + RPC + settings + worker)
+  and TUI parts.
 - `scripts/` — the demo, report, bench, platform-check, package-check and
   documentation-image CLIs, plus the Bun/Vite build.
 

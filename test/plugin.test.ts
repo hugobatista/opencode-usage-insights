@@ -291,10 +291,10 @@ describe("telemetry line", () => {
     expect(harness.lineText("ses_session_refresh")).toContain("sess in 132k (2.13M), cached 2M, out 5k, cost ≈ $0.3000")
   })
 
-  test("hides estimates when pricing is off", () => {
+  test("hides estimates when pricing is off", async () => {
     const estimateModel = { providerID: "opencode-go", id: "deepseek-v4.1-flash" }
     const harness = init({
-      options: { pricing: "off" },
+      settings: { pricing: false },
       models: [{ ...estimateModel, modelID: estimateModel.id, cost: [{ input: 0.15, output: 0.6, cache: { read: 0.003, write: 0 } }] }],
       sessions: [
         session({
@@ -306,6 +306,7 @@ describe("telemetry line", () => {
         }),
       ],
     })
+    await harness.settle()
     expect(harness.lineText("ses_no_estimate")).not.toContain("≈")
   })
 
@@ -334,11 +335,12 @@ describe("telemetry line", () => {
     expect(harness.lineText("ses_cache")).toContain("⚠ cache expired (−11.7k)")
   })
 
-  test("honours field and label options", () => {
+  test("honours shared field and label settings", async () => {
     const harness = init({
-      options: { fields: { clock: false, delta: false, session: false }, labels: { turn: "step" } },
+      settings: { fields: { clock: false, delta: false, session: false }, labels: { turn: "step" } },
       sessions: [session({ id: "ses_options" })],
     })
+    await harness.settle()
     expect(harness.lineText("ses_options")).toBe("opencode/deepseek-v4.1-flash-free · step in 1k (1.53M), cached 1.53M, out 50, cost $0.0200")
   })
 
@@ -384,11 +386,10 @@ describe("telemetry line", () => {
     expect(harness.lineText("ses_upstream_events")).not.toContain("via")
   })
 
-  test("renders nothing when disabled", () => {
-    const harness = init({ options: { enabled: false }, sessions: [session({ id: "ses_disabled" })] })
-    expect(harness.claims).toHaveLength(0)
-    expect(harness.commands).toHaveLength(0)
-    expect(harness.cleanup).toBeUndefined()
+  test("uses the shared settings the server stores", async () => {
+    const harness = init({ settings: { turnTotals: "sum" }, sessions: [session({ id: "ses_shared_settings" })] })
+    await harness.settle()
+    expect(harness.settings().turnTotals).toBe("sum")
   })
 })
 
@@ -407,8 +408,8 @@ describe("stats command", () => {
     // input mode, where its slash and palette commands are never reachable:
     // `/usage-insights` was invisible in the prompt completion and the command palette.
     const harness = init({ sessions: [session({ id: "ses_command_mode" })] })
-    expect(harness.layers).toHaveLength(1)
-    expect(harness.layers[0]?.mode).toBe("global")
+    expect(harness.layers.length).toBeGreaterThanOrEqual(1)
+    expect(harness.layers.every((layer) => layer.mode === "global")).toBe(true)
   })
 
   test("switches the view and range from the arguments and opens the panel", () => {
@@ -431,10 +432,10 @@ describe("stats command", () => {
   })
 
   test("does not offer or read the Go view when quota is off", async () => {
-    const harness = init({ sessions: [session({ id: "ses_quota_off" })], options: { quota: "off" } })
+    const harness = init({ sessions: [session({ id: "ses_quota_off" })], settings: { quota: false } })
+    await harness.settle()
     harness.command("usage-insights.stats")!.run("go")
     expect(harness.state().view).toBe("overview")
-    await harness.settle()
     expect(harness.quotaCalls()).toHaveLength(0)
   })
 
@@ -464,18 +465,45 @@ describe("stats command", () => {
     expect(harness.state()).toEqual({ view: "cache", range: "7d" })
   })
 
-  test("the panel can be turned off without losing the line or the sidebar", () => {
-    const harness = init({ options: { panel: false }, sessions: [session({ id: "ses_no_panel" })] })
-    expect(harness.claim("session.panel")).toBeUndefined()
+  test("the panel can be turned off without losing the line, the sidebar or the settings command", async () => {
+    const harness = init({ settings: { panel: false }, sessions: [session({ id: "ses_no_panel" })] })
+    await harness.settle()
+    // The slot stays registered so a live re-enable needs no remount, but it
+    // renders nothing while the setting is off.
+    expect(harness.claim("session.panel")).toBeDefined()
     expect(harness.claim("session.composer.top")).toBeDefined()
     expect(harness.claim("sidebar.content")).toBeDefined()
-    expect(harness.commands).toHaveLength(0)
+    const stats = harness.command("usage-insights.stats")!
+    expect(typeof stats.enabled === "function" ? stats.enabled() : stats.enabled).toBe(false)
+    expect(harness.command("usage-insights.settings")).toBeDefined()
   })
 
   test("explains itself when no session is open", () => {
     const harness = init({ sessions: [session({ id: "ses_command_none" })], panelOpens: false })
     harness.command("usage-insights.stats")!.run(undefined)
     expect(harness.toasts).toEqual([{ message: "Open a session first, then run /usage-insights", variant: "warning" }])
+  })
+})
+
+describe("shared settings", () => {
+  test("registers a settings command that reaches the TUI dialogs", () => {
+    const harness = init({ sessions: [session({ id: "ses_settings_command" })] })
+    const command = harness.command("usage-insights.settings")!
+    expect(command).toBeDefined()
+    expect(command.bind).toBe(false)
+    expect(command.palette).toBe(true)
+    expect(command.slash).toEqual({ name: "insights-settings", aliases: ["usage-insights-settings"] })
+  })
+
+  test("a settings event from another client updates the live surfaces", async () => {
+    const harness = init({ sessions: [session({ id: "ses_settings_event" })] })
+    await harness.settle()
+    expect(harness.settings().panel).toBe(true)
+    await harness.updateSettings({ panel: false, labels: { turn: "step" } })
+    expect(harness.settings().panel).toBe(false)
+    expect(harness.settings().labels.turn).toBe("step")
+    const stats = harness.command("usage-insights.stats")!
+    expect(typeof stats.enabled === "function" ? stats.enabled() : stats.enabled).toBe(false)
   })
 })
 
@@ -632,7 +660,7 @@ describe("rendering", () => {
   test("renders the line from the transcript alone, without the database", async () => {
     // The database path points nowhere: the line never reads it, so it renders
     // all the same.
-    const harness = init({ sessions: [session({ id: "ses_render_nodb" })], options: { db: join(stateDir, "missing.db") } })
+    const harness = init({ sessions: [session({ id: "ses_render_nodb" })], dbPath: join(stateDir, "missing.db") })
     const claim = harness.claim("session.composer.top")!
     const setup = await testRender(() => claim.render({ sessionID: "ses_render_nodb" } as never) as never, { width: 140, height: 8 })
     try {
@@ -1000,11 +1028,12 @@ describe("the db view's maintenance", () => {
     db.close()
 
     const harness = init({
-      options: { pricing: "off" },
+      settings: { pricing: false },
       sessions: [session({ id: "ses_panel_no_backfill" })],
       confirm: true,
       models: [{ providerID: "opencode-go", modelID: "deepseek-v4.1-flash", cost: [{ input: 0.15, output: 0.6, cache: { read: 0.003, write: 0 } }] }],
     })
+    await harness.settle()
     harness.command("usage-insights.stats")!.run("db")
     const claim = harness.claim("session.panel")!
     const input = { name: PANEL_NAME, sessionID: "ses_panel_no_backfill", width: 110, presentation: "panel", focused: false }
@@ -1110,8 +1139,9 @@ describe("history", () => {
     }
   })
 
-  test("the sidebar can be turned off", () => {
-    const harness = init({ sessions: [session({ id: "ses_history_off" })], options: { sidebar: false } })
+  test("the sidebar can be turned off", async () => {
+    const harness = init({ sessions: [session({ id: "ses_history_off" })], settings: { sidebar: false } })
+    await harness.settle()
     const claim = harness.claim("sidebar.content")!
     expect(claim.render({ sessionID: "ses_history_off" } as never)).toBeNull()
   })

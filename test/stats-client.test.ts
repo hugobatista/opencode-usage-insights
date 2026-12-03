@@ -132,6 +132,30 @@ describe("the worker client lifecycle", () => {
     })
   })
 
+  test("a reconfigure during startup aborts the old worker without using the fallback", async () => {
+    await withFakeWorker(async (instances) => {
+      const client = new StatsClient({
+        dbPath: path,
+        options: { pricing: true, maintenance: false, exposePaths: false, format: { estimates: true } },
+        fallback,
+        workerUrl: () => new URL("file:///fake-worker.js"),
+        timeouts: { start: 1_000 },
+      })
+      const pending = client.request("panel", { sessionID: "ses_client", settings: DEFAULT_SETTINGS, width: 80 })
+      client.reconfigure({ pricing: false, maintenance: false, exposePaths: false, format: { estimates: false } })
+      await expect(pending).rejects.toMatchObject({ code: "unavailable" })
+      expect(instances[0]!.terminated).toBeGreaterThan(0)
+
+      // The next request starts a new worker with the new options rather than
+      // silently serving the old ones from the fallback.
+      const next = client.request("panel", { sessionID: "ses_client", settings: DEFAULT_SETTINGS, width: 80 })
+      await Bun.sleep(1)
+      expect(instances.length).toBe(2)
+      client.stop()
+      await expect(next).rejects.toMatchObject({ code: "unavailable" })
+    })
+  })
+
   test("gives maintenance its own watchdog instead of the read timeout", async () => {
     await withFakeWorker(async (instances) => {
       const client = new StatsClient({
