@@ -1,0 +1,108 @@
+# Settings and installation
+
+## Install
+
+```sh
+opencode plugin add opencode-usage-insights
+```
+
+The package entry is a string and loads every part: the server recorder and RPC,
+the TUI contributions and the Desktop GUI. Manual configuration:
+
+```jsonc
+// ~/.config/opencode/opencode.jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["opencode-usage-insights"]
+}
+```
+
+The plugin's settings live on the server and are edited in the app; `options` in
+`opencode.json(c)` are no longer read. If an older entry used the object form,
+replace it with the package string.
+
+Desktop reads only `opencode.json(c)`. If the plugin is in
+`~/.config/opencode/cli.json`, move that entry to `opencode.json(c)` and remove
+it from `cli.json`; keeping both loads the TUI part twice.
+
+To register a local checkout, point at the package root, not `src/`. Build once
+before loading it, and rebuild after source changes:
+
+```sh
+cd /home/you/code/projects/opencode-usage-insights
+bun install
+bun run build
+```
+
+```jsonc
+// ~/.config/opencode/opencode.jsonc
+{ "plugins": [{ "package": "/home/you/code/projects/opencode-usage-insights" }] }
+```
+
+For GUI development, keep `bun run dev:gui` running; each rebuild reloads the
+Desktop bundle in every window. After changing server or TUI source, restart the
+background service with `opencode service restart`. The host's `/usage` command
+stays the place for Console budget details; the plugin command is
+`/usage-insights`.
+
+Restart OpenCode and send a prompt to verify: the line appears above the
+composer, the Desktop badge appears in the session header, and `/usage-insights`
+(alias `/insights`) opens the panel.
+
+## Settings
+
+Settings live in the plugin's server KV and are shared by every TUI and Desktop
+window connected to that server. A save in one updates the others live. They are
+per server: a client connected to another server reads that server's value.
+
+- **Desktop:** Settings → Usage insights.
+- **TUI:** command palette → **Usage insights settings**, or
+  `/insights-settings` (`/usage-insights-settings` also works).
+- **Reset to defaults:** both editors can restore the table below.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `pricing` | `true` | Price steps the host reports as free, and show the `≈` estimates. Off hides them everywhere and disables the historical backfill without deleting data. |
+| `turnTotals` | `"latest"` | `latest` shows the prompt size the turn ended with; `sum` adds every step of the turn. |
+| `fields` | all on except `reasoning` | Which segments the telemetry line shows. |
+| `labels` | the built-in English labels | Text shown for each line segment. An empty label hides it. |
+| `panel` | `true` | Show the `/usage-insights` statistics panel and its commands. |
+| `sidebar` | `true` | TUI only: show the session summary and per-prompt history in the sidebar. The Desktop history is the Turns insights tab. |
+| `sidebarTurns` | `8` | How many turns the TUI sidebar and the Desktop Turns insights tab show (`1`–`50`; values outside are clamped). |
+| `quota` | `true` | Read the host's OpenCode Go meters and show the `go` view, sidebar block and forecast. Off makes no usage-limits request. |
+| `quotaName` | empty | Full subscription label. Empty uses the provider display name, then `OpenCode Go`. |
+
+Panel view, range, sort, bucket and filter state stay local to each client: they
+are view state, not configuration, so two windows on different sessions do not
+move each other's panel.
+
+### Line fields and labels
+
+The line is edited field by field in the settings UI. **Fields:** `clock`,
+`delta`, `model`, `variant`, `turn`, `session`, `reasoning`, `cost`,
+`cacheExpiry`. **Labels:** `delta`, `turn`, `session`, `step`, `steps`, `input`,
+`cached`, `output`, `reasoning`, `cost`, `estimate`, `cacheExpired`,
+`providerChanged`, `modelChanged`. An empty label hides that segment; the turn
+segment is empty by default, and `delta` defaults to `Δ`.
+
+## Server policy
+
+Three things are not editable over the RPC. They are read from the environment
+when the server part starts:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OPENCODE_USAGE_INSIGHTS_DB` | per-OS state path | SQLite path override, resolved by the server. |
+| `OPENCODE_USAGE_INSIGHTS_MAINTENANCE` | `true` | `0`/`false` disables `prune`, `wipe`, `vacuum` and `backfill`. |
+| `OPENCODE_USAGE_INSIGHTS_EXPOSE_PATHS` | `false` | `1`/`true` returns the absolute database path in the `db` view. |
+
+The settings editors show the active policy read-only. Set maintenance off on a
+server reachable from other machines unless you need the destructive buttons
+there. Changing a policy needs a server restart; shared settings do not.
+
+## Upgrading from options
+
+There is no automatic migration. Keep the package entry as a string and re-enter
+any customization in Settings → Usage insights or `/insights-settings`. A stale
+options object logs a warning on the server. Removing the package entry is the
+way to disable the plugin; the old `enabled` option is gone.

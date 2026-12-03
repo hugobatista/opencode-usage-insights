@@ -57,12 +57,32 @@ const imagesDir = join(here, "..", "docs", "images")
 const svgDir = mkdtempSync(join(tmpdir(), "usage-insights-docs-"))
 mkdirSync(imagesDir, { recursive: true })
 
+const HOUR = 60 * 60 * 1000
+const DAY = 24 * HOUR
+
+/** A Go subscription fixture so the sidebar screenshot carries the forecast. */
+function demoQuota(now = Date.now()): unknown {
+  return {
+    location: { directory: "/project" },
+    data: {
+      workspace: { id: "wrk_demo", name: "Default" },
+      go: {
+        rolling: { percent: 2, limited: false, resetsAt: now + 5 * HOUR },
+        weekly: { percent: 9, limited: false, resetsAt: now + 6 * DAY },
+        monthly: { percent: 40, limited: false, resetsAt: now + 14 * DAY },
+      },
+      budgets: [],
+    },
+  }
+}
+
 const demo = openDemoDatabase()
 // The plugin resolves its database on first use, so the escape hatch must be
 // in place before any component renders.
 process.env.OPENCODE_USAGE_INSIGHTS_DB = demo.path
 
 const harness = createHarness({
+  quota: demoQuota(),
   sessions: [
     {
       id: DEMO_SESSION_ID,
@@ -99,6 +119,7 @@ async function renderFrame(render: () => unknown, size: { width: number; height:
     // The panel and the sidebar fetch their rows over RPC; let the mock
     // service's promise land before capturing the first frame.
     await Bun.sleep(0)
+    await harness.settle()
     await setup.renderOnce()
     return setup.captureSpans()
   } finally {

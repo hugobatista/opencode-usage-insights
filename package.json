@@ -80,6 +80,7 @@
     "build": "bun run scripts/build.ts",
     "demo": "bun run scripts/demo.ts",
     "docs:images": "bun run scripts/screenshot.ts",
+    "docs:annotate": "python3 scripts/annotate-screenshots.py",
     "report": "bun run scripts/report.ts",
     "prepublishOnly": "bun run typecheck && bun run build && bun test && bun run check:package",
     "bench": "bun run scripts/bench.ts",
