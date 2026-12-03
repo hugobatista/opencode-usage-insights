@@ -4,6 +4,7 @@ import {
   MenuItem,
   Panel,
   Plugin,
+  SettingsPage,
   Slot,
   Store,
   Style,
@@ -371,6 +372,62 @@ export default Plugin.define({
         }
       })
     }
+
+    // The rates are the one thing a reader cannot infer from the numbers, so
+    // the settings page documents both windows and the fallback beside them.
+    ctx.add(SettingsPage, {
+      id: "usage-insights",
+      get title() {
+        return ctx.t("settings.title")
+      },
+      get entries() {
+        return [
+          {
+            id: "settings-usage-tps",
+            title: ctx.t("settings.tps.title"),
+            description: ctx.t("settings.tps.description"),
+            keywords: "tps tokens per second throughput decode ttft",
+          },
+          {
+            id: "settings-usage-rtps",
+            title: ctx.t("settings.rtps.title"),
+            description: ctx.t("settings.rtps.description"),
+            keywords: "rtps request tps throughput ttft",
+          },
+          {
+            id: "settings-usage-formulas",
+            title: ctx.t("settings.formulas"),
+            keywords: "formula tps rtps ttft",
+          },
+        ]
+      },
+      render: () => (
+        <ctx.ui.SettingsLayout title={ctx.t("settings.title")} description={ctx.t("settings.description")}>
+          <ctx.ui.SettingsSection title={ctx.t("settings.rates")}>
+            <ctx.ui.SettingsRow
+              id="settings-usage-tps"
+              title={ctx.t("settings.tps.title")}
+              description={ctx.t("settings.tps.description")}
+            />
+            <ctx.ui.SettingsRow
+              id="settings-usage-rtps"
+              title={ctx.t("settings.rtps.title")}
+              description={ctx.t("settings.rtps.description")}
+            />
+            <ctx.ui.SettingsRow
+              id="settings-usage-ttft"
+              title={ctx.t("settings.ttft.title")}
+              description={ctx.t("settings.ttft.description")}
+            />
+          </ctx.ui.SettingsSection>
+          <ctx.ui.SettingsSection title={ctx.t("settings.formulas")} footer={<span>{ctx.t("settings.note")}</span>}>
+            <ctx.ui.Code content={ctx.t("settings.formula.tps")} language="text" />
+            <ctx.ui.Code content={ctx.t("settings.formula.rtps")} language="text" />
+            <ctx.ui.Code content={ctx.t("settings.formula.ttft")} language="text" />
+          </ctx.ui.SettingsSection>
+        </ctx.ui.SettingsLayout>
+      ),
+    })
 
     ctx.add(Slot, {
       at: "session.header",

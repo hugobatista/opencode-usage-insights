@@ -20,7 +20,7 @@ import { isToken, sanitizeLabel, TEXT_LIMIT } from "../text"
  *   that gives up quickly instead of holding the recorder up.
  */
 
-export const SCHEMA_VERSION = 11
+export const SCHEMA_VERSION = 12
 
 /** Longest title or path kept: a label on a line, not a document. */
 const LABEL_LIMIT = 4 * TEXT_LIMIT
@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS steps (
   cost REAL NOT NULL DEFAULT 0,
   list_cost REAL,
   created_at INTEGER,
+  first_token_at INTEGER,
   streamed_at INTEGER,
   completed_at INTEGER,
   finish TEXT,
@@ -136,6 +137,8 @@ export type StepRecord = {
    */
   listCost?: number | undefined
   createdAt?: number | undefined
+  /** When the provider streamed the step's first output token. */
+  firstTokenAt?: number | undefined
   streamedAt?: number | undefined
   completedAt?: number | undefined
   finish?: string | undefined
@@ -262,6 +265,9 @@ function addMissing(db: Database): void {
   const columns = new Set((db.query("PRAGMA table_info(steps)").all() as { name: string }[]).map((column) => column.name))
   if (columns.size > 0 && !columns.has("list_cost")) {
     db.exec("ALTER TABLE steps ADD COLUMN list_cost REAL")
+  }
+  if (columns.size > 0 && !columns.has("first_token_at")) {
+    db.exec("ALTER TABLE steps ADD COLUMN first_token_at INTEGER")
   }
 }
 
@@ -450,11 +456,11 @@ export function recordStep(db: Database, record: StepRecord): void {
     `INSERT INTO steps (
        message_id, session_id, parent_id, provider_id, model_id, variant,
        input_tokens, output_tokens, reasoning_tokens, cache_read, cache_write, cost, list_cost,
-       created_at, streamed_at, completed_at, finish, recorded_at
+       created_at, first_token_at, streamed_at, completed_at, finish, recorded_at
      ) VALUES (
        $messageID, $sessionID, $parentID, $providerID, $modelID, $variant,
        $input, $output, $reasoning, $cacheRead, $cacheWrite, $cost, $listCost,
-       $createdAt, $streamedAt, $completedAt, $finish, $recordedAt
+       $createdAt, $firstTokenAt, $streamedAt, $completedAt, $finish, $recordedAt
      )
      ON CONFLICT(message_id) DO UPDATE SET
        session_id = excluded.session_id,
@@ -472,6 +478,7 @@ export function recordStep(db: Database, record: StepRecord): void {
        -- kept when a replayed event arrives without a price table.
        list_cost = CASE WHEN excluded.cost > 0 THEN NULL ELSE COALESCE(excluded.list_cost, steps.list_cost) END,
        created_at = COALESCE(excluded.created_at, steps.created_at),
+       first_token_at = COALESCE(excluded.first_token_at, steps.first_token_at),
        streamed_at = COALESCE(excluded.streamed_at, steps.streamed_at),
        completed_at = COALESCE(excluded.completed_at, steps.completed_at),
        finish = COALESCE(excluded.finish, steps.finish),
@@ -491,6 +498,7 @@ export function recordStep(db: Database, record: StepRecord): void {
     $cost: cost,
     $listCost: listCost,
     $createdAt: timestamp(record.createdAt),
+    $firstTokenAt: timestamp(record.firstTokenAt),
     $streamedAt: timestamp(record.streamedAt),
     $completedAt: timestamp(record.completedAt),
     $finish: record.finish === undefined ? null : sanitizeLabel(record.finish, 64),

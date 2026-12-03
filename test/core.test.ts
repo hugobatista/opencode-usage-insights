@@ -16,7 +16,9 @@ import {
   isNoiseDrop,
   stepEnd,
   stepGap,
+  stepRequestTps,
   stepTps,
+  stepTtft,
   stepStreamMs,
   tokensPerSecond,
   totalize,
@@ -42,6 +44,7 @@ type StepOptions = {
   write?: number
   cost?: number
   listCost?: number
+  firstToken?: number
   streamed?: number
   completed?: number
 }
@@ -54,6 +57,7 @@ function step(id: string, created: number, options: StepOptions = {}): Assistant
   if (options.variant !== undefined) model.variant = options.variant
 
   const time: NonNullable<AssistantMessage["time"]> = { created }
+  if (options.firstToken !== undefined) time.firstToken = options.firstToken
   if (options.streamed !== undefined) time.streamed = options.streamed
   if (options.completed !== undefined) time.completed = options.completed
 
@@ -263,6 +267,14 @@ describe("cacheDrop", () => {
     expect(stepGap(undefined, after)).toBeUndefined()
     expect(stepStreamMs(after)).toBe(250)
     expect(stepTps(after)).toBe(240)
+    expect(stepRequestTps(after)).toBe(240)
+    expect(stepTtft(after)).toBeUndefined()
+    // With a first token, `tps` measures the decode window and `rtps` keeps
+    // the request window; their difference is the TTFT.
+    const decoded = step("a5", 3_000, { firstToken: 3_100, streamed: 3_250, output: 50, reasoning: 10 })
+    expect(stepTps(decoded)).toBe(400)
+    expect(stepRequestTps(decoded)).toBe(240)
+    expect(stepTtft(decoded)).toBe(100)
     expect(stepTps(step("a2", 1, { output: 10 }))).toBeUndefined()
     expect(stepEnd(before)).toBe(2_600)
     expect(stepEnd(step("a3", 1, { streamed: 5 }))).toBe(5)

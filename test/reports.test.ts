@@ -110,6 +110,7 @@ describe("coverage", () => {
       missingModel: 0,
       unsettled: 0,
       missingTps: 0,
+      missingFirstToken: 6,
       firstAt: BASE,
       lastAt: BASE + 60 * MIN,
     })

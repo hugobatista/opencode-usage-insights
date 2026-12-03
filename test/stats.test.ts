@@ -198,6 +198,21 @@ describe("stats queries", () => {
     recordStep(db, { messageID: "r3", sessionID: "s", output: 50 })
     // (100 + 400) tokens over (1s + 1s): the weighted rate, not the mean of rates.
     expect(overview(db).tps).toBeCloseTo(250, 6)
+    // No step has a first token, so the request rate is the same fallback.
+    expect(overview(db).requestTps).toBeCloseTo(250, 6)
+    expect(overview(db).ttft).toBeUndefined()
+    db.close()
+  })
+
+  test("overview separates the decode and request rates and reports TTFT", () => {
+    const db = freshDb()
+    recordStep(db, { messageID: "d1", sessionID: "s", output: 100, createdAt: 0, firstTokenAt: 500, streamedAt: 1_500, completedAt: 1_600 })
+    recordStep(db, { messageID: "d2", sessionID: "s", output: 200, createdAt: 2_000, streamedAt: 3_000, completedAt: 3_100 })
+    // Decode: 300 tokens over 1s + 1s. Request: 300 over 1.5s + 1s.
+    expect(overview(db).tps).toBeCloseTo(150, 6)
+    expect(overview(db).requestTps).toBeCloseTo(120, 6)
+    // Only the step with a first token contributes a TTFT.
+    expect(overview(db).ttft).toBe(500)
     db.close()
   })
 
@@ -508,6 +523,21 @@ describe("turns", () => {
     recordStep(db, { messageID: "t2", sessionID: "s", output: 300, createdAt: 2_000, streamedAt: 2_600, completedAt: 2_700, finish: "stop" })
     // (100 + 300) tokens over (1000 + 600) ms: the turn's weighted rate.
     expect(turns(db)[0]!.tps).toBeCloseTo((400 / 1_600) * 1000, 6)
+    expect(turns(db)[0]!.requestTps).toBeCloseTo((400 / 1_600) * 1000, 6)
+    expect(turns(db)[0]!.ttft).toBeUndefined()
+    db.close()
+  })
+
+  test("separates both turn rates and reports the first step's TTFT", () => {
+    const db = freshDb()
+    recordPrompt(db, { sessionID: "s", messageID: "p1", createdAt: 0 })
+    recordStep(db, { messageID: "t1", sessionID: "s", output: 100, createdAt: 100, firstTokenAt: 600, streamedAt: 1_100, completedAt: 1_200, finish: "tool-calls" })
+    recordStep(db, { messageID: "t2", sessionID: "s", output: 300, createdAt: 2_000, firstTokenAt: 2_200, streamedAt: 2_600, completedAt: 2_700, finish: "stop" })
+    // Decode: 400 over 500 + 400 ms. Request: 400 over 1000 + 600 ms.
+    const turn = turns(db)[0]!
+    expect(turn.tps).toBeCloseTo((400 / 900) * 1000, 6)
+    expect(turn.requestTps).toBeCloseTo((400 / 1_600) * 1000, 6)
+    expect(turn.ttft).toBe(500)
     db.close()
   })
 
@@ -681,3 +711,18 @@ describe("stats db migrations", () => {
   })
 })
 
+
+describe("latency rates", () => {
+  test("measures TTFT and both rates from the same step", () => {
+    const db = freshDb()
+    recordStep(db, { messageID: "l1", sessionID: "s", output: 100, createdAt: 0, firstTokenAt: 500, streamedAt: 1_500, completedAt: 2_000, finish: "stop" })
+    recordStep(db, { messageID: "l2", sessionID: "s", output: 100, createdAt: 2_000, streamedAt: 3_000, completedAt: 3_500, finish: "stop" })
+    const report = latencyOf(stepRows(db))
+    expect(report.ttft.count).toBe(1)
+    expect(report.ttft.p50).toBe(500)
+    expect(report.tps.count).toBe(2)
+    expect(report.tps.p50).toBe(100)
+    expect(report.requestTps.count).toBe(2)
+    db.close()
+  })
+})

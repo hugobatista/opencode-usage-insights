@@ -52,17 +52,18 @@ sidebar (the session's totals, then the turns — three lines each, plus the mod
 session
   3 steps · in 130.3k
   cached 3.24M · out 8.25k
-  hit 96.1% · 1618/s · $1.69
+  hit 96.1% · 2171 tps · 1618 rtps
+  ttft p50 400ms · $1.69
 
 turns
-09:42 anthropic
+09:42 anthropic · 1m14s
   claude-opus-4.6
-  in 23.8k (119.8k) · out 3.3k
-  hit 80.1% · 1179/s · $1.42
-09:24 opencode
+  in 23.8k · out 3.3k · hit 80.1%
+  1500 tps · 600ms ttft · $1.42
+09:24 opencode · 23m20s
   deepseek-v4.1-flash-free
-  in 10.3k (1.62M) · out 1.25k
-  hit 99.4% · 2152/s · $0.2700
+  in 10.3k · out 1.25k · hit 99.4%
+  3094 tps · 400ms ttft · $0.2700
 
 /usage-insights overview
 ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -71,7 +72,8 @@ steps      7                                      in         287.1k
 prompt     4.87M                                  cached     4.58M
 hit        94.1%                                  out        26.6k
 write      45.6k                                  reasoning  900
-cost       $2.70                                  tps        2709.2/s
+tps        3792.9/s                               rtps       2709.2/s
+ttft p50   400ms                                  cost       $2.70
 first      12/10/2026, 09:01:00                   last       15/10/2026, 07:20:31
 
 activity █▁▁▁▁▁▁▁▁▁▃▁▁▁▁▁▁▁▃▁▁▁▁▁▆  25 buckets
@@ -81,31 +83,32 @@ steps      3                                      in         130.3k
 prompt     3.37M                                  cached     3.24M
 hit        96.1%                                  out        8.25k
 write      23.9k                                  reasoning  900
-cost       $1.69                                  tps        1617.6/s
+tps        2171.1/s                               rtps       1617.6/s
+ttft p50   400ms                                  cost       $1.69
 
 data coverage
 models     4 · unknown 0.0%                       providers  3
-unsettled  0 · no tps 0.0%
+unsettled  0 · no tps 0.0%                        no ttft    0.0%
 window     12/10/2026, 09:01:00 → 15/10/2026, 07:20:00
 
 /usage-insights models
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-model                       steps    prompt    cached     hit      out     cost providers
-deepseek-v4.1-flash             1    410.6k      402k   97.9%     2.1k  $0.0700 opencode-go
-                           p50 hit 97.9% · 1 switch (1 provider)
-claude-opus-4.6                 1    119.8k       96k   80.1%     3.3k    $1.42 anthropic
-                           p50 hit 80.1% · 1 switch (1 provider)
-glm-5.3-flash                   2    754.1k    632.4k   83.9%     9.9k  $0.7600 opencode
-                           p50 hit 14.6%
-deepseek-v4.1-flash-free        3     3.59M     3.45M   96.3%    11.3k  $0.4500 opencode
-                           p50 hit 94.1%
+model                                 steps     prompt     cached     hit       out      cost
+deepseek-v4.1-flash-free                  3      3.59M      3.45M   96.3%     11.3k   $0.4500
+                                     p50 hit 94.1%
+glm-5.3-flash                             2     754.1k     632.4k   83.9%      9.9k   $0.7600
+                                     p50 hit 14.6%
+deepseek-v4.1-flash                       1     410.6k       402k   97.9%      2.1k   $0.0700
+                                     p50 hit 97.9% · 1 switch (1 provider)
+claude-opus-4.6                           1     119.8k        96k   80.1%      3.3k     $1.42
+                                     p50 hit 80.1% · 1 switch (1 provider)
 
 /usage-insights providers
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-provider                        models  steps  share     prompt     cached     hit  tps p50     wall
-anthropic                            1      1    14%     119.8k        96k   80.1% 1178.6/s    1m14s
-opencode-go                          1      1    14%     410.6k       402k   97.9% 2625.0/s    31.0s
-opencode                             2      5    71%      4.34M      4.09M   94.1% 3000.0/s    58.0s
+provider              models  steps  share  prompt  cached    hit  tps p50 ttft p50    wall     cost
+opencode                   2      5    71%   4.34M   4.09M  94.1% 4363.6/s    400ms   58.0s    $1.21
+anthropic                  1      1    14%  119.8k     96k  80.1% 1500.0/s    600ms   1m14s    $1.42
+opencode-go                1      1    14%  410.6k    402k  97.9% 3818.2/s    250ms   31.0s  $0.0700
 
 /usage-insights cache
 ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -113,24 +116,25 @@ reuse losses  1 event · 607.6k tokens
   expired    1 · 607.6k
 
 reuse by model
-model                            steps      prompt     cached    write      hit    hit p50
-deepseek-v4.1-flash-free             3       3.59M      3.45M    16.9k    96.3%      94.1%
-glm-5.3-flash                        2      754.1k     632.4k      17k    83.9%      14.6%
-deepseek-v4.1-flash                  1      410.6k       402k      700    97.9%      97.9%
-claude-opus-4.6                      1      119.8k        96k      11k    80.1%      80.1%
+model                           steps     prompt     cached    write     hit   hit p50
+deepseek-v4.1-flash-free            3      3.59M      3.45M    16.9k   96.3%     94.1%
+glm-5.3-flash                       2     754.1k     632.4k      17k   83.9%     14.6%
+deepseek-v4.1-flash                 1     410.6k       402k      700   97.9%     97.9%
+claude-opus-4.6                     1     119.8k        96k      11k   80.1%     80.1%
 
 cache survival against idle time
-gap          pairs      kept     drops       lost
-20–30m           1      100%         0          0
->6h              1        0%         1     607.6k
+gap           pairs    kept   drops     lost
+20–30m            1    100%       0        0
+>6h               1      0%       1   607.6k
 
 observed cache TTL bounds
-model                                        hits up to   drops from   samples
-opencode/deepseek-v4.1-flash-free                   22m            –         1
-opencode/glm-5.3-flash                                –        23.9h         1
+model                                        hits up to drops from samples
+opencode/deepseek-v4.1-flash-free                   22m          –       1
+opencode/glm-5.3-flash                                –      23.9h       1
 
 recent losses
-15:00:00   opencode/glm-5.3-flash                        −607.6k 23.9h idle · expired
+when     provider/model                            tokens idle
+15:00:00 opencode/glm-5.3-flash                   −607.6k 23.9h idle · expired
 
 /usage-insights periods
 ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -138,54 +142,57 @@ per day · 4 periods · 7 steps · hit 94.1%
 steps   █▃▃▆
 cached  █▂▁▃
 cost    █▂▃▂
-period         steps    sess      prompt     cached     hit       out      cost
-2026-10-15         2       1      747.1k       712k     95%      8.4k   $0.2500
-2026-10-14         1       1       85.1k      12.4k     15%      4.8k   $0.4400
-2026-10-13         1       1        669k       620k     93%      5.1k   $0.3200
-2026-10-12         3       1       3.37M      3.24M     96%     8.25k     $1.69
+period                    steps   sess     prompt     cached     hit       out      cost
+2026-10-15                    2      1     747.1k       712k     95%      8.4k   $0.2500
+2026-10-14                    1      1      85.1k      12.4k     15%      4.8k   $0.4400
+2026-10-13                    1      1       669k       620k     93%      5.1k   $0.3200
+2026-10-12                    3      1      3.37M      3.24M     96%     8.25k     $1.69
 
-total              7       4       4.87M      4.58M     94%     26.6k     $2.70
+total                         7      3      4.87M      4.58M     94%     26.6k     $2.70
 
 /usage-insights latency
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 wall       p50  58.0s     p90  1m28s     p99  1m28s     n 7
 stream     p50  1.2s      p90  2.8s      p99  2.8s
-throughput p50  2642.9/s  p90  5250.0/s  p99  5250.0/s
+ttft       p50  400ms     p90  600ms     p99  600ms
+tps        p50  3818.2/s  p90  7875.0/s  p99  7875.0/s
+rtps       p50  2642.9/s  p90  5250.0/s  p99  5250.0/s
 
-wall = request to completed · stream = request to last chunk · throughput = output+reasoning tokens…
+wall = request to completed · stream = request to last chunk
+ttft = request to first token · tps = first token to last chunk · rtps = request to last chunk
 
 by group
-group                n wall p50 wall p90   stream  tps p50  tps p90     cost
-claude-opus-4.6      1    1m14s    1m14s     2.8s 1178.6/s 1178.6/s    $1.42
-deepseek-v4.1-f…     1    31.0s    31.0s    800ms 2625.0/s 2625.0/s  $0.0700
-glm-5.3-flash        2    58.0s    1m01s     1.1s 3000.0/s 4636.4/s  $0.7600
-deepseek-v4.1-f…     3    52.0s    1m28s     1.2s 2642.9/s 5250.0/s  $0.4500
+group                               n wall p50  wall p90  stream  tps p50  tps p90 ttft p50     cost
+deepseek-v4.1-flash-free            3    52.0s     1m28s    1.2s 3700.0/s 7875.0/s    400ms  $0.4500
+glm-5.3-flash                       2    58.0s     1m01s    1.1s 4363.6/s 6800.0/s    350ms  $0.7600
+claude-opus-4.6                     1    1m14s     1m14s    2.8s 1500.0/s 1500.0/s    600ms    $1.42
+deepseek-v4.1-flash                 1    31.0s     31.0s   800ms 3818.2/s 3818.2/s    250ms  $0.0700
 n < 5 is dimmed: too few samples to compare
 
 /usage-insights sessions
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-title                                  steps      prompt     cached     hit       out      cost
-Refactor the recorder                      3       3.37M      3.24M     96%     8.25k     $1.69
+title                                             steps     prompt    cached    hit     out     cost
+Docs pass                                             2     747.1k      712k    95%    8.4k  $0.2500
   /code/opencode-usage-insights · 2 models
-Fix the cache regression                   2      754.1k     632.4k     84%      9.9k   $0.7600
+Fix the cache regression                              2     754.1k    632.4k    84%    9.9k  $0.7600
   /code/opencode-usage-insights
-Docs pass                                  2      747.1k       712k     95%      8.4k   $0.2500
+Refactor the recorder                                 3      3.37M     3.24M    96%   8.25k    $1.69
   /code/opencode-usage-insights · 2 models
 
 /usage-insights turns
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 6 turns · newest first
-Refactor the reco…  09:24:20 · opencode/deepseek-v4.1-flash-free · 2 steps · in 10.3k (1.62M), cach…
-Refactor the reco…  09:42:14 · Δ 40m00s · anthropic/claude-opus-4.6 · changed · in 23.8k (119.8k),…
-Fix the cache reg…  15:03:01 · opencode/glm-5.3-flash · in 49k (669k), cached 620k, out 5.1k, cost…
-Fix the cache reg…  15:00:58 · Δ 23h58m · opencode/glm-5.3-flash · in 72.7k (85.1k), cached 12.4k,…
-Docs pass  07:01:28 · opencode/deepseek-v4.1-flash-free · in 26.5k (336.5k), cached 310k, out 6.3k,…
-Docs pass  07:20:31 · Δ 20m00s · opencode-go/deepseek-v4.1-flash · changed · in 8.6k (410.6k), cach…
+Docs pass  07:20:31 opencode-go/deepseek-v4.1-flash · in 8.6k (410.6k), cached 402k · cost $0.0700
+Docs pass  07:01:28 opencode/deepseek-v4.1-flash-free · in 26.5k (336.5k) · cost $0.1800
+Fix the cache reg…  15:00:58 opencode/glm-5.3-flash · in 72.7k (85.1k), cached 12.4k · cost $0.4400
+Fix the cache reg…  15:03:01 opencode/glm-5.3-flash · in 49k (669k), cached 620k · cost $0.3200
+Refactor the reco…  09:42:14 anthropic/claude-opus-4.6 · in 23.8k (119.8k), cached 96k · cost $1.42
+Refactor the reco…  09:24:20 opencode/deepseek-v4.1-flash-free · in 10.3k (1.62M) · cost $0.2700
 
 /usage-insights db
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-/tmp/usage-insights-demo-mFDbHx/usage.db
-0.0 MB + 0.4 MB wal · schema v11
+/tmp/usage-insights-demo-ccgvVs/usage.db
+0.0 MB + 0.5 MB wal · schema v12
 
 what it holds
   sessions    3 rows
@@ -198,10 +205,10 @@ what it holds
 clean up
   ↑↓ pick a retention · enter prunes from its cutoff · the wipe row deletes everything (asks first)…
   list estimates  every $0 step has a price
-keep              prunes older than
-30 days          0 steps 16/09/2026
-90 days          0 steps 18/07/2026
-365 days         0 steps 16/10/2025
+keep           prunes older than
+30 days       0 steps 16/09/2026
+90 days       0 steps 18/07/2026
+365 days      0 steps 16/10/2025
 
   wipe everything · 7 steps · 3 sessions · cannot be undone
 ```

@@ -95,8 +95,8 @@ export type PanelLine = {
 /** Sorting options per view; the first is the default. */
 export const SORT_KEYS: Partial<Record<PanelView, readonly string[]>> = {
   models: ["steps", "cached", "hit", "out", "cost"],
-  providers: ["steps", "cached", "hit", "cost", "share", "tps"],
-  latency: ["n", "tps", "wall"],
+  providers: ["steps", "cached", "hit", "cost", "share", "tps", "ttft"],
+  latency: ["n", "tps", "ttft", "wall"],
   sessions: ["last", "steps", "cached", "cost"],
   turns: ["time", "cost", "tokens"],
 }
@@ -261,6 +261,16 @@ export function formatTps(value: number | undefined): string {
 export function formatTpsCompact(value: number | undefined): string {
   if (value === undefined || !Number.isFinite(value) || value < 0) return "–"
   return value >= 10 ? `${Math.round(value)}/s` : `${value.toFixed(1)}/s`
+}
+
+/**
+ * A bare rate for a line that supplies its own `tps`/`rtps` label. Adding the
+ * unit twice (`50/s tps`) is the easy mistake; this formatter exists so no
+ * caller has to remember which one carries it.
+ */
+export function formatRateValue(value: number | undefined): string {
+  if (value === undefined || !Number.isFinite(value) || value < 0) return "–"
+  return value >= 10 ? String(Math.round(value)) : value.toFixed(1)
 }
 
 /** Idle gaps are read at a glance: seconds, minutes, hours, days. */
@@ -586,7 +596,11 @@ export function helpLines(width: number): PanelLine[] {
     { text: "  ≈         list-price estimate for steps the host reported as $0;" },
     { text: "            `$0.12 + ≈ $3.40` keeps charged and estimated money apart" },
     { text: "  wall      request → completed step · stream request → last chunk" },
-    { text: "  tps       out / streaming seconds, shown as p50" },
+    { text: "  ttft      request → first streamed token" },
+    { text: "  tps       output+reasoning / first token → last chunk (OpenCode)" },
+    { text: "  rtps      output+reasoning / request → last chunk (includes TTFT)" },
+    { text: "  turn      200 tps · 2.1s ttft · cost" },
+    { text: "  session   200 tps · 167 rtps · ttft p50 · cost" },
     { text: "  switches  how often a step's model or provider differs from the step" },
     { text: "            before it in the same session (the models view's detail), with" },
     { text: "            the cache a provider switch cost" },
@@ -748,15 +762,17 @@ function usagePairs(usage: Overview | SessionUsage | undefined, estimates = true
     ["write", formatTokens(buckets.cacheWrite)],
   ]
   if (buckets.reasoning > 0) pairs.push(["reasoning", formatTokens(buckets.reasoning)])
+  // The selection's rates, the same numbers the sidebar's session block shows:
+  // `tps` is OpenCode's decode rate, `rtps` the request rate (includes TTFT).
+  if ("tps" in usage && usage.tps !== undefined) pairs.push(["tps", formatTps(usage.tps)])
+  if ("requestTps" in usage && usage.requestTps !== undefined) pairs.push(["rtps", formatTps(usage.requestTps)])
+  if ("ttft" in usage && usage.ttft !== undefined) pairs.push(["ttft p50", formatMs(usage.ttft)])
   pairs.push(["cost", (estimates ? formatMoney(buckets.cost, buckets.listCost) : undefined) ?? formatCost(buckets.cost)])
   // The cost total includes compaction and title generations, which have no
   // step of their own. The row keeps that part visible instead of hiding it in
   // a total the step views cannot explain.
   const other = usage.otherCost ?? 0
   if (other > 0) pairs.push(["other", `${formatCost(other)} comp/title`])
-  // The selection's average throughput, the same number the sidebar's session
-  // block shows.
-  if ("tps" in usage && usage.tps !== undefined) pairs.push(["tps", formatTps(usage.tps)])
   return pairs
 }
 
@@ -831,6 +847,7 @@ function coveragePairs(coverage: CoverageReport): (readonly [string, string])[] 
     ["models", `${formatCount(coverage.models)} · unknown ${share(coverage.missingModel)}`],
     ["providers", formatCount(coverage.providers)],
     ["unsettled", `${formatCount(coverage.unsettled)} · no tps ${share(coverage.missingTps)}`],
+    ["no ttft", share(coverage.missingFirstToken)],
     [
       "window",
       `${coverage.firstAt === undefined ? "–" : new Date(coverage.firstAt).toLocaleString("en-GB")} → ${
@@ -1014,7 +1031,8 @@ export function providerSummaryLines(rows: readonly ProviderSummary[], width: nu
       { header: "cached", width: 7, max: 10, align: "right", cell: (row) => formatTokens(row.cache.cached) },
       { header: "hit", width: 6, max: 7, align: "right", priority: 2, cell: (row) => formatPercent(row.cache.hit) },
       { header: "tps p50", width: 8, align: "right", priority: 5, cell: (row) => formatTps(row.tps) },
-      { header: "wall", width: 7, align: "right", priority: 6, cell: (row) => formatMs(row.wall) },
+      { header: "ttft p50", width: 8, max: 9, align: "right", priority: 6, cell: (row) => formatMs(row.ttft) },
+      { header: "wall", width: 7, align: "right", priority: 7, cell: (row) => formatMs(row.wall) },
       { header: "cost", width: 8, max: 9, align: "right", priority: 1, cell: (row) => formatSpend(row.usage.cost, estimates ? row.usage.listCost : 0) },
     ],
     width,
@@ -1042,7 +1060,8 @@ export function providerLines(rows: readonly ProviderRow[], width: number, limit
       { header: "cached", width: 7, max: 10, align: "right", priority: 3, cell: (row) => formatTokens(row.cache.cached) },
       { header: "hit", width: 6, max: 7, align: "right", priority: 4, cell: (row) => formatPercent(row.cache.hit) },
       { header: "tps p50", width: 8, align: "right", priority: 6, cell: (row) => formatTps(row.tps) },
-      { header: "wall", width: 7, align: "right", priority: 7, cell: (row) => formatMs(row.wall) },
+      { header: "ttft p50", width: 8, max: 9, align: "right", priority: 7, cell: (row) => formatMs(row.ttft) },
+      { header: "wall", width: 7, align: "right", priority: 8, cell: (row) => formatMs(row.wall) },
       { header: "cost", width: 8, max: 9, align: "right", priority: 1, cell: (row) => formatSpend(row.usage.cost, estimates ? row.usage.listCost : 0) },
     ],
     width,
@@ -1397,12 +1416,20 @@ export function latencyLines(report: LatencyReport, width: number, groups?: read
       tone: "base",
     })
     lines.push({
-      text: formatTableRow(["throughput", "p50", formatTps(report.tps.p50), "p90", formatTps(report.tps.p90), "p99", formatTps(report.tps.p99)], [10, 4, 9, 4, 9, 4, 9]),
+      text: formatTableRow(["ttft", "p50", formatMs(report.ttft.p50), "p90", formatMs(report.ttft.p90), "p99", formatMs(report.ttft.p99)], [10, 4, 9, 4, 9, 4, 9]),
+      tone: "base",
+    })
+    lines.push({
+      text: formatTableRow(["tps", "p50", formatTps(report.tps.p50), "p90", formatTps(report.tps.p90), "p99", formatTps(report.tps.p99)], [10, 4, 9, 4, 9, 4, 9]),
+      tone: "base",
+    })
+    lines.push({
+      text: formatTableRow(["rtps", "p50", formatTps(report.requestTps.p50), "p90", formatTps(report.requestTps.p90), "p99", formatTps(report.requestTps.p99)], [10, 4, 9, 4, 9, 4, 9]),
       tone: "base",
     })
   } else {
-    // The three-row percentile table needs 68 columns. Below that each metric
-    // keeps p50 and adds p90/p99 while they fit, instead of overflowing.
+    // The percentile table needs 68 columns. Below that each metric keeps p50
+    // and adds p90/p99 while they fit, instead of overflowing.
     lines.push({
       text: latencyMetric("wall", [`p50 ${formatMs(report.wall.p50)}`, `p90 ${formatMs(report.wall.p90)}`, `p99 ${formatMs(report.wall.p99)}`, `n ${formatCount(report.wall.count)}`], width),
       tone: "base",
@@ -1412,13 +1439,25 @@ export function latencyLines(report: LatencyReport, width: number, groups?: read
       tone: "base",
     })
     lines.push({
-      text: latencyMetric("throughput", [`p50 ${formatTps(report.tps.p50)}`, `p90 ${formatTps(report.tps.p90)}`, `p99 ${formatTps(report.tps.p99)}`], width),
+      text: latencyMetric("ttft", [`p50 ${formatMs(report.ttft.p50)}`, `p90 ${formatMs(report.ttft.p90)}`, `p99 ${formatMs(report.ttft.p99)}`], width),
+      tone: "base",
+    })
+    lines.push({
+      text: latencyMetric("tps", [`p50 ${formatTps(report.tps.p50)}`, `p90 ${formatTps(report.tps.p90)}`, `p99 ${formatTps(report.tps.p99)}`], width),
+      tone: "base",
+    })
+    lines.push({
+      text: latencyMetric("rtps", [`p50 ${formatTps(report.requestTps.p50)}`, `p90 ${formatTps(report.requestTps.p90)}`, `p99 ${formatTps(report.requestTps.p99)}`], width),
       tone: "base",
     })
   }
   lines.push({ text: "", tone: "muted" })
   lines.push({
-    text: truncate("wall = request to completed · stream = request to last chunk · throughput = output+reasoning tokens/s", width),
+    text: truncate("wall = request to completed · stream = request to last chunk", width),
+    tone: "muted",
+  })
+  lines.push({
+    text: truncate("ttft = request to first token · tps = first token to last chunk · rtps = request to last chunk", width),
     tone: "muted",
   })
   if (report.wall.count === 0) lines.push({ text: truncate("no completed steps for this range", width), tone: "muted" })
@@ -1434,7 +1473,8 @@ export function latencyLines(report: LatencyReport, width: number, groups?: read
         { header: "wall p90", width: 8, max: 9, align: "right", priority: 1, cell: (row) => formatMs(row.wall.p90) },
         { header: "stream", width: 6, max: 9, align: "right", priority: 2, cell: (row) => formatMs(row.stream.p50) },
         { header: "tps p50", width: 8, max: 9, align: "right", cell: (row) => formatTps(row.tps.p50) },
-        { header: "tps p90", width: 8, max: 9, align: "right", priority: 3, cell: (row) => formatTps(row.tps.p90) },
+        { header: "tps p90", width: 8, max: 9, align: "right", priority: 4, cell: (row) => formatTps(row.tps.p90) },
+        { header: "ttft p50", width: 8, max: 9, align: "right", priority: 3, cell: (row) => formatMs(row.ttft.p50) },
         { header: "cost", width: 8, max: 9, align: "right", cell: (row) => formatSpend(row.usage.cost, estimates ? row.usage.listCost : 0) },
       ],
       width,
@@ -1773,10 +1813,14 @@ export function sessionSummaryLines(usage: Overview, budget = 34, estimates = tr
   const cached = formatTokens(buckets.cached)
   const out = formatTokens(buckets.output)
   const hit = formatPercent(buckets.hit)
-  const tps = formatTpsCompact(usage.tps)
+  const tps = usage.tps === undefined ? undefined : `${formatRateValue(usage.tps)} tps`
+  const rtps = usage.requestTps === undefined ? undefined : `${formatRateValue(usage.requestTps)} rtps`
+  const ttft = usage.ttft === undefined ? undefined : `ttft p50 ${formatMs(usage.ttft)}`
   const cost = (estimates ? formatMoney(buckets.cost, buckets.listCost) : undefined) ?? formatCost(buckets.cost)
   // The same order as a turn's three lines: how much was sent (`in`, `cached`),
-  // how much came back (`out`), then `hit`, the rate and the cost last.
+  // how much came back (`out`), then `hit`, both rates and the cost last. The
+  // medians and the cost get a line of their own so the rates never force the
+  // money off the block.
   const first = [
     `  ${steps} steps · in ${input}`,
     `  ${steps} steps`,
@@ -1785,16 +1829,24 @@ export function sessionSummaryLines(usage: Overview, budget = 34, estimates = tr
     `  cached ${cached} · out ${out}`,
     `  cached ${cached}`,
   ].find((text) => text.length <= budget)
-  const last = [
-    `  hit ${hit} · ${tps} · ${cost}`,
-    `  hit ${hit} · ${cost}`,
-    `  ${cost}`,
+  const rates = [tps, rtps].filter((part): part is string => part !== undefined)
+  const rateLine = [
+    `  hit ${hit}${rates.length > 0 ? ` · ${rates.join(" · ")}` : ""}`,
+    `  hit ${hit}${rates[0] !== undefined ? ` · ${rates[0]}` : ""}`,
+    `  hit ${hit}`,
   ].find((text) => text.length <= budget)
+  const tail = [
+    ttft === undefined ? undefined : `  ${ttft} · ${cost}`,
+    `  ${cost}`,
+  ]
+    .filter((text): text is string => text !== undefined)
+    .find((text) => text.length <= budget)
   return [
     { text: truncate("session", budget), tone: HEADER_TONE },
     { text: truncate(first ?? `  ${steps} steps`, budget), tone: "muted" },
     { text: truncate(second ?? `  cached ${cached}`, budget), tone: "base" },
-    { text: truncate(last ?? `  ${cost}`, budget), tone: "base" },
+    { text: truncate(rateLine ?? `  hit ${hit}`, budget), tone: "base" },
+    { text: truncate(tail ?? `  ${cost}`, budget), tone: "base" },
     { text: "", tone: "muted" },
   ]
 }
@@ -1828,24 +1880,36 @@ export function sidebarLines(rows: readonly TurnUsage[], options?: LineFormatOpt
     // The cache hit of the turn, on the same step the numbers come from. One
     // decimal, with a trailing `.0` dropped: the sidebar has no room to spare.
     const hit = formatPercent(display.prompt > 0 ? display.cached / display.prompt : undefined).replace(/\.0%$/, "%")
-    const tps = turn.tps === undefined ? undefined : formatTpsCompact(turn.tps)
+    const tps = turn.tps === undefined ? undefined : `${formatRateValue(turn.tps)} tps`
+    const ttft = turn.ttft === undefined ? undefined : `${formatMs(turn.ttft)} ttft`
+    const rate = [tps, ttft].filter((part): part is string => part !== undefined).join(" · ")
     const suffix = turn.drops.length > 0 ? " · ⚠" : ""
-    // Three compact lines: when and through what, for how long, the prompt
-    // volumes, then what the turn cost — in tokens per second and in money —
-    // and how much of the prompt came from cache. The duration is dropped
-    // before the provider when the sidebar is too narrow for both.
+    // Three compact lines: when and through what, the prompt volumes with the
+    // cache hit, then the rates and the money. `rtps` is a session aggregate,
+    // not a turn fact; the turn shows `tps` and the TTFT that separates it from
+    // `rtps`. The duration is dropped before the provider when the sidebar is
+    // too narrow for both.
     const header = `${clock} ${provider}`
     const timed = turn.durationMs === undefined ? undefined : `${header} · ${formatMs(turn.durationMs)}`
+    const join = (...parts: Array<string | undefined>): string =>
+      parts.filter((part): part is string => part !== undefined && part !== "").join(" · ")
     const volumes = [
-      `  ${labels.input} ${input} (${prompt}) · ${labels.output} ${output}`,
+      `  ${labels.input} ${input} (${prompt}) · ${labels.output} ${output} · hit ${hit}`,
+      `  ${labels.input} ${input} · ${labels.output} ${output} · hit ${hit}`,
       `  ${labels.input} ${input} · ${labels.output} ${output}`,
       `  ${labels.input} ${input}`,
     ]
+    const volume = volumes.find((text) => text.length <= budget) ?? volumes[volumes.length - 1]!
+    // When the hit did not fit on the volumes line, the facts line carries it
+    // and loses the TTFT before it loses the money.
+    const hitPart = volume.includes(`hit ${hit}`) ? undefined : `hit ${hit}`
     const facts = [
-      `  hit ${hit}${tps === undefined ? "" : ` · ${tps}`} · ${cost}${suffix}`,
-      `  hit ${hit}${tps === undefined ? "" : ` · ${tps}`}${suffix}`,
-      `  ${tps === undefined ? "" : `${tps} · `}${cost}${suffix}`,
-      `  hit ${hit}${suffix}`,
+      `  ${join(hitPart, rate, `${cost}${suffix}`)}`,
+      `  ${join(hitPart, tps, `${cost}${suffix}`)}`,
+      `  ${join(tps, `${cost}${suffix}`)}`,
+      `  ${join(tps)}`,
+      `  ${join(hitPart, `${cost}${suffix}`)}`,
+      `  ${join(`${cost}${suffix}`)}`,
     ]
     lines.push({ text: truncate(timed !== undefined && timed.length <= budget ? timed : header, budget), tone: turn.providerChanged ? "warning" : "base" })
     // The model appears at both ends of the block (the newest turn is the state
@@ -1856,10 +1920,7 @@ export function sidebarLines(rows: readonly TurnUsage[], options?: LineFormatOpt
       const model = turn.modelID === undefined ? "unknown" : `${turn.modelID}${turn.variant === undefined ? "" : ` ${turn.variant}`}`
       lines.push({ text: truncate(`  ${model}`, budget), tone: "muted" })
     }
-    lines.push({
-      text: truncate(volumes.find((text) => text.length <= budget) ?? volumes[volumes.length - 1]!, budget),
-      tone: "muted",
-    })
+    lines.push({ text: truncate(volume, budget), tone: "muted" })
     lines.push({
       text: truncate(facts.find((text) => text.length <= budget) ?? facts[facts.length - 1]!, budget),
       tone: turn.drops.length > 0 ? "warning" : "muted",

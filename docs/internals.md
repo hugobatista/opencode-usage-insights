@@ -26,20 +26,26 @@ Tables: `sessions`, `prompts`, `steps`, `events`, `usage` and `meta` (the
 schema version). The `steps` table is the interesting one: `message_id` (primary key),
 `session_id`, `parent_id`, provider/model/variant, input/output/reasoning and
 cache-read/cache-write tokens, charged `cost`, list-price `list_cost`,
-`created_at`, `streamed_at`, `completed_at`, `finish` and `recorded_at`.
+`created_at`, `first_token_at`, `streamed_at`, `completed_at`, `finish` and
+`recorded_at`.
 `list_cost` is nullable on purpose: `NULL` means the step was charged or its
 price was unknown; `0` means the host's model list knows the model is free; a
 positive value is an estimate for a step the host reported as `$0`. Storing zero for a
 free model keeps it out of the backfill's "needs an estimate" set without
 inventing money.
 
-Throughput is not stored: `tps` is everything the model generated
-(`output + reasoning`) over the streaming window (`created → streamed`), and the
-`latency` view computes it from the timings and reports its p50/p90/p99. The
-window is the streaming one on purpose — `streamed` marks the end of streaming
-and `completed` the end of the step, which for a tool-call step happens after
-the tool calls were handled — so a step whose window or produced tokens are
-unknown has no throughput and is left out of the percentiles.
+The rates are not stored: two are derived from the timings. `tps` is
+everything the model generated (`output + reasoning`) over the decode window
+(`firstToken → streamed`), the same definition OpenCode's TUI and Desktop use;
+`rtps` is the same tokens over the request window (`created → streamed`), which
+includes TTFT and queueing. `ttft` is `firstToken − created`. A step recorded
+before the host exposed `firstToken` falls back to `created` for `tps`, exactly
+as the host does. With hidden reasoning, `firstToken` is the first visible
+token, so `tps` can overstate; `rtps` is the conservative rate. The `latency`
+view computes the p50/p90/p99 of all three from the timings; `streamed` marks
+the end of streaming and `completed` the end of the step, which for a tool-call
+step happens after the tool calls were handled. A step whose window or produced
+tokens are unknown has no rate and is left out of the percentiles.
 
 Two expression indexes carry every ranged view: `steps_at` on
 `COALESCE(created_at, recorded_at)` (the step's own clock, falling back to the

@@ -140,6 +140,7 @@ function build(db: Database, steps: number, sessionCount: number): void {
         const input = 400 + Math.floor(random() * 6_000)
         const cached = random() < 0.7 ? Math.floor(input * (0.4 + random() * 0.6)) : 0
         const started = at + 20 + Math.floor(random() * 200)
+        const firstToken = started + 100 + Math.floor(random() * 250)
         const streamed = started + 400 + Math.floor(random() * 4_000)
         recordStep(db, {
           messageID: `msg_bench_${String(sequence).padStart(7, "0")}`,
@@ -154,6 +155,7 @@ function build(db: Database, steps: number, sessionCount: number): void {
           cacheWrite: random() < 0.4 ? Math.floor(random() * 800) : 0,
           cost: random() * 0.05,
           createdAt: started,
+          firstTokenAt: firstToken,
           streamedAt: streamed,
           completedAt: streamed + 30 + Math.floor(random() * 300),
           finish: index === perTurn - 1 ? "stop" : "tool-calls",

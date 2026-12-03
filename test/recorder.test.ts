@@ -90,12 +90,31 @@ describe("recorder steps", () => {
       cost: 0.02,
       list_cost: null,
       created_at: 400,
+      first_token_at: null,
       streamed_at: 550,
       completed_at: 900,
       finish: "stop",
       recorded_at: NOW,
     })
     expect(recorder.pendingFor("s1")).toBeUndefined()
+  })
+
+  test("records the first-token moment separately from the stream end", () => {
+    const { db, recorder } = harness()
+    recorder.handleEvent({
+      type: "session.step.started",
+      created: 500,
+      data: { sessionID: "s1", assistantMessageID: "a1", started: 400 },
+    })
+    recorder.handleEvent({ type: "session.step.first-token", created: 600, data: { sessionID: "s1", assistantMessageID: "a1" } })
+    recorder.handleEvent({ type: "session.step.streamed", created: 700, data: { sessionID: "s1", assistantMessageID: "a1" } })
+    recorder.handleEvent({
+      type: "session.step.ended",
+      created: 900,
+      data: { sessionID: "s1", assistantMessageID: "a1", finish: "stop", tokens: { output: 10 } },
+    })
+    expect(stepRow(db)).toMatchObject({ created_at: 400, first_token_at: 600, streamed_at: 700 })
+    db.close()
   })
 
   test("keeps the streaming window even when nothing was generated", () => {

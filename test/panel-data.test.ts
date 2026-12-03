@@ -66,6 +66,8 @@ function overview(overrides: Partial<Overview> = {}): Overview {
     lastAt: undefined,
     cacheHitRatio: 340_000 / 352_000,
     tps: 42.5,
+    requestTps: 35,
+    ttft: 2_100,
     ...overrides,
   }
 }
@@ -113,7 +115,9 @@ function latency(overrides: Partial<LatencyReport> = {}): LatencyReport {
   return {
     wall: { count: 12, p50: 4_200, p90: 9_800, p99: 21_000 },
     stream: { count: 12, p50: 700, p90: 1_400, p99: 2_900 },
+    ttft: { count: 12, p50: 2_100, p90: 4_000, p99: 6_200 },
     tps: { count: 12, p50: 42.5, p90: 61.2, p99: 88.75 },
+    requestTps: { count: 12, p50: 35, p90: 50, p99: 70 },
     ...overrides,
   }
 }
@@ -324,8 +328,11 @@ describe("overviewLines", () => {
     expect(text(lines)).toContain(`${padCell("hit", 11)}95.2%`)
     expect(text(lines)).toContain(`${padCell("out", 11)}900`)
     expect(text(lines)).toContain(`${padCell("cost", 11)}$0.4200`)
-    // The selection's average throughput rides with the totals.
+    // The selection's average rates and TTFT ride with the totals: `tps` is
+    // OpenCode's decode rate, `rtps` the request rate.
     expect(text(lines)).toContain(`${padCell("tps", 11)}42.5/s`)
+    expect(text(lines)).toContain(`${padCell("rtps", 11)}35.0/s`)
+    expect(text(lines)).toContain(`${padCell("ttft p50", 11)}2.1s`)
     expect(text(lines)).not.toContain("reasoning")
     expect(text(lines)).not.toContain("this session")
   })
@@ -353,6 +360,7 @@ describe("overviewLines", () => {
           missingModel: 1,
           unsettled: 0,
           missingTps: 1,
+          missingFirstToken: 6,
           firstAt: 1_800_000_000_000,
           lastAt: 1_800_000_600_000,
         },
@@ -363,6 +371,7 @@ describe("overviewLines", () => {
     // The window value gets its own indented line instead of overflowing.
     expect(text(lines)).toContain("window")
     expect(text(lines)).toContain("→")
+    expect(text(lines)).toContain("no ttft")
     expect(text(lines)).toContain("activity")
   })
 
@@ -548,19 +557,27 @@ describe("cacheLines", () => {
 })
 
 describe("latencyLines", () => {
-  test("prints percentiles for wall time, streaming window and throughput", () => {
+  test("prints percentiles for wall time, streaming, TTFT and both rates", () => {
     const lines = latencyLines(latency(), 100)
     expect(lines[0]!.text).toContain("wall")
     expect(lines[0]!.text).toContain("4.2s")
     expect(lines[0]!.text).toContain("n 12")
     expect(lines[1]!.text).toContain("700ms")
-    expect(lines[2]!.text).toContain("42.5/s")
+    expect(lines[2]!.text).toContain("2.1s")
+    expect(lines[3]!.text).toContain("42.5/s")
+    expect(lines[4]!.text).toContain("35.0/s")
     expect(text(lines)).not.toContain("no completed steps for this range")
   })
 
   test("marks a range with no measured steps", () => {
     const lines = latencyLines(
-      { wall: { count: 0, p50: undefined, p90: undefined, p99: undefined }, stream: { count: 0, p50: undefined, p90: undefined, p99: undefined }, tps: { count: 0, p50: undefined, p90: undefined, p99: undefined } },
+      {
+        wall: { count: 0, p50: undefined, p90: undefined, p99: undefined },
+        stream: { count: 0, p50: undefined, p90: undefined, p99: undefined },
+        ttft: { count: 0, p50: undefined, p90: undefined, p99: undefined },
+        tps: { count: 0, p50: undefined, p90: undefined, p99: undefined },
+        requestTps: { count: 0, p50: undefined, p90: undefined, p99: undefined },
+      },
       60,
     )
     expect(lines[0]!.text).toContain("n 0")
@@ -727,10 +744,12 @@ describe("sessionSummaryLines", () => {
     const lines = sessionSummaryLines(overview({ steps: 12, cost: 1.25 }))
     expect(lines[0]!.text).toBe("session")
     expect(lines[0]!.tone).toBe("accent")
-    // The same order as a turn's lines: steps/in, cached/out, then hit, rate, cost.
+    // The same order as a turn's lines: steps/in, cached/out, then hit and both
+    // rates, with the TTFT median and the cost last.
     expect(lines[1]!.text).toBe("  12 steps · in 17k")
     expect(lines[2]!.text).toBe("  cached 340k · out 900")
-    expect(lines[3]!.text).toBe("  hit 95.2% · 43/s · $1.25")
+    expect(lines[3]!.text).toBe("  hit 95.2% · 43 tps · 35 rtps")
+    expect(lines[4]!.text).toBe("  ttft p50 2.1s · $1.25")
     for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(34)
   })
 
@@ -921,6 +940,8 @@ describe("turnsLines", () => {
     drops: [],
     finish: "stop",
     tps: 50,
+    requestTps: 40,
+    ttft: 1_200,
     ...overrides,
   })
 
@@ -975,12 +996,12 @@ describe("turnsLines", () => {
     expect(lines.map((line) => line.text)).toEqual([
       `${formatClock(1_500).slice(0, 5)} opencode-go · 500ms`,
       "  deepseek-v4.1-flash max",
-      "  in 1.62k (427.3k) · out 1.06k",
-      "  hit 99.6% · 50/s · $0.0100",
+      "  in 1.62k · out 1.06k · hit 99.6%",
+      "  50 tps · 1.2s ttft · $0.0100",
       `${formatClock(1_500).slice(0, 5)} opencode-go · 500ms`,
       "  deepseek-v4.1-flash max",
-      "  in 1.62k (427.3k) · out 1.06k",
-      "  hit 99.6% · 50/s · $0.0100",
+      "  in 1.62k · out 1.06k · hit 99.6%",
+      "  50 tps · 1.2s ttft · $0.0100",
     ])
     for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(34)
     expect(sidebarLines([], {})).toEqual([{ text: "no finished turns yet", tone: "muted" }])
@@ -993,16 +1014,16 @@ describe("turnsLines", () => {
     )
     // Three turns, none of them flagged as changed, so the model lines are the
     // two edges alone — and each one is read against the turn below it.
-    const modelLines = lines.filter((line) => line.text.startsWith("  ") && !line.text.startsWith("  in") && !line.text.startsWith("  hit"))
+    const modelLines = lines.filter((line) => line.text.startsWith("  ") && !line.text.includes(" · "))
     expect(modelLines.map((line) => line.text)).toEqual(["  deepseek-v4.1-flash max", "  glm-5.3-flash"])
     // The line belongs to the turn it was opened for: the volumes of that same
     // turn follow it.
     expect(lines[1]!.text).toBe("  deepseek-v4.1-flash max")
-    expect(lines[2]!.text).toBe("  in 1.62k (427.3k) · out 1.06k")
+    expect(lines[2]!.text).toBe("  in 1.62k · out 1.06k · hit 99.6%")
     // The middle turn is neither an edge nor a change: three lines only.
     expect(lines).toHaveLength(11)
     expect(lines[4]!.text).toBe(`${formatClock(1_500).slice(0, 5)} opencode-go · 500ms`)
-    expect(lines[5]!.text).toBe("  in 1.62k (427.3k) · out 1.06k")
+    expect(lines[5]!.text).toBe("  in 1.62k · out 1.06k · hit 99.6%")
     expect(lines[8]!.text).toBe("  glm-5.3-flash")
   })
 
@@ -1017,7 +1038,7 @@ describe("turnsLines", () => {
     // The header is too narrow for the duration: the provider stays, the clock
     // and duration do not fit together.
     expect(lines[0]!.text).toBe(`${formatClock(1_500).slice(0, 5)} opencode-go`)
-    expect(lines[3]!.text).toBe("  hit 99.6% · 50/s")
+    expect(lines[3]!.text).toBe("  50 tps · $0.0100")
   })
 
   test("sidebarLines leaves the duration out when the turn has no timing", () => {
@@ -1033,13 +1054,13 @@ describe("turnsLines", () => {
   })
 
   test("sidebarLines leaves the rate out when the step never streamed", () => {
-    const lines = sidebarLines([turn({ steps: 1, tps: undefined })], { budget: 34 })
-    expect(lines[3]!.text).toBe("  hit 99.6% · $0.0100")
+    const lines = sidebarLines([turn({ steps: 1, tps: undefined, ttft: undefined })], { budget: 34 })
+    expect(lines[3]!.text).toBe("  $0.0100")
   })
 
   test("sidebarLines flags a lost cache on the facts line", () => {
     const lines = sidebarLines([turn({ steps: 2, drops: [{ messageID: "m", tokens: 1_000, gapMs: 60_000 }] })], { budget: 34 })
-    expect(lines[3]!.text).toContain("hit 99.6%")
+    expect(lines[2]!.text).toContain("hit 99.6%")
     expect(lines[3]!.text).toContain("⚠")
     expect(lines[3]!.tone).toBe("warning")
   })

@@ -73,6 +73,30 @@ describe("schema", () => {
   })
 })
 
+describe("first-token migration", () => {
+  test("adds first_token_at to a database created before it existed", () => {
+    const directory = tempDir("first-token-migration")
+    const path = join(directory, "usage.db")
+    try {
+      const first = openStatsDb(path)
+      recordStep(first, { messageID: "old", sessionID: "ses", recordedAt: BASE })
+      // Shape the file like schema 11: no first_token_at, and the old version stamp.
+      first.exec("ALTER TABLE steps DROP COLUMN first_token_at")
+      first.query("UPDATE meta SET value = '11' WHERE key = 'schema_version'").run()
+      first.close()
+
+      const second = openStatsDb(path)
+      const columns = (second.query("PRAGMA table_info(steps)").all() as { name: string }[]).map((column) => column.name)
+      expect(columns).toContain("first_token_at")
+      expect((second.query("SELECT first_token_at FROM steps WHERE message_id = 'old'").get() as { first_token_at: null }).first_token_at).toBeNull()
+      expect((second.query("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: string }).value).toBe(String(SCHEMA_VERSION))
+      second.close()
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+})
+
 describe("list-price migration", () => {
   test("adds list_cost to a database created before it existed", () => {
     const directory = tempDir("list-cost-migration")

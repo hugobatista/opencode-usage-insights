@@ -16,7 +16,9 @@ export type ModelRefLike = {
 export type AssistantMessage = {
   type: "assistant"
   id: string
-  time?: { created?: number | undefined; streamed?: number | undefined; completed?: number | undefined } | undefined
+  time?:
+    | { created?: number | undefined; firstToken?: number | undefined; streamed?: number | undefined; completed?: number | undefined }
+    | undefined
   model?: ModelRefLike | undefined
   tokens?:
     | {
@@ -294,10 +296,38 @@ export function tokensPerSecond(produced: number, from: number | undefined, to: 
 }
 
 
-/** Output-plus-reasoning tokens per second of a step. */
+/**
+ * Output-plus-reasoning tokens per second of a step over its decode window:
+ * from the first streamed token to the end of the body. This is OpenCode's
+ * definition, so the value matches the TUI and Desktop; a step recorded before
+ * `firstToken` existed falls back to the request dispatch, as the host does.
+ */
 export function stepTps(message: AssistantMessage): number | undefined {
   const counts = tokenCounts(message)
+  return tokensPerSecond(
+    counts.output + counts.reasoning,
+    message.time?.firstToken ?? message.time?.created,
+    message.time?.streamed,
+  )
+}
+
+/**
+ * Output-plus-reasoning tokens per second over the whole request: from request
+ * dispatch to the end of the body. It includes TTFT and is the conservative
+ * rate, shown as `rtps` beside `tps`.
+ */
+export function stepRequestTps(message: AssistantMessage): number | undefined {
+  const counts = tokenCounts(message)
   return tokensPerSecond(counts.output + counts.reasoning, message.time?.created, message.time?.streamed)
+}
+
+/** Milliseconds from request dispatch to the first streamed token. */
+export function stepTtft(message: AssistantMessage): number | undefined {
+  const created = message.time?.created
+  const firstToken = message.time?.firstToken
+  if (created === undefined || firstToken === undefined) return undefined
+  if (!Number.isFinite(created) || !Number.isFinite(firstToken)) return undefined
+  return Math.max(0, firstToken - created)
 }
 
 const DROP_EXEMPT_PROVIDERS = new Set(["openai"])

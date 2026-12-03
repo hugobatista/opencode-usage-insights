@@ -40,13 +40,13 @@ export function openDemoDatabase(): DemoDatabase {
   upsertSession(db, { sessionID: "ses_docs", directory: "/code/opencode-usage-insights", title: "Docs pass", startedAt: at(70) })
 
   const steps = [
-    { sessionID: "ses_recorder", messageID: "msg_r1", promptID: "prt_r1", providerID: "opencode", modelID: "deepseek-v4.1-flash-free", input: 84_200, cacheRead: 1_530_000, cacheWrite: 12_000, output: 3_700, cost: 0.21, started: at(0, 1), streamed: at(0, 1) + 1_400, completed: at(0, 1) + 52_000, finish: "tool-calls" },
-    { sessionID: "ses_recorder", messageID: "msg_r2", promptID: "prt_r2", providerID: "opencode", modelID: "deepseek-v4.1-flash-free", input: 9_400, cacheRead: 1_614_000, cacheWrite: 900, output: 1_250, cost: 0.06, started: at(0, 24), streamed: at(0, 24) + 900, completed: at(0, 24) + 20_000, samePrompt: true },
-    { sessionID: "ses_recorder", messageID: "msg_r3", promptID: "prt_r3", providerID: "anthropic", modelID: "claude-opus-4.6", input: 12_800, cacheRead: 96_000, cacheWrite: 11_000, output: 2_400, reasoning: 900, cost: 1.42, started: at(0, 41), streamed: at(0, 41) + 2_800, completed: at(0, 41) + 74_000 },
-    { sessionID: "ses_cache", messageID: "msg_c1", promptID: "prt_c1", providerID: "opencode", modelID: "glm-5.3-flash", input: 41_000, cacheRead: 620_000, cacheWrite: 8_000, output: 5_100, cost: 0.32, started: at(30, 2), streamed: at(30, 2) + 1_100, completed: at(30, 2) + 61_000 },
-    { sessionID: "ses_cache", messageID: "msg_c2", promptID: "prt_c2", providerID: "opencode", modelID: "glm-5.3-flash", input: 63_700, cacheRead: 12_400, cacheWrite: 9_000, output: 4_800, cost: 0.44, started: at(54, 0), streamed: at(54, 0) + 1_600, completed: at(54, 0) + 58_000 },
-    { sessionID: "ses_docs", messageID: "msg_d1", promptID: "prt_d1", providerID: "opencode", modelID: "deepseek-v4.1-flash-free", input: 22_500, cacheRead: 310_000, cacheWrite: 4_000, output: 6_300, cost: 0.18, started: at(70, 0), streamed: at(70, 0) + 1_200, completed: at(70, 0) + 88_000 },
-    { sessionID: "ses_docs", messageID: "msg_d2", promptID: "prt_d2", providerID: "opencode-go", modelID: "deepseek-v4.1-flash", input: 7_900, cacheRead: 402_000, cacheWrite: 700, output: 2_100, cost: 0.07, started: at(70, 20), streamed: at(70, 20) + 800, completed: at(70, 20) + 31_000 },
+    { sessionID: "ses_recorder", messageID: "msg_r1", promptID: "prt_r1", providerID: "opencode", modelID: "deepseek-v4.1-flash-free", input: 84_200, cacheRead: 1_530_000, cacheWrite: 12_000, output: 3_700, cost: 0.21, started: at(0, 1), firstToken: at(0, 1) + 400, streamed: at(0, 1) + 1_400, completed: at(0, 1) + 52_000, finish: "tool-calls" },
+    { sessionID: "ses_recorder", messageID: "msg_r2", promptID: "prt_r2", providerID: "opencode", modelID: "deepseek-v4.1-flash-free", input: 9_400, cacheRead: 1_614_000, cacheWrite: 900, output: 1_250, cost: 0.06, started: at(0, 24), firstToken: at(0, 24) + 300, streamed: at(0, 24) + 900, completed: at(0, 24) + 20_000, samePrompt: true },
+    { sessionID: "ses_recorder", messageID: "msg_r3", promptID: "prt_r3", providerID: "anthropic", modelID: "claude-opus-4.6", input: 12_800, cacheRead: 96_000, cacheWrite: 11_000, output: 2_400, reasoning: 900, cost: 1.42, started: at(0, 41), firstToken: at(0, 41) + 600, streamed: at(0, 41) + 2_800, completed: at(0, 41) + 74_000 },
+    { sessionID: "ses_cache", messageID: "msg_c1", promptID: "prt_c1", providerID: "opencode", modelID: "glm-5.3-flash", input: 41_000, cacheRead: 620_000, cacheWrite: 8_000, output: 5_100, cost: 0.32, started: at(30, 2), firstToken: at(30, 2) + 350, streamed: at(30, 2) + 1_100, completed: at(30, 2) + 61_000 },
+    { sessionID: "ses_cache", messageID: "msg_c2", promptID: "prt_c2", providerID: "opencode", modelID: "glm-5.3-flash", input: 63_700, cacheRead: 12_400, cacheWrite: 9_000, output: 4_800, cost: 0.44, started: at(54, 0), firstToken: at(54, 0) + 500, streamed: at(54, 0) + 1_600, completed: at(54, 0) + 58_000 },
+    { sessionID: "ses_docs", messageID: "msg_d1", promptID: "prt_d1", providerID: "opencode", modelID: "deepseek-v4.1-flash-free", input: 22_500, cacheRead: 310_000, cacheWrite: 4_000, output: 6_300, cost: 0.18, started: at(70, 0), firstToken: at(70, 0) + 400, streamed: at(70, 0) + 1_200, completed: at(70, 0) + 88_000 },
+    { sessionID: "ses_docs", messageID: "msg_d2", promptID: "prt_d2", providerID: "opencode-go", modelID: "deepseek-v4.1-flash", input: 7_900, cacheRead: 402_000, cacheWrite: 700, output: 2_100, cost: 0.07, started: at(70, 20), firstToken: at(70, 20) + 250, streamed: at(70, 20) + 800, completed: at(70, 20) + 31_000 },
   ]
 
   for (const step of steps) {
@@ -63,6 +63,7 @@ export function openDemoDatabase(): DemoDatabase {
       reasoning: step.reasoning ?? 0,
       cost: step.cost,
       createdAt: step.started,
+      firstTokenAt: step.firstToken,
       streamedAt: step.streamed,
       completedAt: step.completed,
       finish: step.finish ?? "stop",

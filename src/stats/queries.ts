@@ -305,11 +305,20 @@ export type Overview = Usage & {
   lastAt: number | undefined
   cacheHitRatio: number | undefined
   /**
-   * Tokens generated per second of streaming, over the whole selection: the
-   * produced tokens divided by the summed streaming windows. A weighted average,
-   * not the mean of the per-step rates the latency view reports as p50.
+   * Output-plus-reasoning tokens per second over the decode window, over the
+   * whole selection: produced tokens divided by the summed `firstToken →
+   * streamed` windows. This is OpenCode's definition; a step without a first
+   * token falls back to its request dispatch. Weighted, not the mean of the
+   * per-step rates the latency view reports as p50.
    */
   tps: number | undefined
+  /**
+   * The same tokens over the request window (`created → streamed`), including
+   * TTFT and queueing. The conservative rate, shown as `rtps`.
+   */
+  requestTps: number | undefined
+  /** Median milliseconds from request dispatch to the first streamed token. */
+  ttft: number | undefined
 }
 
 export function overview(db: Database, range?: Range, filters?: Filters): Overview {
@@ -321,11 +330,22 @@ export function overview(db: Database, range?: Range, filters?: Filters): Overvi
               MIN(${STEP_TIME}) AS firstAt,
               MAX(COALESCE(completed_at, ${STEP_TIME})) AS lastAt,
               COALESCE(SUM(CASE WHEN streamed_at > created_at THEN output_tokens + reasoning_tokens ELSE 0 END), 0) AS produced,
-              COALESCE(SUM(CASE WHEN streamed_at > created_at THEN streamed_at - created_at ELSE 0 END), 0) AS window
+              COALESCE(SUM(CASE WHEN streamed_at > created_at THEN streamed_at - created_at ELSE 0 END), 0) AS window,
+              COALESCE(SUM(CASE WHEN streamed_at > COALESCE(first_token_at, created_at) THEN output_tokens + reasoning_tokens ELSE 0 END), 0) AS decodeProduced,
+              COALESCE(SUM(CASE WHEN streamed_at > COALESCE(first_token_at, created_at)
+                                THEN streamed_at - COALESCE(first_token_at, created_at) ELSE 0 END), 0) AS decodeWindow
        FROM steps ${steps.where}`,
     )
     .get(...steps.params) as
-    | (UsageRow & { sessions: number | null; firstAt: number | null; lastAt: number | null; produced: number | null; window: number | null })
+    | (UsageRow & {
+        sessions: number | null
+        firstAt: number | null
+        lastAt: number | null
+        produced: number | null
+        window: number | null
+        decodeProduced: number | null
+        decodeWindow: number | null
+      })
     | null
 
   const prompts = rangeWhere(range, "created_at")
@@ -343,6 +363,18 @@ export function overview(db: Database, range?: Range, filters?: Filters): Overvi
     prompts: number
   } | null
 
+  // A median needs the values, not an aggregate; the narrow two-column read is
+  // still bounded by the range's index. Steps without a first token are left
+  // out: they have no TTFT to contribute.
+  const ttftFilter = steps.where === "" ? "WHERE" : `${steps.where} AND`
+  const ttftRows = db
+    .query(
+      `SELECT MAX(0, first_token_at - created_at) AS ttft
+         FROM steps ${ttftFilter} created_at IS NOT NULL AND first_token_at IS NOT NULL`,
+    )
+    .all(...steps.params) as { ttft: number }[]
+  const ttft = ttftRows.length === 0 ? undefined : percentile(ttftRows.map((entry) => entry.ttft), 50)
+
   const usage = usageFrom(row ?? { steps: 0, input: 0, cached: 0, cacheWrite: 0, output: 0, reasoning: 0, cost: 0, listCost: 0 })
   const other = otherUsage(db, range, filters)
   return {
@@ -357,7 +389,9 @@ export function overview(db: Database, range?: Range, filters?: Filters): Overvi
     firstAt: row?.firstAt ?? undefined,
     lastAt: row?.lastAt ?? undefined,
     cacheHitRatio: cacheHitRatio(usage),
-    tps: row === null ? undefined : tokensPerSecond(row.produced ?? 0, 0, row.window ?? 0),
+    tps: row === null ? undefined : tokensPerSecond(row.decodeProduced ?? 0, 0, row.decodeWindow ?? 0),
+    requestTps: row === null ? undefined : tokensPerSecond(row.produced ?? 0, 0, row.window ?? 0),
+    ttft,
   }
 }
 
@@ -501,8 +535,12 @@ export type LatencyReport = {
   wall: LatencyStats
   /** Milliseconds from request to the last streamed chunk (the streaming window). */
   stream: LatencyStats
-  /** Output-plus-reasoning tokens per second over that window. */
+  /** Milliseconds from request dispatch to the first streamed token. */
+  ttft: LatencyStats
+  /** Output-plus-reasoning tokens per second over the decode window. */
   tps: LatencyStats
+  /** Output-plus-reasoning tokens per second over the request window (includes TTFT). */
+  requestTps: LatencyStats
 }
 
 /** Nearest-rank percentile over an unsorted sample. */
@@ -684,11 +722,15 @@ export type TurnUsage = {
   /** Finish reason of the turn's last step. */
   finish: string | undefined
   /**
-   * Tokens generated per second of streaming over the turn's steps: produced
-   * tokens divided by their summed streaming windows. For a one-step turn it is
-   * that step's rate.
+   * Output-plus-reasoning tokens per second over the turn's decode windows:
+   * produced tokens divided by the summed `firstToken → streamed` windows. For
+   * a one-step turn it is that step's rate, matching OpenCode.
    */
   tps: number | undefined
+  /** The same tokens over the request windows, including TTFT; the conservative rate. */
+  requestTps: number | undefined
+  /** Milliseconds from the first step's dispatch to its first streamed token. */
+  ttft: number | undefined
 }
 
 type TurnStepRow = {
@@ -705,6 +747,7 @@ type TurnStepRow = {
   cost: number | null
   list_cost: number | null
   created_at: number | null
+  first_token_at: number | null
   streamed_at: number | null
   recorded_at: number
   completed_at: number | null
@@ -734,7 +777,11 @@ function stepMessage(row: TurnStepRow): AssistantMessage {
   return {
     type: "assistant",
     id: row.message_id,
-    time: { created: row.created_at ?? row.recorded_at, completed: row.completed_at ?? undefined },
+    time: {
+      created: row.created_at ?? row.recorded_at,
+      firstToken: row.first_token_at ?? undefined,
+      completed: row.completed_at ?? undefined,
+    },
     model:
       row.provider_id !== null && row.model_id !== null
         ? { providerID: row.provider_id, id: row.model_id, variant: row.variant ?? undefined }
@@ -787,7 +834,7 @@ export function turns(
       .query(
         `SELECT message_id, session_id, provider_id, model_id, variant,
                 input_tokens, cache_read, cache_write, output_tokens, reasoning_tokens, cost, list_cost,
-                created_at, streamed_at, recorded_at, completed_at, finish
+                created_at, first_token_at, streamed_at, recorded_at, completed_at, finish
            FROM steps ${clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : ""}
           ORDER BY session_id, ${STEP_TIME}, message_id`,
       )
@@ -836,11 +883,25 @@ export function turns(
       const variant = last.variant ?? undefined
       let produced = 0
       let window = 0
+      let decodeProduced = 0
+      let decodeWindow = 0
       for (const row of bucket) {
-        if (row.created_at === null || row.streamed_at === null || row.streamed_at <= row.created_at) continue
-        produced += (row.output_tokens ?? 0) + (row.reasoning_tokens ?? 0)
-        window += row.streamed_at - row.created_at
+        const tokens = (row.output_tokens ?? 0) + (row.reasoning_tokens ?? 0)
+        if (row.created_at !== null && row.streamed_at !== null && row.streamed_at > row.created_at) {
+          produced += tokens
+          window += row.streamed_at - row.created_at
+        }
+        const start = row.first_token_at ?? row.created_at
+        if (start !== null && row.streamed_at !== null && row.streamed_at > start) {
+          decodeProduced += tokens
+          decodeWindow += row.streamed_at - start
+        }
       }
+      const first = bucket[0]
+      const ttft =
+        first !== undefined && first.created_at !== null && first.first_token_at !== null
+          ? Math.max(0, first.first_token_at - first.created_at)
+          : undefined
       const previous = result.length > 0 && result[result.length - 1]!.sessionID === last.session_id ? result[result.length - 1] : undefined
       const endAt = last.completed_at ?? last.created_at ?? last.recorded_at
       // A turn starts when the first request goes out; a step recorded without
@@ -867,7 +928,9 @@ export function turns(
         totals,
         drops,
         finish: last.finish ?? undefined,
-        tps: tokensPerSecond(produced, 0, window),
+        tps: tokensPerSecond(decodeProduced, 0, decodeWindow),
+        requestTps: tokensPerSecond(produced, 0, window),
+        ttft,
       })
       bucket = []
     }

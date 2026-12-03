@@ -82,6 +82,7 @@ export type StepRow = {
   cost: number
   listCost: number
   createdAt: number | undefined
+  firstTokenAt: number | undefined
   streamedAt: number | undefined
   completedAt: number | undefined
   /** `COALESCE(created_at, recorded_at)`: the ordering time of the step. */
@@ -95,9 +96,10 @@ const STEP_COLUMNS = `message_id AS messageID, session_id AS sessionID, provider
        COALESCE(input_tokens, 0) AS input, COALESCE(cache_read, 0) AS cached, COALESCE(cache_write, 0) AS cacheWrite,
        COALESCE(output_tokens, 0) AS output, COALESCE(reasoning_tokens, 0) AS reasoning, COALESCE(cost, 0) AS cost,
        COALESCE(list_cost, 0) AS listCost,
-       created_at AS createdAt, streamed_at AS streamedAt, completed_at AS completedAt, ${STEP_AT} AS at`
+       created_at AS createdAt, first_token_at AS firstTokenAt, streamed_at AS streamedAt,
+       completed_at AS completedAt, ${STEP_AT} AS at`
 
-const STEP_OPTIONAL = ["providerID", "modelID", "variant", "createdAt", "streamedAt", "completedAt"] as const
+const STEP_OPTIONAL = ["providerID", "modelID", "variant", "createdAt", "firstTokenAt", "streamedAt", "completedAt"] as const
 
 /**
  * A step as the pair reports read it. Their projection leaves the generated
@@ -214,6 +216,11 @@ export type CoverageReport = {
   missingModel: number
   unsettled: number
   missingTps: number
+  /**
+   * Steps with a rate but no `firstToken`: their `tps` falls back to the
+   * request window, and the share shows how much of `tps` is not true decode.
+   */
+  missingFirstToken: number
   firstAt: number | undefined
   lastAt: number | undefined
 }
@@ -233,6 +240,7 @@ export function coverageOf(db: Database, options?: Options): CoverageReport {
               COALESCE(SUM(CASE WHEN model_id IS NULL THEN 1 ELSE 0 END), 0) AS missingModel,
               COALESCE(SUM(CASE WHEN completed_at IS NOT NULL OR finish IS NOT NULL THEN 0 ELSE 1 END), 0) AS unsettled,
               COALESCE(SUM(CASE WHEN (output_tokens + reasoning_tokens) > 0 AND created_at IS NOT NULL AND streamed_at IS NOT NULL AND streamed_at > created_at THEN 0 ELSE 1 END), 0) AS missingTps,
+              COALESCE(SUM(CASE WHEN (output_tokens + reasoning_tokens) > 0 AND created_at IS NOT NULL AND streamed_at IS NOT NULL AND streamed_at > created_at AND first_token_at IS NULL THEN 1 ELSE 0 END), 0) AS missingFirstToken,
               MIN(${STEP_AT}) AS firstAt,
               MAX(${STEP_AT}) AS lastAt
          FROM steps ${filter.where}`,
@@ -244,6 +252,7 @@ export function coverageOf(db: Database, options?: Options): CoverageReport {
     missingModel: number
     unsettled: number
     missingTps: number
+    missingFirstToken: number
     firstAt: number | null
     lastAt: number | null
   }
@@ -254,6 +263,7 @@ export function coverageOf(db: Database, options?: Options): CoverageReport {
     missingModel: row.missingModel,
     unsettled: row.unsettled,
     missingTps: row.missingTps,
+    missingFirstToken: row.missingFirstToken,
     firstAt: row.firstAt ?? undefined,
     lastAt: row.lastAt ?? undefined,
   }
@@ -272,8 +282,14 @@ function groupedRows(db: Database, options?: Options): GroupedRow[] {
   return normalize(rows, STEP_OPTIONAL) as StepRow[]
 }
 
-/** The three measures a latency report is made of. */
-function timingOf(step: StepRow): { wall: number | undefined; stream: number | undefined; tps: number | undefined } {
+/** The measures a latency report is made of. */
+function timingOf(step: StepRow): {
+  wall: number | undefined
+  stream: number | undefined
+  ttft: number | undefined
+  tps: number | undefined
+  requestTps: number | undefined
+} {
   // A clock adjustment can stamp a step as completed before it was created.
   // A negative wall time is not a latency; it would also drag the percentiles
   // down, so the window is clamped at zero.
@@ -283,13 +299,26 @@ function timingOf(step: StepRow): { wall: number | undefined; stream: number | u
       : undefined
   const stream =
     step.createdAt !== undefined && step.streamedAt !== undefined && step.streamedAt > step.createdAt ? step.streamedAt - step.createdAt : undefined
-  return { wall, stream, tps: tokensPerSecond(step.output + step.reasoning, step.createdAt, step.streamedAt) }
+  // The first token is the start of the decode window. A step recorded before
+  // the host emitted it has no TTFT, and its rate falls back to the request
+  // window exactly as OpenCode does.
+  const ttft =
+    step.createdAt !== undefined && step.firstTokenAt !== undefined ? Math.max(0, step.firstTokenAt - step.createdAt) : undefined
+  return {
+    wall,
+    stream,
+    ttft,
+    tps: tokensPerSecond(step.output + step.reasoning, step.firstTokenAt ?? step.createdAt, step.streamedAt),
+    requestTps: tokensPerSecond(step.output + step.reasoning, step.createdAt, step.streamedAt),
+  }
 }
 
 export type LatencyReport = {
   wall: LatencyStats
   stream: LatencyStats
+  ttft: LatencyStats
   tps: LatencyStats
+  requestTps: LatencyStats
 }
 
 /** The timings of the range: one read, shared by the overall report and the groups. */
@@ -297,18 +326,28 @@ export function timingRows(db: Database, options?: Options): GroupedRow[] {
   return groupedRows(db, options)
 }
 
-/** Overall wall time, streaming window and throughput percentiles. */
+/** Overall wall, streaming, TTFT and throughput percentiles. */
 export function latencyOf(rows: readonly StepRow[]): LatencyReport {
   const wall: number[] = []
   const stream: number[] = []
+  const ttft: number[] = []
   const tps: number[] = []
+  const requestTps: number[] = []
   for (const step of rows) {
     const timing = timingOf(step)
     if (timing.wall !== undefined) wall.push(timing.wall)
     if (timing.stream !== undefined) stream.push(timing.stream)
+    if (timing.ttft !== undefined) ttft.push(timing.ttft)
     if (timing.tps !== undefined) tps.push(timing.tps)
+    if (timing.requestTps !== undefined) requestTps.push(timing.requestTps)
   }
-  return { wall: latencyStats(wall), stream: latencyStats(stream), tps: latencyStats(tps) }
+  return {
+    wall: latencyStats(wall),
+    stream: latencyStats(stream),
+    ttft: latencyStats(ttft),
+    tps: latencyStats(tps),
+    requestTps: latencyStats(requestTps),
+  }
 }
 
 export type LatencyGroupRow = {
@@ -318,24 +357,30 @@ export type LatencyGroupRow = {
   usage: Usage
   wall: LatencyStats
   stream: LatencyStats
+  ttft: LatencyStats
   tps: LatencyStats
+  requestTps: LatencyStats
 }
 
 export type Dimension = "model" | "provider"
 
-/** Wall, streaming window and throughput percentiles per group. */
+/** Wall, streaming, TTFT and throughput percentiles per group. */
 export function latencyGroupsOf(rows: readonly StepRow[], by: Dimension): LatencyGroupRow[] {
   const key = (step: StepRow) => (by === "model" ? modelKey(step.modelID ?? "(unknown)", step.variant) : step.providerID ?? "(unknown)")
   const groups: LatencyGroupRow[] = []
   for (const [group, steps] of groupBy(rows, key)) {
     const wall: number[] = []
     const stream: number[] = []
+    const ttft: number[] = []
     const tps: number[] = []
+    const requestTps: number[] = []
     for (const step of steps) {
       const timing = timingOf(step)
       if (timing.wall !== undefined) wall.push(timing.wall)
       if (timing.stream !== undefined) stream.push(timing.stream)
+      if (timing.ttft !== undefined) ttft.push(timing.ttft)
       if (timing.tps !== undefined) tps.push(timing.tps)
+      if (timing.requestTps !== undefined) requestTps.push(timing.requestTps)
     }
     const [modelID, variant] = group.split("#")
     groups.push({
@@ -345,7 +390,9 @@ export function latencyGroupsOf(rows: readonly StepRow[], by: Dimension): Latenc
       usage: usageOf(steps),
       wall: latencyStats(wall),
       stream: latencyStats(stream),
+      ttft: latencyStats(ttft),
       tps: latencyStats(tps),
+      requestTps: latencyStats(requestTps),
     })
   }
   return groups.sort((left, right) => right.count - left.count || left.key.localeCompare(right.key))
@@ -720,6 +767,8 @@ export type ProviderSummary = {
   usage: Usage
   cache: CacheStats
   tps: number | undefined
+  requestTps: number | undefined
+  ttft: number | undefined
   wall: number | undefined
   firstAt: number | undefined
   lastAt: number | undefined
@@ -731,15 +780,31 @@ export type ProviderRow = ProviderSummary & {
 }
 
 /** The numbers of one group of steps. */
-function groupValues(steps: readonly StepRow[]): { cache: CacheStats; tps: number | undefined; wall: number | undefined } {
+function groupValues(steps: readonly StepRow[]): {
+  cache: CacheStats
+  tps: number | undefined
+  requestTps: number | undefined
+  ttft: number | undefined
+  wall: number | undefined
+} {
   const wall: number[] = []
   const tps: number[] = []
+  const requestTps: number[] = []
+  const ttft: number[] = []
   for (const step of steps) {
     const timing = timingOf(step)
     if (timing.wall !== undefined) wall.push(timing.wall)
     if (timing.tps !== undefined) tps.push(timing.tps)
+    if (timing.requestTps !== undefined) requestTps.push(timing.requestTps)
+    if (timing.ttft !== undefined) ttft.push(timing.ttft)
   }
-  return { cache: cacheStatsOfSteps(steps), tps: latencyStats(tps).p50, wall: latencyStats(wall).p50 }
+  return {
+    cache: cacheStatsOfSteps(steps),
+    tps: latencyStats(tps).p50,
+    requestTps: latencyStats(requestTps).p50,
+    ttft: latencyStats(ttft).p50,
+    wall: latencyStats(wall).p50,
+  }
 }
 
 function providerOf(steps: readonly StepRow[], models: string): Omit<ProviderSummary, "provider"> & { provider: string | undefined } {
@@ -760,6 +825,8 @@ function providerOf(steps: readonly StepRow[], models: string): Omit<ProviderSum
     usage: usageOf(steps),
     cache: values.cache,
     tps: values.tps,
+    requestTps: values.requestTps,
+    ttft: values.ttft,
     wall: values.wall,
     firstAt,
     lastAt,

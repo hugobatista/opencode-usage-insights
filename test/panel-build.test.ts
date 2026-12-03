@@ -296,7 +296,9 @@ describe("buildPanel", () => {
   test("latency: overall percentiles and a breakdown by the group that matters", () => {
     const db = seed()
     const lines = buildPanel(request(db, { view: "latency" }))
-    expect(text(lines)).toContain("throughput")
+    expect(text(lines)).toContain("tps")
+    expect(text(lines)).toContain("rtps")
+    expect(text(lines)).toContain("ttft")
     expect(text(lines)).toContain("by group")
     expect(text(lines)).toContain("model-a")
     const scoped = buildPanel(request(db, { view: "latency", filters: { modelID: "model-b" } }))

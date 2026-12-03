@@ -60,6 +60,7 @@ export type PendingStep = {
   messageID: string
   sessionID: string
   started: number | undefined
+  firstToken: number | undefined
   streamed: number | undefined
   model: SessionModelRef | undefined
 }
@@ -208,6 +209,7 @@ export function createRecorder(db: Database, options?: RecorderOptions): Recorde
         cost: data.cost,
         listCost: estimate !== undefined && Number.isFinite(estimate) && estimate >= 0 ? estimate : undefined,
         createdAt: info?.started,
+        firstTokenAt: info?.firstToken,
         streamedAt: info?.streamed,
         completedAt: at,
         finish,
@@ -281,11 +283,18 @@ export function createRecorder(db: Database, options?: RecorderOptions): Recorde
             messageID: data.assistantMessageID,
             sessionID,
             started: typeof data.started === "number" ? data.started : undefined,
+            firstToken: undefined,
             streamed: undefined,
             model: data.model,
           },
           MAX_PENDING,
         )
+        return
+      }
+      case "session.step.first-token": {
+        if (typeof data.assistantMessageID !== "string") return
+        const info = pending.get(data.assistantMessageID)
+        if (info !== undefined) info.firstToken = at
         return
       }
       case "session.step.streamed": {

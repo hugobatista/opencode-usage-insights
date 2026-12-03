@@ -39,8 +39,9 @@ remote server shows that server's data.
   `/usage-insights`. The Desktop window never opens SQLite: the server's worker serves
   the panels and history over RPC.
 - **The TUI sidebar**: the session's spend and last turns, in the same buckets
-  as the line — time, provider, wall duration, prompt volumes, then
-  `hit · tok/s · cost`. When OpenCode Go is active, a compact block above the
+  as the line — time, provider, wall duration, prompt volumes with the cache
+  hit, then `tps · ttft · cost`. The session summary adds the request rate
+  (`rtps`) and the `ttft p50`. When OpenCode Go is active, a compact block above the
   summary names the subscription and shows the 5-hour/weekly/monthly
   percentages, the monthly forecast and the renewal date. The duration is
   first request to last completion: tool waits inside the turn count, idle gaps
@@ -331,12 +332,12 @@ durable storage, so the panel reopens where it was left.
 
 | View | Answers |
 | --- | --- |
-| `overview` | Steps, sessions, prompts, `in`/`cached`/`write`/`out`, `hit`, cost (with an `other` row naming the compaction/title part), an activity sparkline, a `this session` block and a **data coverage** block (how many models and providers were observed, and how many steps lack a model or a completion — a zero elsewhere is only trustworthy when this is complete). |
+| `overview` | Steps, sessions, prompts, `in`/`cached`/`write`/`out`, `hit`, `tps`/`rtps`/`ttft p50`, cost (with an `other` row naming the compaction/title part), an activity sparkline, a `this session` block and a **data coverage** block (how many models and providers were observed, and how many steps lack a model, a completion or a first token — a zero elsewhere is only trustworthy when this is complete). |
 | `models` | Every model with its cache (`hit` and the per-step `hit p50`), tokens, cost, the **providers it ran through** and how often it switched model or provider — with the cache a provider switch cost. Cost is assistant steps only; `enter` opens the per-provider detail. |
-| `providers` | **Which configured provider ran each model**: one row per provider, with the models it served, steps, share, prompt, cached, `hit`, p50 throughput, wall time and cost. Cost is assistant steps only. `enter` lists every model it served. Steps recorded without a provider (a model that was never observed) are dimmed and cannot be drilled into. |
+| `providers` | **Which configured provider ran each model**: one row per provider, with the models it served, steps, share, prompt, cached, `hit`, p50 TPS, p50 TTFT, wall time and cost. Cost is assistant steps only. `enter` lists every model it served. Steps recorded without a provider (a model that was never observed) are dimmed and cannot be drilled into. |
 | `cache` | Reuse by model, losses grouped by reason (`expired`, `compaction`, `unknown`), **cache survival against idle time**, reuse kept per provider, the observed TTL bounds (`hits up to` / `drops from`) and the most recent losses. |
 | `periods` | Day, week or month totals — steps, sessions, `in`, `cached`, `write`, `hit`, `out`, cost (including compaction/title usage) — with a sparkline per metric and a totals row. `enter` lists the providers of a period. |
-| `latency` | Wall time, streaming window and throughput as p50/p90/p99 overall and per model (per provider when a model is filtered). `n < 5` is dimmed. |
+| `latency` | Wall time, streaming window, TTFT, TPS and request TPS as p50/p90/p99 overall; the per-model table (per provider when a model is filtered) adds the TTFT p50 beside TPS. `n < 5` is dimmed. |
 | `sessions` | Each session with steps, prompts, tokens, `hit`, cost (including compaction/title usage, named on the detail line), its directory and how many models it used; subagent sessions are indented under their parent and rolled up. |
 | `turns` | The per-prompt history: one line per finished turn, rendered exactly like the live line. Cost is assistant steps only. `a` widens it to every session, titled. |
 | `db` | File name (full path with `exposePaths: true`), contents and age. The retention table lists `30`/`90`/`365`-day prunes with step counts and cutoff; `↑`/`↓` + `enter` prunes from a cutoff, and the row below the table wipes every recorded step, session and event (both ask first). `v` reclaims space. It counts `$0` steps without an estimate; `e` backfills at today's list price. |
@@ -359,19 +360,39 @@ observable, so it is not guessed. The same model through `deepseek` and through
 between them forfeits the cache the previous one held (the switch counts and the
 cache losses in the `models` view count exactly that).
 
-`tps`/`wall`/`stream` are produced tokens per streaming second / request to
-completed step / request to the last chunk. The sidebar's turn header shows the
-turn's wall time — the first request to the last completed step, so any tool
-wait inside the turn counts — while its rate is only the streaming window. The
-sidebar's rate (per turn, and the session average on its totals) is the
-**weighted** one — produced tokens divided by the summed streaming windows — so
-it answers "how fast did this produce"; the `latency` view reports the p50 of
-the per-step rates instead, which answers "how fast is a typical step". A
-switch from one step to the next is not by itself a fault — moving to another
+### Rates
+
+Every view reports two rates and the wait that separates them:
+
+| Metric | Formula | Window |
+| --- | --- | --- |
+| `tps` | `Σ(output + reasoning) / Σ(streamed − firstToken)` | first streamed token → last chunk |
+| `rtps` | `Σ(output + reasoning) / Σ(streamed − created)` | request dispatch → last chunk |
+| `ttft` | `firstToken − created` | request dispatch → first streamed token |
+
+`tps` is OpenCode's definition: it excludes the wait for the first token. `rtps`
+(request TPS) includes TTFT and queueing and is the conservative reading. The
+difference is exactly TTFT: `rtps = P / (P / tps + ttft)` over the steps. A step
+recorded before the host exposed `firstToken` falls back to `created` for `tps`,
+as OpenCode does; the data coverage block reports that share.
+
+A turn is shown as `200 tps · 2.1s ttft`; the session block and the overview show
+`200 tps · 167 rtps` and `ttft p50`; the latency view reports p50/p90/p99 for
+all three. Tables use separate `tps p50` and `ttft p50` columns. With hidden
+reasoning, `firstToken` is the first visible token and `tps` can overstate;
+`rtps` is the conservative rate.
+
+`wall` and `stream` are durations: request → completed step and request → last
+chunk. The sidebar's turn header shows the turn's wall time — the first request
+to the last completed step, so any tool wait inside the turn counts — while its
+rates use the windows above. The rates are **weighted** — produced tokens
+divided by the summed windows, not the mean of the per-step rates the `latency`
+view reports as p50/p90/p99. A switch from one step to the next is not by itself a fault — moving to another
 model or provider is a deliberate choice — so the `models` view pairs the count
 with the cache the switch actually cost, which only a provider switch can: two
 models never share a cache to lose. The panel's `?` overlay defines every
-number in place.
+number in place; the Desktop **Settings → Usage insights** page carries the same
+definitions, including the two rate formulas.
 
 ### The Go forecast
 

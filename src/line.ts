@@ -36,7 +36,9 @@ export type RuntimeTokenUsage = {
 export type RuntimeMessage = {
   id?: string | undefined
   type?: string | undefined
-  time?: { created?: number | undefined; streamed?: number | undefined; completed?: number | undefined } | undefined
+  time?:
+    | { created?: number | undefined; firstToken?: number | undefined; streamed?: number | undefined; completed?: number | undefined }
+    | undefined
   model?: RuntimeModelRef | undefined
   tokens?: RuntimeTokenUsage | undefined
   cost?: number | undefined

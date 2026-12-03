@@ -422,6 +422,7 @@ function sortProviders(rows: readonly ProviderSummary[], sort: string, desc: boo
     if (sort === "cost") return estimates ? spend(row.usage) : row.usage.cost
     if (sort === "share") return row.share
     if (sort === "tps") return row.tps ?? -1
+    if (sort === "ttft") return row.ttft ?? -1
     return row.usage.steps
   }
   return [...rows].sort((left, right) => sign * (pick(right) - pick(left)))
@@ -434,6 +435,7 @@ function sortLatency(rows: readonly LatencyGroupRow[], sort: string, desc: boole
   const sign = desc ? 1 : -1
   const pick = (row: (typeof rows)[number]): number => {
     if (sort === "tps") return row.tps.p50 ?? -1
+    if (sort === "ttft") return row.ttft.p50 ?? -1
     if (sort === "wall") return row.wall.p50 ?? -1
     return row.count
   }
