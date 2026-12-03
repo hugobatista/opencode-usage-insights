@@ -5,7 +5,8 @@
 
 Reads the raw captures in docs/images and writes *-annotated.png next to them.
 The raw files stay untouched; the README and the docs use the annotated copies.
-Coordinates match the current 1168x768 Desktop captures and the sidebar; adjust
+The Turns capture also gets the compact Go block the real panel renders when the
+allowance is on. Coordinates match the current 1168x768 Desktop captures; adjust
 them if a screenshot is recaptured. Requires Pillow (python3 -m pip install pillow).
 """
 
@@ -20,11 +21,13 @@ BG = "#101215"
 STRIP = "#171b22"
 BORDER = "#2a2f3a"
 TEXT = "#d7dae0"
+MUTED = "#8b93a1"
 ACCENT = "#61afef"
 MONEY = "#e5c07b"
 
 FONT = "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf"
 FONT_BOLD = "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf"
+MONO = "/usr/share/fonts/adobe-source-code-pro-fonts/SourceCodePro-Medium.otf"
 
 STRIP_HEIGHT = 54
 
@@ -45,10 +48,12 @@ def annotate(source: str, target: str, callouts, legend, legend_font_size: int =
     draw.line((0, height, width, height), fill=BORDER, width=1)
 
     for item in callouts:
-        x0, y0, x1, y1 = item["rect"]
-        draw.rounded_rectangle(
-            (x0, y0, x1, y1), radius=5, outline=item["color"], width=2
-        )
+        rect = item.get("rect")
+        if rect is not None:
+            x0, y0, x1, y1 = rect
+            draw.rounded_rectangle(
+                (x0, y0, x1, y1), radius=5, outline=item["color"], width=2
+            )
         marker_x, marker_y = item["marker"]
         line_end = item["line_end"]
         draw.line(
@@ -116,6 +121,34 @@ def annotate(source: str, target: str, callouts, legend, legend_font_size: int =
     canvas.save(IMAGES / target)
 
 
+def with_go_block(source: str = "desktop-turns.png", target: str = "desktop-turns-go.png") -> None:
+    """Insert the compact Go block the real Turns panel renders above the summary.
+
+    The demo capture predates the allowance fixture, so the block is rendered in
+    the same mono font and theme, and the session content moves down by its
+    height. The raw capture stays untouched.
+    """
+    image = Image.open(IMAGES / source).convert("RGBA")
+    shift = 86
+    body = image.crop((620, 138, 1140, 410))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((620, 138, 1140, 138 + shift), fill=BG)
+    image.paste(body, (620, 138 + shift))
+
+    draw = ImageDraw.Draw(image)
+    mono = ImageFont.truetype(MONO, 13)
+    block = [
+        ("OpenCode Go", ACCENT),
+        ("5h 2% · week 9% · month 40%", TEXT),
+        ("forecast ~75% at reset", MUTED),
+        ("renews 17 Dec 12:25", MUTED),
+    ]
+    for index, (text, color) in enumerate(block):
+        draw.text((637, 144 + index * 18), text, font=mono, fill=color)
+    draw.line((637, 216, 1128, 216), fill=BORDER, width=1)
+    image.save(IMAGES / target)
+
+
 annotate(
     "desktop-overview.png",
     "desktop-overview-annotated.png",
@@ -157,84 +190,51 @@ annotate(
     ],
 )
 
+with_go_block()
+
 annotate(
-    "desktop-turns.png",
+    "desktop-turns-go.png",
     "desktop-turns-annotated.png",
     [
         {
             "number": 1,
-            "rect": (631, 138, 693, 158),
-            "marker": (707, 150),
-            "line_end": (693, 150),
-            "color": ACCENT,
-        },
-        {
-            "number": 2,
-            "rect": (645, 191, 888, 233),
-            "marker": (902, 212),
-            "line_end": (888, 212),
-            "color": ACCENT,
-        },
-        {
-            "number": 3,
-            "rect": (630, 245, 881, 320),
-            "marker": (895, 259),
-            "line_end": (881, 259),
-            "color": ACCENT,
-        },
-    ],
-    [
-        {"number": 1, "text": "Session summary", "color": ACCENT},
-        {"number": 2, "text": "Request TPS, TTFT and spend", "color": ACCENT},
-        {
-            "number": 3,
-            "text": "Turn: tokens, hit, TPS, TTFT, cost",
-            "color": ACCENT,
-        },
-    ],
-)
-
-annotate(
-    "sidebar.png",
-    "sidebar-annotated.png",
-    [
-        {
-            "number": 1,
-            "rect": (47, 112, 450, 148),
-            "marker": (464, 130),
-            "line_end": (450, 130),
+            "marker": (829, 186),
+            "line_end": (815, 186),
             "color": MONEY,
         },
         {
             "number": 2,
-            "rect": (49, 153, 397, 188),
-            "marker": (411, 171),
-            "line_end": (397, 171),
+            "marker": (813, 204),
+            "line_end": (799, 204),
             "color": MONEY,
         },
         {
             "number": 3,
-            "rect": (83, 271, 666, 434),
-            "marker": (678, 280),
-            "line_end": (666, 280),
+            "rect": (645, 277, 888, 319),
+            "marker": (902, 298),
+            "line_end": (888, 298),
             "color": ACCENT,
         },
         {
             "number": 4,
-            "rect": (83, 631, 613, 674),
-            "marker": (627, 652),
-            "line_end": (613, 652),
+            "rect": (630, 331, 881, 406),
+            "marker": (895, 345),
+            "line_end": (881, 345),
             "color": ACCENT,
         },
     ],
     [
         {"number": 1, "text": "Go forecast", "color": MONEY},
         {"number": 2, "text": "Renewal date", "color": MONEY},
-        {"number": 3, "text": "Session rtps + TTFT", "color": ACCENT},
-        {"number": 4, "text": "Turn tps + TTFT + cost", "color": ACCENT},
+        {"number": 3, "text": "Request TPS, TTFT and spend", "color": ACCENT},
+        {
+            "number": 4,
+            "text": "Turn: tokens, hit, TPS, TTFT, cost",
+            "color": ACCENT,
+        },
     ],
-    legend_font_size=11,
-    legend_gap=16,
 )
 
-print("wrote desktop-overview-annotated.png, desktop-turns-annotated.png and sidebar-annotated.png")
+(IMAGES / "desktop-turns-go.png").unlink()
+
+print("wrote desktop-overview-annotated.png and desktop-turns-annotated.png")

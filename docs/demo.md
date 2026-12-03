@@ -4,9 +4,9 @@ Generated with `bun run demo 100` against a seeded throwaway database (times
 render in the local timezone). `bun run docs:images` captures the TUI
 screenshots from the same database, through the same components the TUI
 renders. The annotated captures are produced by `bun run docs:annotate` (needs
-Pillow). The sidebar capture uses a demo OpenCode Go subscription so the
-forecast and renewal are visible. The Desktop images use the same demo dataset;
-see [desktop.md](desktop.md).
+Pillow). The sidebar and Turns captures use a demo OpenCode Go subscription so
+the forecast and renewal are visible. The Desktop images use the same demo
+dataset; see [desktop.md](desktop.md).
 
 ## The line
 
@@ -14,7 +14,7 @@ see [desktop.md](desktop.md).
 
 ## The sidebar
 
-![Annotated session sidebar: Go forecast, renewal, request TPS and TTFT](images/sidebar-annotated.png)
+![The session sidebar with the Go forecast and the latest turns](images/sidebar.png)
 
 ## The panel
 

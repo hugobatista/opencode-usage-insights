@@ -167,8 +167,6 @@ forecast ~75% at reset
 renews 17 Dec 12:25
 ```
 
-![The session sidebar with the Go forecast and renewal](images/sidebar-annotated.png)
-
 The values come from the host's local usage-limits endpoint. The plugin never
 reads the Console API key and makes no external request; turning **Allowance
 view** off in Settings hides the view, the TUI sidebar block and the Desktop

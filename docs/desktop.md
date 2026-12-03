@@ -45,8 +45,8 @@ and vice versa.
 
 ![Annotated Turns insights in OpenCode Desktop](images/desktop-turns-annotated.png)
 
-*1 the session summary · 2 request TPS, TTFT and spend · 3 one line per
-finished turn.*
+*1 the Go forecast · 2 the renewal date · 3 request TPS, TTFT and spend ·
+4 one line per turn.*
 
 ## Settings
 

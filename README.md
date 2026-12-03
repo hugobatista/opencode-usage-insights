@@ -49,16 +49,10 @@ list-price estimate, never a charge. [Every segment →](docs/tui.md#the-line)
 
 ## See it in action
 
-![Annotated Turns insights: session summary, request TPS/TTFT/spend and one line per finished turn](docs/images/desktop-turns-annotated.png)
+![Annotated Turns insights: Go forecast and renewal, request TPS/TTFT/spend and one line per turn](docs/images/desktop-turns-annotated.png)
 
-*Turns insights: the session summary with request TPS and TTFT, then one line
-per turn with tokens, cache hit, TPS, TTFT and cost. The Go forecast block
-appears above the summary when the allowance is on.*
-
-![Annotated TUI session sidebar: Go forecast, renewal, request TPS and TTFT](docs/images/sidebar-annotated.png)
-
-*The session sidebar: the Go forecast and renewal date, request TPS and TTFT,
-then the latest turns.*
+*Turns insights: the Go forecast and renewal, the session rates, then one line
+per turn with tokens, cache hit, TPS, TTFT and cost.*
 
 ![The TUI overview: steps, tokens, cache hit rate, TPS, TTFT and cost](docs/images/panel-overview.png)
 
