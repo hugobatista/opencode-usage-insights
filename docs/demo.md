@@ -35,7 +35,7 @@ annotated.
 
 ![Annotated Usage insights in OpenCode Desktop](images/desktop-overview-annotated.png)
 
-![Annotated Turns insights in OpenCode Desktop](images/desktop-turns-annotated.png)
+![Annotated Turns insights in OpenCode Desktop](images/desktop-turns-go-annotated.png)
 
 ![Settings · Usage insights in OpenCode Desktop](images/desktop-settings.png)
 

@@ -194,7 +194,7 @@ with_go_block()
 
 annotate(
     "desktop-turns-go.png",
-    "desktop-turns-annotated.png",
+    "desktop-turns-go-annotated.png",
     [
         {
             "number": 1,
@@ -237,4 +237,4 @@ annotate(
 
 (IMAGES / "desktop-turns-go.png").unlink()
 
-print("wrote desktop-overview-annotated.png and desktop-turns-annotated.png")
+print("wrote desktop-overview-annotated.png and desktop-turns-go-annotated.png")

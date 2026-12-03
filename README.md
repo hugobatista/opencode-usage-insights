@@ -49,7 +49,7 @@ list-price estimate, never a charge. [Every segment →](docs/tui.md#the-line)
 
 ## See it in action
 
-![Annotated Turns insights: Go forecast and renewal, request TPS/TTFT/spend and one line per turn](docs/images/desktop-turns-annotated.png)
+![Annotated Turns insights: Go forecast and renewal, request TPS/TTFT/spend and one line per turn](docs/images/desktop-turns-go-annotated.png)
 
 *Turns insights: the Go forecast and renewal, the session rates, then one line
 per turn with tokens, cache hit, TPS, TTFT and cost.*

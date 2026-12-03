@@ -43,7 +43,7 @@ The TUI's always-visible sidebar has no Desktop slot. Panel state is stored
 separately from the TUI: opening the Desktop panel does not move the TUI panel,
 and vice versa.
 
-![Annotated Turns insights in OpenCode Desktop](images/desktop-turns-annotated.png)
+![Annotated Turns insights in OpenCode Desktop](images/desktop-turns-go-annotated.png)
 
 *1 the Go forecast · 2 the renewal date · 3 request TPS, TTFT and spend ·
 4 one line per turn.*
