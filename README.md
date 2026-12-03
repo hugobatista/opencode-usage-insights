@@ -219,6 +219,18 @@ are:
 The panel state is stored separately from the TUI: opening the Desktop panel
 does not move the TUI panel, and vice versa.
 
+![Usage insights in OpenCode Desktop](docs/images/desktop-overview.png)
+
+![Turns insights in OpenCode Desktop](docs/images/desktop-turns.png)
+
+### Settings
+
+**Settings → Usage insights** documents both rate windows, TTFT, the formulas
+and the fallback for old steps. It is read-only; the options stay in
+`opencode.json`.
+
+![Settings · Usage insights in OpenCode Desktop](docs/images/desktop-settings.png)
+
 ### The server side
 
 The server part registers the usage RPC and starts a **database worker**. The worker owns a read-only SQLite connection for the panel and the
@@ -301,8 +313,11 @@ shadows a key you use.
 
 ![The /usage-insights providers view](docs/images/panel-providers.png)
 
+![The /usage-insights latency view: wall, stream, TTFT, TPS and request TPS](docs/images/panel-latency.png)
+
 The view bar at the top names every view and brackets the active one; `?` opens
-a help overlay that repeats the keys and defines every number.
+a help overlay that repeats the keys and defines every number, including the
+rate windows ([help screenshot](docs/images/panel-help.png)).
 
 ### Keys
 
@@ -569,7 +584,7 @@ bun run check:package
 bun run bench        # query budgets at 20k steps (--full for 120k)
 bun run check:platform
 bun run demo         # print the line and every view from a seeded database
-bun run docs:images  # re-render docs/images/*.png (needs ImageMagick)
+bun run docs:images  # re-render the TUI docs images (needs ImageMagick)
 bun run dev:gui      # vite build --watch for the Desktop part
 ```
 
@@ -603,8 +618,9 @@ bundle in every Desktop window. Server or TUI source changes still need
   documentation-image CLIs, plus the Bun/Vite build.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the ground rules and review
-expectations, and [docs/internals.md](docs/internals.md) for the database
-design, performance rules and how the clients are tested.
+expectations, [docs/internals.md](docs/internals.md) for the database design,
+performance rules and how the clients are tested, and
+[docs/desktop.md](docs/desktop.md) for the Desktop panels.
 
 ## License
 

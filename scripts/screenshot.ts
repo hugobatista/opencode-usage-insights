@@ -229,7 +229,7 @@ const panelInput = {
   focus: () => {},
   toggleFullscreen: () => {},
 }
-for (const view of ["overview", "providers", "cache"] as const) {
+for (const view of ["overview", "latency", "providers", "cache"] as const) {
   const command = harness.command("usage-insights.stats")
   if (command === undefined) throw new Error("the plugin did not register the /usage-insights command")
   command.run(view)
@@ -237,6 +237,30 @@ for (const view of ["overview", "providers", "cache"] as const) {
     writeImage(`panel-${view}`, await renderSvg(() => panelClaim.render(panelInput as never), { width: 104, height: 40 }, THEME.raised)),
   )
 }
+
+// The help overlay is panel state, not a view: mount it, run its `?` command,
+// then capture the frame it paints. `helpLines` carries the rate definitions.
+async function renderHelp(): Promise<string> {
+  if (panelClaim === undefined) throw new Error("the plugin did not claim the session panel")
+  const setup = await testRender(() => panelClaim.render(panelInput as never), { width: 104, height: 72, backgroundColor: THEME.raised })
+  try {
+    await Bun.sleep(0)
+    await setup.renderOnce()
+    // Every mounted panel adds its layer to the harness; the newest command
+    // belongs to this panel, while `harness.command()` returns the first.
+    const help = [...harness.commands].reverse().find((entry) => entry.id === "usage-insights.help")
+    if (help === undefined) throw new Error("the panel did not register its help command")
+    help.run()
+    await Bun.sleep(0)
+    await setup.renderOnce()
+    const frame = setup.captureSpans()
+    return frameToSvg({ ...frame, lines: frame.lines.slice(0, Math.max(1, contentHeight(frame))) }, THEME.raised)
+  } finally {
+    await setup.dispose()
+  }
+}
+
+results.push(writeImage("panel-help", await renderHelp()))
 
 harness.cleanup?.()
 demo.db.close()
@@ -249,3 +273,5 @@ for (const result of results) {
 if (results.some((result) => !result.png)) {
   console.log("Install ImageMagick with an SVG delegate to write PNGs.")
 }
+// The render harness leaves a handle open; the images are already written.
+process.exit(0)

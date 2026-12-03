@@ -1,8 +1,10 @@
 # Demo output
 
 Generated with `bun run demo 100` against a seeded throwaway database (times
-render in the local timezone). `bun run docs:images` captures the screenshots
-from the same database, through the same components the TUI renders.
+render in the local timezone). `bun run docs:images` captures the TUI
+screenshots from the same database, through the same components the TUI
+renders. The Desktop images use the same demo dataset; see
+[desktop.md](desktop.md).
 
 ## The line
 
@@ -16,9 +18,23 @@ from the same database, through the same components the TUI renders.
 
 ![The /usage-insights overview view](images/panel-overview.png)
 
+![The /usage-insights latency view: wall, stream, TTFT, TPS and request TPS](images/panel-latency.png)
+
 ![The /usage-insights providers view](images/panel-providers.png)
 
 ![The /usage-insights cache view](images/panel-cache.png)
+
+![The help overlay, including the TPS, request TPS and TTFT definitions](images/panel-help.png)
+
+## Desktop
+
+The Desktop images use the same demo dataset.
+
+![Usage insights in OpenCode Desktop](images/desktop-overview.png)
+
+![Turns insights in OpenCode Desktop](images/desktop-turns.png)
+
+![Settings · Usage insights in OpenCode Desktop](images/desktop-settings.png)
 
 ## Full output
 
