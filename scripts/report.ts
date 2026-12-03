@@ -167,7 +167,7 @@ if (args.prune !== undefined) {
   }
   const result = pruneOlderThan(db, now - args.prune * 24 * 60 * 60 * 1000)
   console.log(
-    `pruned ${count(result.steps, "step")} · ${count(result.prompts, "prompt")} · ${count(result.events, "compaction event")} · ${count(result.usage, "other usage record")}`,
+    `pruned ${count(result.steps, "step")} · ${count(result.prompts, "prompt")} · ${count(result.compactions, "compaction")} · ${count(result.usage, "other usage record")}`,
   )
 }
 if (args.vacuum) {

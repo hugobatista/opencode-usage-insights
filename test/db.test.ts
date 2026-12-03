@@ -9,7 +9,7 @@ import {
   openStatsDb,
   openStatsDbReadOnly,
   openStatsDbWrite,
-  recordEvent,
+  recordCompaction,
   recordStep,
   recordUsage,
   upsertSession,
@@ -157,7 +157,7 @@ describe("opening modes", () => {
       const reader = openStatsDbReadOnly(path)
       expect((reader.query("SELECT COUNT(*) AS n FROM steps").get() as { n: number }).n).toBe(1)
       // Read-only at the file level: a statement that writes cannot run.
-      expect(() => reader.query("INSERT INTO events (session_id, kind) VALUES ('ses', 'x')").run()).toThrow()
+      expect(() => reader.query("INSERT INTO compactions (session_id) VALUES ('ses')").run()).toThrow()
       reader.close()
     } finally {
       rmSync(directory, { recursive: true, force: true })
@@ -280,11 +280,14 @@ describe("writing", () => {
     db.close()
   })
 
-  test("an event kind is a short label", () => {
+  test("writes the compaction timeline", () => {
     const db = openStatsDb(":memory:")
-    recordEvent(db, { sessionID: "ses", kind: "compaction\u001b[2J", at: BASE })
-    const row = db.query("SELECT kind FROM events").get() as { kind: string }
-    expect(row.kind).toBe("compaction[2J")
+    recordCompaction(db, { sessionID: "ses", at: BASE })
+    expect(db.query("SELECT session_id, message_id, at FROM compactions").get()).toEqual({
+      session_id: "ses",
+      message_id: null,
+      at: BASE,
+    })
     db.close()
   })
 
@@ -328,9 +331,9 @@ describe("writing", () => {
 
   test("ignores a replayed event with the same host ID", () => {
     const db = openStatsDb(":memory:")
-    recordEvent(db, { sessionID: "ses", kind: "compaction", messageID: "ev1", at: BASE })
-    recordEvent(db, { sessionID: "ses", kind: "compaction", messageID: "ev1", at: BASE })
-    expect(db.query("SELECT COUNT(*) AS n FROM events").get()).toEqual({ n: 1 })
+    recordCompaction(db, { sessionID: "ses", messageID: "ev1", at: BASE })
+    recordCompaction(db, { sessionID: "ses", messageID: "ev1", at: BASE })
+    expect(db.query("SELECT COUNT(*) AS n FROM compactions").get()).toEqual({ n: 1 })
     db.close()
   })
 })
@@ -362,11 +365,13 @@ describe("event migration", () => {
       first.query("INSERT INTO events (session_id, kind, at, data) VALUES ('ses', 'compaction', ?, 'not json')").run(BASE + 2)
       first.close()
       const second = openStatsDb(path)
-      expect(second.query("SELECT COUNT(*) AS n FROM events").get()).toEqual({ n: 3 })
-      const columns = (second.query("PRAGMA table_info(events)").all() as { name: string }[]).map((column) => column.name)
-      expect(columns).not.toContain("data")
+      expect(second.query("SELECT COUNT(*) AS n FROM compactions").get()).toEqual({ n: 3 })
+      const tables = (second.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((row) => row.name)
+      expect(tables).not.toContain("events")
+      const columns = (second.query("PRAGMA table_info(compactions)").all() as { name: string }[]).map((column) => column.name)
+      expect(columns).toEqual(expect.arrayContaining(["id", "session_id", "message_id", "at"]))
       const indexes = (second.query("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]).map((row) => row.name)
-      expect(indexes).toContain("events_kind_message")
+      expect(indexes).toContain("compactions_message")
       // The old compaction payload carried its cost and tokens: the migration
       // recovers them for the totals instead of leaving them in the event only.
       // The row that already has a host ID is not recovered again.
@@ -378,6 +383,26 @@ describe("event migration", () => {
       const third = openStatsDb(path)
       expect(third.query("SELECT COUNT(*) AS n FROM usage").get()).toEqual({ n: 1 })
       third.close()
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
+  test("leaves events without a time alone when the payload is gone", () => {
+    const directory = tempDir("event-dedupe-null-at")
+    const path = join(directory, "usage.db")
+    try {
+      // A v13 file after the payload was dropped: no data to distinguish rows.
+      const first = new Database(path, { create: true })
+      first.exec(
+        "CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, kind TEXT NOT NULL, message_id TEXT, at INTEGER)",
+      )
+      first.query("INSERT INTO events (session_id, kind, at) VALUES ('ses', 'compaction', NULL)").run()
+      first.query("INSERT INTO events (session_id, kind, at) VALUES ('ses', 'compaction', NULL)").run()
+      first.close()
+      const second = openStatsDb(path)
+      expect(second.query("SELECT COUNT(*) AS n FROM compactions").get()).toEqual({ n: 2 })
+      second.close()
     } finally {
       rmSync(directory, { recursive: true, force: true })
     }
@@ -453,6 +478,17 @@ describe("importNdjson", () => {
     db.close()
   })
 
+  test("does not import non-compaction rows from an old event dump", () => {
+    const db = target()
+    const dump = [
+      JSON.stringify({ table: "events", row: { session_id: "ses", kind: "execution", at: BASE } }),
+      JSON.stringify({ table: "events", row: { session_id: "ses", kind: "compaction", at: BASE } }),
+    ].join("\n")
+    expect(importNdjson(db, dump)).toBe(1)
+    expect(db.query("SELECT session_id, at FROM compactions").all()).toEqual([{ session_id: "ses", at: BASE }])
+    db.close()
+  })
+
   test("recovers the compaction usage from a legacy event payload", () => {
     const db = target()
     const event = JSON.stringify({
@@ -466,9 +502,9 @@ describe("importNdjson", () => {
       },
     })
     expect(importNdjson(db, event)).toBe(1)
-    expect(db.query("SELECT session_id, kind, at FROM events").get()).toEqual({
+    expect(db.query("SELECT session_id, message_id, at FROM compactions").get()).toEqual({
       session_id: "ses",
-      kind: "compaction",
+      message_id: null,
       at: BASE,
     })
     expect(
@@ -502,6 +538,47 @@ describe("importNdjson", () => {
     expect(importNdjson(db, dump)).toBe(2)
     expect(db.query("SELECT id, cost FROM usage").all()).toEqual([{ id: "host_1", cost: 0.02 }])
     db.close()
+  })
+
+  test("does not recover a legacy event without a real timestamp", () => {
+    const db = target()
+    const dump = [
+      JSON.stringify({ table: "events", row: { id: 9, session_id: "ses", kind: "compaction", at: null, data: { cost: 0.02 } } }),
+      JSON.stringify({ table: "events", row: { id: 10, session_id: "ses", kind: "compaction", at: "", data: { cost: 0.03 } } }),
+    ].join("\n")
+    expect(importNdjson(db, dump)).toBe(2)
+    expect(db.query("SELECT COUNT(*) AS n FROM usage").get()).toEqual({ n: 0 })
+    expect(db.query("SELECT COUNT(*) AS n FROM compactions").get()).toEqual({ n: 2 })
+    db.close()
+  })
+
+  test("the migration and the importer recover the same legacy usage", () => {
+    const payload = { cost: 0.02, tokens: { input: 10, output: 2, reasoning: 1, cache: { read: 3, write: 4 } } }
+    const columns = "source, cost, input_tokens, output_tokens, reasoning_tokens, cache_read, cache_write"
+    const directory = tempDir("legacy-vs-import")
+    const path = join(directory, "usage.db")
+    try {
+      const legacy = new Database(path, { create: true })
+      legacy.exec(
+        "CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, kind TEXT NOT NULL, message_id TEXT, at INTEGER, data TEXT)",
+      )
+      legacy.query("INSERT INTO events (session_id, kind, at, data) VALUES ('ses', 'compaction', ?, ?)").run(BASE, JSON.stringify(payload))
+      legacy.close()
+      const migrated = openStatsDb(path)
+      const fromMigration = migrated.query(`SELECT ${columns} FROM usage`).get()
+      migrated.close()
+
+      const db = target()
+      const dump = JSON.stringify({
+        table: "events",
+        row: { id: 1, session_id: "ses", kind: "compaction", at: BASE, data: payload },
+      })
+      importNdjson(db, dump)
+      expect(db.query(`SELECT ${columns} FROM usage`).get()).toEqual(fromMigration)
+      db.close()
+    } finally {
+      rmSync(directory, { recursive: true, force: true })
+    }
   })
 
   test("round-trips what the recorder wrote", () => {

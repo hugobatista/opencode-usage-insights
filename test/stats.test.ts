@@ -8,7 +8,7 @@ import {
   exportNdjson,
   importNdjson,
   openStatsDb,
-  recordEvent,
+  recordCompaction,
   recordPrompt,
   recordStep,
   recordUsage,
@@ -83,7 +83,7 @@ function seed(): Database {
   ]
   for (const [sessionID, messageID, createdAt] of prompts) recordPrompt(db, { sessionID, messageID, createdAt })
   for (const step of [...s1Steps, ...s2Steps]) recordStep(db, step)
-  recordEvent(db, { sessionID: "s1", kind: "compaction", at: 2_500_000 })
+  recordCompaction(db, { sessionID: "s1", at: 2_500_000 })
   return db
 }
 
@@ -91,7 +91,7 @@ describe("stats db", () => {
   test("creates the schema in memory", () => {
     const db = freshDb()
     const tables = db.query("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as { name: string }[]
-    expect(tables.map((t) => t.name)).toEqual(expect.arrayContaining(["events", "meta", "prompts", "sessions", "steps"]))
+    expect(tables.map((t) => t.name)).toEqual(expect.arrayContaining(["compactions", "meta", "prompts", "sessions", "steps"]))
     // Only what a view reads is created.
     expect(tables.map((t) => t.name)).not.toContain("http_responses")
   })
@@ -150,7 +150,7 @@ describe("stats db", () => {
     const target = freshDb()
     const imported = importNdjson(target, dump)
     expect(imported).toBe(15)
-    for (const table of ["sessions", "prompts", "steps", "events"]) {
+    for (const table of ["sessions", "prompts", "steps", "compactions"]) {
       const before = source.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }
       const after = target.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }
       expect(after.n).toBe(before.n)
@@ -677,7 +677,7 @@ describe("stats db migrations", () => {
     db.close()
   }
 
-  test("an older database loses the columns, the table and the events no view reads", () => {
+  test("an older database loses the dead columns and moves its events to compactions", () => {
     const directory = mkdtempSync(join(tmpdir(), "usage-insights-legacy-"))
     const path = join(directory, "usage.db")
     try {
@@ -690,10 +690,11 @@ describe("stats db migrations", () => {
       }
       const sessionColumns = (db.query("PRAGMA table_info(sessions)").all() as { name: string }[]).map((column) => column.name)
       expect(sessionColumns).not.toContain("updated_at")
-      const eventColumns = (db.query("PRAGMA table_info(events)").all() as { name: string }[]).map((column) => column.name)
-      expect(eventColumns).not.toContain("data")
+      const compactionColumns = (db.query("PRAGMA table_info(compactions)").all() as { name: string }[]).map((column) => column.name)
+      expect(compactionColumns).toEqual(expect.arrayContaining(["id", "session_id", "message_id", "at"]))
       const tables = (db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((row) => row.name)
       expect(tables).not.toContain("http_responses")
+      expect(tables).not.toContain("events")
       const indexes = (db.query("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]).map((row) => row.name)
       expect(indexes).not.toContain("steps_upstream")
       expect(indexes).not.toContain("steps_router")
@@ -702,9 +703,10 @@ describe("stats db migrations", () => {
       const row = db.query("SELECT message_id, output_tokens FROM steps").get() as Record<string, unknown>
       expect(row).toEqual({ message_id: "old_1", output_tokens: 100 })
 
-      // Only the compaction event is kept: it is the one the cache view reads.
-      const kinds = (db.query("SELECT kind FROM events").all() as { kind: string }[]).map((event) => event.kind)
-      expect(kinds).toEqual(["compaction"])
+      // The old event log moved to the compaction timeline.
+      expect(db.query("SELECT session_id, message_id, at FROM compactions").all()).toEqual([
+        { session_id: "s1", message_id: null, at: 10 },
+      ])
       // Its cost and tokens were recovered before the payload was dropped.
       expect(db.query("SELECT source, cost, input_tokens, output_tokens FROM usage").all()).toEqual([
         { source: "compaction", cost: 0.02, input_tokens: 10, output_tokens: 2 },

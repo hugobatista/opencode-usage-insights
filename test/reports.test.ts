@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
 import { cacheDrop, stepGap, type AssistantMessage } from "../src/core"
-import { openStatsDb, recordEvent, recordStep, upsertSession, type StepRecord } from "../src/stats/db"
+import { openStatsDb, recordCompaction, recordStep, upsertSession, type StepRecord } from "../src/stats/db"
 import {
   switchesOf,
   stepRows,
@@ -272,10 +272,10 @@ describe("cache survival", () => {
 
   test("names a loss after a compaction a compaction", () => {
     const db = seed()
-    recordEvent(db, { sessionID: "s2", kind: "compaction", at: BASE + 10 * MIN })
+    recordCompaction(db, { sessionID: "s2", at: BASE + 10 * MIN })
     // A compaction outside the pair's window explains nothing: a2 keeps its
     // unknown, even though the session had one later.
-    recordEvent(db, { sessionID: "s1", kind: "compaction", at: BASE + 30 * MIN })
+    recordCompaction(db, { sessionID: "s1", at: BASE + 30 * MIN })
     const rows = cacheDropsOf(db, cachePairs(db))
     expect(rows.find((row) => row.sessionID === "s2")).toMatchObject({ reason: "compaction" })
     expect(rows.find((row) => row.sessionID === "s1")).toMatchObject({ reason: "unknown" })

@@ -20,7 +20,7 @@
 import { mkdtempSync, rmSync, statSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join, sep } from "node:path"
-import { exportNdjson, importNdjson, openStatsDb, openStatsDbReadOnly, openStatsDbWrite, recordEvent, recordPrompt, recordStep, upsertSession } from "../src/stats/db"
+import { exportNdjson, importNdjson, openStatsDb, openStatsDbReadOnly, openStatsDbWrite, recordCompaction, recordPrompt, recordStep, upsertSession } from "../src/stats/db"
 import { dbInfo, pruneOlderThan, vacuum } from "../src/stats/maintenance"
 import { sessions, turns } from "../src/stats/queries"
 import { cacheDropsOf, cachePairs, cacheStatsOf, coverageOf, periodsOf, stepRows } from "../src/stats/aggregates"
@@ -86,7 +86,7 @@ function main(): void {
         finish: "stop",
         recordedAt: BASE + MIN,
       })
-      recordEvent(db, { sessionID: "ses_check", kind: "compaction", at: BASE + 2 * MIN })
+      recordCompaction(db, { sessionID: "ses_check", at: BASE + 2 * MIN })
 
       const coverage = coverageOf(db, { range: { from: BASE } })
       assert(coverage.steps === 1, `expected one step, got ${coverage.steps}`)
@@ -133,7 +133,7 @@ function main(): void {
       assert(count === 1, `expected one step, got ${count}`)
       let wrote = false
       try {
-        reader.query("INSERT INTO events (session_id, kind) VALUES ('ses_check', 'x')").run()
+        reader.query("INSERT INTO compactions (session_id) VALUES ('ses_check')").run()
         wrote = true
       } catch {
         wrote = false

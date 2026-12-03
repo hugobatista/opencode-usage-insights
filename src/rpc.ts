@@ -170,10 +170,10 @@ const PruneResultSchema = {
   properties: {
     steps: { type: "number" },
     prompts: { type: "number" },
-    events: { type: "number" },
+    compactions: { type: "number" },
     usage: { type: "number" },
   },
-  required: ["steps", "prompts", "events", "usage"],
+  required: ["steps", "prompts", "compactions", "usage"],
   additionalProperties: false,
 } as const
 
@@ -182,11 +182,11 @@ const WipeResultSchema = {
   properties: {
     steps: { type: "number" },
     prompts: { type: "number" },
-    events: { type: "number" },
+    compactions: { type: "number" },
     usage: { type: "number" },
     sessions: { type: "number" },
   },
-  required: ["steps", "prompts", "events", "usage", "sessions"],
+  required: ["steps", "prompts", "compactions", "usage", "sessions"],
   additionalProperties: false,
 } as const
 

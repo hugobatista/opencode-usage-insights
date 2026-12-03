@@ -208,7 +208,7 @@ export function UsagePanel(props: Props) {
     try {
       const result = await api().prune({ days, confirm: true })
       toast(
-        ctx.t("panel.pruned", { steps: result.steps, prompts: result.prompts, events: result.events }),
+        ctx.t("panel.pruned", { steps: result.steps, prompts: result.prompts, compactions: result.compactions }),
         undefined,
         "success",
       )
@@ -242,7 +242,7 @@ export function UsagePanel(props: Props) {
         ctx.t("panel.wiped", {
           steps: result.steps,
           prompts: result.prompts,
-          events: result.events,
+          compactions: result.compactions,
           usage: result.usage,
           sessions: result.sessions,
         }),

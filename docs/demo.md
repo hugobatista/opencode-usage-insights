@@ -211,12 +211,12 @@ Refactor the reco…  09:24:20 opencode/deepseek-v4.1-flash-free · in 10.3k (1.
 /usage-insights db
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 /tmp/usage-insights-demo-ccgvVs/usage.db
-0.0 MB + 0.5 MB wal · schema v12
+0.0 MB + 0.5 MB wal · schema v14
 
 what it holds
   sessions    3 rows
   prompts     6 rows
-  events      0 rows
+  compactions 0 rows
   steps       7 rows
   usage       0 rows
   window      12/10/2026 → 15/10/2026

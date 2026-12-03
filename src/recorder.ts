@@ -1,6 +1,5 @@
 import type { Database } from "bun:sqlite"
-import { recordEvent, recordPrompt, recordStep, recordUsage, upsertSession } from "./stats/db"
-import { COMPACTION_KIND } from "./stats/queries"
+import { recordCompaction, recordPrompt, recordStep, recordUsage, upsertSession } from "./stats/db"
 import type { PriceFn } from "./pricing"
 
 /**
@@ -347,9 +346,7 @@ export function createRecorder(db: Database, options?: RecorderOptions): Recorde
         // NULL, which is why the migration dedupes historical rows separately.
         const messageID =
           typeof event.id === "string" && event.id !== "" ? event.id : `compaction:${sessionID}:${at}`
-        write(() =>
-          recordEvent(db, { sessionID, kind: COMPACTION_KIND, messageID, at }),
-        )
+        write(() => recordCompaction(db, { sessionID, messageID, at }))
         return
       }
       default:

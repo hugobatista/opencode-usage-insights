@@ -14,16 +14,8 @@ import {
   type TurnStats,
   type TurnTotalsView,
 } from "./core"
-import type {
-  CacheDropRow,
-  LatencyReport,
-  ModelUsage,
-  Overview,
-  Range,
-  SessionUsage,
-  TurnUsage,
-  TtlEvidenceRow,
-} from "./stats/queries"
+import type { LatencyReport, ModelUsage, Overview, Range, SessionUsage, TurnUsage } from "./stats/queries"
+import type { CacheDropRow, TtlEvidenceRow } from "./stats/aggregates"
 import type { DbInfo } from "./stats/maintenance"
 import type {
   CacheStats,

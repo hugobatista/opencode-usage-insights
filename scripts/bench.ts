@@ -21,7 +21,7 @@ import { mkdirSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { computeTurn, type TranscriptMessage } from "../src/core"
 import { toTranscriptTail } from "../src/line"
-import { recordEvent, recordPrompt, recordStep, upsertSession } from "../src/stats/db"
+import { recordCompaction, recordPrompt, recordStep, upsertSession } from "../src/stats/db"
 import { SCHEMA_VERSION, openStatsDb } from "../src/stats/db"
 import { dbInfo } from "../src/stats/maintenance"
 import { buildPanel, type PanelRequest } from "../src/panel-build"
@@ -165,7 +165,7 @@ function build(db: Database, steps: number, sessionCount: number): void {
     }
     // A compaction on some sessions: the cache view correlates them.
     if (session % 5 === 0) {
-      recordEvent(db, { sessionID, kind: "compaction", at: startedAt + Math.floor(DAY / 3) })
+      recordCompaction(db, { sessionID, at: startedAt + Math.floor(DAY / 3) })
     }
   }
   db.exec("COMMIT")
@@ -294,7 +294,7 @@ function main(): void {
         })
       },
     },
-    { name: "recordEvent (write)", budget: 0.5, repeat: 200, run: () => recordEvent(db, { sessionID, kind: "compaction", at: now }) },
+    { name: "recordCompaction (write)", budget: 0.5, repeat: 200, run: () => recordCompaction(db, { sessionID, at: now }) },
     { name: "openStatsDb", budget: 15, repeat: 10, run: () => openStatsDb(path).close() },
     { name: "dbInfo (db view)", budget: 60, run: () => dbInfo(db, path, now) },
     // Reads the panel and the line run.

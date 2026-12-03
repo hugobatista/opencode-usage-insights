@@ -25,6 +25,7 @@ import {
   buildWhere,
   DEFAULT_TTL_HINT_MS,
   latencyStats,
+  MODEL_KEY_SEPARATOR,
   modelKey,
   modelLabel,
   percentile,
@@ -382,10 +383,10 @@ export function latencyGroupsOf(rows: readonly StepRow[], by: Dimension): Latenc
       if (timing.tps !== undefined) tps.push(timing.tps)
       if (timing.requestTps !== undefined) requestTps.push(timing.requestTps)
     }
-    const [modelID, variant] = group.split("#")
+    const { modelID, variant } = splitModelKey(group)
     groups.push({
       key: group,
-      label: by === "model" ? (variant === undefined || variant === "" ? modelID! : `${modelID} ${variant}`) : group,
+      label: by === "model" ? (variant === undefined ? modelID : `${modelID} ${variant}`) : group,
       count: steps.length,
       usage: usageOf(steps),
       wall: latencyStats(wall),
@@ -703,7 +704,7 @@ export type CacheDropRow = {
  * Cache reuse losses with a best-effort reason: a compaction in between, an
  * idle gap long enough to be provider-side expiry, or unknown.
  *
- * Compactions come from the `events` table: one query for the sessions in
+ * Compactions come from the `compactions` table: one query for the sessions in
  * play, never one per loss.
  */
 export function cacheDropsOf(db: Database, rows: readonly PairRow[], options?: { ttlHintMs?: number }): CacheDropRow[] {
@@ -718,25 +719,25 @@ export function cacheDropsOf(db: Database, rows: readonly PairRow[], options?: {
   }
   if (losses.length === 0) return []
 
-  const compactions = new Map<string, number[]>()
+  const times = new Map<string, number[]>()
   const sessionIDs = [...new Set(losses.map((loss) => loss.current.sessionID))]
-  const events = db
+  const timeline = db
     .query(
-      `SELECT session_id, at FROM events
-        WHERE kind = 'compaction' AND at IS NOT NULL AND session_id IN (${sessionIDs.map(() => "?").join(", ")})
+      `SELECT session_id, at FROM compactions
+        WHERE at IS NOT NULL AND session_id IN (${sessionIDs.map(() => "?").join(", ")})
         ORDER BY at`,
     )
     .all(...sessionIDs) as { session_id: string; at: number }[]
-  for (const event of events) {
-    const list = compactions.get(event.session_id)
-    if (list !== undefined) list.push(event.at)
-    else compactions.set(event.session_id, [event.at])
+  for (const row of timeline) {
+    const list = times.get(row.session_id)
+    if (list !== undefined) list.push(row.at)
+    else times.set(row.session_id, [row.at])
   }
 
   return losses
     .map((loss) => {
       const ended = loss.previous.completedAt ?? loss.previous.streamedAt ?? loss.previous.createdAt
-      const compacted = (compactions.get(loss.current.sessionID) ?? []).some((time) => ended !== undefined && time >= ended && time <= loss.current.at)
+      const compacted = (times.get(loss.current.sessionID) ?? []).some((time) => ended !== undefined && time >= ended && time <= loss.current.at)
       const reason: DropReason = compacted ? "compaction" : loss.gapMs !== undefined && loss.gapMs >= ttlHint ? "expired" : "unknown"
       return {
         sessionID: loss.current.sessionID,
@@ -807,6 +808,16 @@ function groupValues(steps: readonly StepRow[]): {
   }
 }
 
+const MODEL_LIST_SEPARATOR = "\u0000"
+
+/** Split `modelKey` back into its model and optional variant. */
+function splitModelKey(key: string): { modelID: string; variant: string | undefined } {
+  const separator = key.indexOf(MODEL_KEY_SEPARATOR)
+  if (separator === -1) return { modelID: key, variant: undefined }
+  const variant = key.slice(separator + 1)
+  return { modelID: key.slice(0, separator), variant: variant === "" ? undefined : variant }
+}
+
 function providerOf(steps: readonly StepRow[], models: string): Omit<ProviderSummary, "provider"> & { provider: string | undefined } {
   const values = groupValues(steps)
   // A long-lived provider can hold a million steps. Spreading that into
@@ -820,7 +831,7 @@ function providerOf(steps: readonly StepRow[], models: string): Omit<ProviderSum
   }
   return {
     provider: steps[0]!.providerID,
-    models: models.split("\u0000"),
+    models: models.split(MODEL_LIST_SEPARATOR),
     share: 0,
     usage: usageOf(steps),
     cache: values.cache,
@@ -834,7 +845,12 @@ function providerOf(steps: readonly StepRow[], models: string): Omit<ProviderSum
 }
 
 const modelNames = (steps: readonly StepRow[]): string =>
-  [...new Set(steps.map((step) => modelKey(step.modelID ?? "(unknown)", step.variant)))].map((key) => modelLabel(key.slice(0, key.indexOf("#")), key.slice(key.indexOf("#") + 1) || undefined)).join("\u0000")
+  [...new Set(steps.map((step) => modelKey(step.modelID ?? "(unknown)", step.variant)))]
+    .map((key) => {
+      const { modelID, variant } = splitModelKey(key)
+      return modelLabel(modelID, variant)
+    })
+    .join(MODEL_LIST_SEPARATOR)
 
 /** One row per provider, over every model it served. */
 export function providerSummaryOf(rows: readonly StepRow[]): ProviderSummary[] {
@@ -851,7 +867,7 @@ export function providerBreakdownOf(rows: readonly StepRow[]): ProviderRow[] {
   const out: ProviderRow[] = []
   for (const [model, modelRows] of groupBy(rows, (step) => modelKey(step.modelID ?? "(unknown)", step.variant))) {
     for (const steps of groupBy(modelRows, (step) => step.providerID ?? "").values()) {
-      const [modelID, variant] = [model.slice(0, model.indexOf("#")), model.slice(model.indexOf("#") + 1)]
+      const { modelID, variant } = splitModelKey(model)
       out.push({
         // One row per model, so its `models` field names that one model — in the
         // same label form the provider summary uses.

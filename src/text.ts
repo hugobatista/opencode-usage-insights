@@ -17,6 +17,9 @@
 /** Longest value kept by default: a title, an id or a path, not a document. */
 export const TEXT_LIMIT = 512
 
+/** Longest title or path kept: a label on a line, not a document. */
+export const LABEL_LIMIT = 4 * TEXT_LIMIT
+
 /**
  * Strip control characters and cap the length. Newlines and tabs go too: a
  * line is one line, and the renderers lay out their own spacing.

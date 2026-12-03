@@ -22,13 +22,13 @@ they call the server's usage RPC.
 Every write is an upsert keyed by message id, which makes recording idempotent:
 replayed events, restarts and re-imports never duplicate rows.
 
-Tables: `sessions`, `prompts`, `steps`, `events`, `usage` and `meta` (the
+Tables: `sessions`, `prompts`, `steps`, `compactions`, `usage` and `meta` (the
 schema version). The `steps` table is the interesting one: `message_id` (primary key),
 `session_id`, provider/model/variant, input/output/reasoning and
 cache-read/cache-write tokens, charged `cost`, list-price `list_cost`,
 `created_at`, `first_token_at`, `streamed_at`, `completed_at`, `finish` and
-`recorded_at`. `events` is only the compaction timeline (session, host event
-ID and time); the cost and tokens of non-step usage live in `usage`.
+`recorded_at`. `compactions` is only the compaction timeline (session, host
+event ID and time); the cost and tokens of non-step usage live in `usage`.
 `list_cost` is nullable on purpose: `NULL` means the step was charged or its
 price was unknown; `0` means the host's model list knows the model is free; a
 positive value is an estimate for a step the host reported as `$0`. Storing zero for a
@@ -273,8 +273,8 @@ The host also publishes `session.usage.recorded` with `source: "compaction"` or
 `source: "title"` for generation that has no assistant step of its own. The
 recorder stores it in the `usage` table (`id` = host event ID, `session_id`,
 `source`, `at`, `cost`, and the token buckets). The primary key makes a
-replayed event a no-op. The compaction timeline is kept in `events` for the
-cache-loss reason, keyed by its own host ID; only the session and time are
+replayed event a no-op. The compaction timeline is kept in `compactions` for
+the cache-loss reason, keyed by its own host ID; only the session and time are
 read, so its payload is not stored.
 
 The host includes this usage in the session's own `cost` and token totals, so
@@ -299,13 +299,13 @@ them with a stable synthetic ID. Title usage was never stored anywhere before
 the upgrade and stays missing; the line keeps showing the host's whole session
 total meanwhile.
 
-### Event idempotency
+### Compaction idempotency
 
-An event with a host ID is stored with `message_id`; a partial unique index
-(`kind, message_id`) turns a replay into `INSERT OR IGNORE`. A migration
+A compaction with a host ID is stored with `message_id`; a partial unique index
+on `message_id` turns a replay into `INSERT OR IGNORE`. A migration
 deduplicates compaction rows an older recorder inserted on every delivery
-before the index is created, so the event count and the usage recovered from
-their payload stay honest.
+before the index is created, so the timeline count and the usage recovered
+from their payload stay honest.
 
 ## OpenCode Go allowance
 

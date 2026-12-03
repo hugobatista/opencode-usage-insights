@@ -262,7 +262,7 @@ describe("the usage RPC server", () => {
 
       const db = openStatsDb(path)
       try {
-        for (const table of ["sessions", "prompts", "events", "steps", "usage"]) {
+        for (const table of ["sessions", "prompts", "compactions", "steps", "usage"]) {
           expect((db.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n).toBe(0)
         }
       } finally {

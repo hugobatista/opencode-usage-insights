@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite"
 import { statSync } from "node:fs"
 import type { PriceRef, PriceTokens } from "../pricing"
-import { TABLES, type TableName } from "./db"
+import { hasTable, TABLES, type TableName } from "./db"
 
 /**
  * Database maintenance: what the file holds, how much of it is worth keeping,
@@ -44,15 +44,6 @@ function size(path: string): number {
   }
 }
 
-/** True when the database carries a table, without throwing on an older file. */
-function hasTable(db: Database, name: string): boolean {
-  try {
-    return db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== null
-  } catch {
-    return false
-  }
-}
-
 export function dbInfo(db: Database, path: string, now = Date.now()): DbInfo {
   const tables: TableSize[] = TABLES.map((table) => ({
     name: table,
@@ -92,7 +83,7 @@ export function dbInfo(db: Database, path: string, now = Date.now()): DbInfo {
 export type PruneResult = {
   steps: number
   prompts: number
-  events: number
+  compactions: number
   /** Compaction/title usage records deleted with the steps they belong to. */
   usage: number
 }
@@ -113,7 +104,7 @@ export type WipeResult = PruneResult & {
  */
 const PRUNE_BATCH = 5_000
 
-function deleteBatched(db: Database, table: "steps" | "prompts" | "events" | "usage", where: string, cutoff: number): number {
+function deleteBatched(db: Database, table: TableName, where: string, cutoff: number): number {
   // Table names and the WHERE clause are constants of this module: no value
   // from outside is ever interpolated into the statement.
   const statement = db.query(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${where} LIMIT ${PRUNE_BATCH})`)
@@ -147,7 +138,7 @@ export function pruneOlderThan(db: Database, cutoff: number): PruneResult {
   return {
     steps: deleteBatched(db, "steps", `${STEP_TIME} < ?`, cutoff),
     prompts: deleteBatched(db, "prompts", "created_at IS NOT NULL AND created_at < ?", cutoff),
-    events: deleteBatched(db, "events", "at IS NOT NULL AND at < ?", cutoff),
+    compactions: deleteBatched(db, "compactions", "at IS NOT NULL AND at < ?", cutoff),
     usage: hasTable(db, "usage") ? deleteBatched(db, "usage", "at IS NOT NULL AND at < ?", cutoff) : 0,
   }
 }
@@ -161,7 +152,7 @@ export function wipeAll(db: Database): WipeResult {
   return {
     steps: deleteAllBatched(db, "steps"),
     prompts: deleteAllBatched(db, "prompts"),
-    events: deleteAllBatched(db, "events"),
+    compactions: deleteAllBatched(db, "compactions"),
     usage: hasTable(db, "usage") ? deleteAllBatched(db, "usage") : 0,
     sessions: hasTable(db, "sessions") ? deleteAllBatched(db, "sessions") : 0,
   }
@@ -202,6 +193,54 @@ export type BackfillResult = {
 /** Rows per write transaction: a long backfill must not hold the recorder up. */
 const BACKFILL_BATCH = 1_000
 
+/** The rows a list-price backfill can price: $0, no estimate, real usage. */
+const UNPRICED_WHERE = `cost = 0 AND list_cost IS NULL
+  AND provider_id IS NOT NULL AND provider_id <> ''
+  AND model_id IS NOT NULL AND model_id <> ''
+  AND input_tokens + output_tokens + reasoning_tokens + cache_read + cache_write > 0`
+
+type BackfillStep = {
+  rowid: number
+  provider_id: string | null
+  model_id: string | null
+  input_tokens: number | null
+  output_tokens: number | null
+  reasoning_tokens: number | null
+  cache_read: number | null
+  cache_write: number | null
+}
+
+function priceStep(step: BackfillStep, price: (ref: PriceRef, tokens: PriceTokens) => number | undefined): number | undefined {
+  const estimate = price(
+    { providerID: step.provider_id ?? undefined, modelID: step.model_id ?? undefined },
+    {
+      input: step.input_tokens ?? 0,
+      output: step.output_tokens ?? 0,
+      reasoning: step.reasoning_tokens ?? 0,
+      cacheRead: step.cache_read ?? 0,
+      cacheWrite: step.cache_write ?? 0,
+    },
+  )
+  return estimate !== undefined && Number.isFinite(estimate) && estimate >= 0 ? estimate : undefined
+}
+
+/** Price one batch inside its own transaction and return how many rows changed. */
+function backfillBatch(
+  db: Database,
+  rows: readonly BackfillStep[],
+  price: (ref: PriceRef, tokens: PriceTokens) => number | undefined,
+  update: (estimate: number, rowid: number) => number,
+): number {
+  let updated = 0
+  db.transaction(() => {
+    for (const row of rows) {
+      const estimate = priceStep(row, price)
+      if (estimate !== undefined && update(estimate, row.rowid) > 0) updated += 1
+    }
+  })()
+  return updated
+}
+
 /**
  * Price historical steps the host recorded at $0. The price is today's catalog,
  * not the one in force when the step ran, so this is explicitly user-triggered.
@@ -212,23 +251,14 @@ export function backfillListCost(
   price: (ref: PriceRef, tokens: PriceTokens) => number | undefined,
 ): BackfillResult {
   if (!hasListCost(db)) return { candidates: 0, updated: 0 }
-  const candidates = (db.query(
-    `SELECT COUNT(*) AS n FROM steps
-      WHERE cost = 0 AND list_cost IS NULL
-        AND provider_id IS NOT NULL AND provider_id <> ''
-        AND model_id IS NOT NULL AND model_id <> ''
-        AND input_tokens + output_tokens + reasoning_tokens + cache_read + cache_write > 0`,
-  ).get() as { n: number }).n
+  const candidates = (db.query(`SELECT COUNT(*) AS n FROM steps WHERE ${UNPRICED_WHERE}`).get() as { n: number }).n
   if (candidates === 0) return { candidates: 0, updated: 0 }
 
   const select = db.query(
     `SELECT rowid, provider_id, model_id,
             input_tokens, output_tokens, reasoning_tokens, cache_read, cache_write
        FROM steps
-      WHERE cost = 0 AND list_cost IS NULL AND rowid > ?
-        AND provider_id IS NOT NULL AND provider_id <> ''
-        AND model_id IS NOT NULL AND model_id <> ''
-        AND input_tokens + output_tokens + reasoning_tokens + cache_read + cache_write > 0
+      WHERE ${UNPRICED_WHERE} AND rowid > ?
       ORDER BY rowid
       LIMIT ?`,
   )
@@ -237,33 +267,9 @@ export function backfillListCost(
   let updated = 0
 
   for (;;) {
-    const rows = select.all(cursor, BACKFILL_BATCH) as Array<{
-      rowid: number
-      provider_id: string | null
-      model_id: string | null
-      input_tokens: number | null
-      output_tokens: number | null
-      reasoning_tokens: number | null
-      cache_read: number | null
-      cache_write: number | null
-    }>
+    const rows = select.all(cursor, BACKFILL_BATCH) as BackfillStep[]
     if (rows.length === 0) break
-    db.transaction(() => {
-      for (const row of rows) {
-        const estimate = price(
-          { providerID: row.provider_id ?? undefined, modelID: row.model_id ?? undefined },
-          {
-            input: row.input_tokens ?? 0,
-            output: row.output_tokens ?? 0,
-            reasoning: row.reasoning_tokens ?? 0,
-            cacheRead: row.cache_read ?? 0,
-            cacheWrite: row.cache_write ?? 0,
-          },
-        )
-        if (estimate === undefined || !Number.isFinite(estimate) || estimate < 0) continue
-        if (update.run(estimate, row.rowid).changes > 0) updated += 1
-      }
-    })()
+    updated += backfillBatch(db, rows, price, (estimate, rowid) => update.run(estimate, rowid).changes)
     cursor = rows[rows.length - 1]!.rowid
     if (rows.length < BACKFILL_BATCH) break
   }

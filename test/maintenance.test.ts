@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test"
 import { mkdtempSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { openStatsDb, recordEvent, recordPrompt, recordStep, recordUsage, upsertSession } from "../src/stats/db"
+import { openStatsDb, recordCompaction, recordPrompt, recordStep, recordUsage, upsertSession } from "../src/stats/db"
 import { backfillListCost, dbInfo, pruneOlderThan, vacuum, wipeAll } from "../src/stats/maintenance"
 
 const DAY = 24 * 60 * 60 * 1000
@@ -21,8 +21,8 @@ function seed(): Database {
   }
   recordPrompt(db, { sessionID: "s1", messageID: "p_old", createdAt: NOW - 150 * DAY })
   recordPrompt(db, { sessionID: "s1", messageID: "p_new", createdAt: NOW - DAY })
-  recordEvent(db, { sessionID: "s1", kind: "compaction", at: NOW - 120 * DAY })
-  recordEvent(db, { sessionID: "s1", kind: "compaction", at: NOW - DAY })
+  recordCompaction(db, { sessionID: "s1", at: NOW - 120 * DAY })
+  recordCompaction(db, { sessionID: "s1", at: NOW - DAY })
   recordUsage(db, { id: "u_old", sessionID: "s1", source: "compaction", at: NOW - 150 * DAY, cost: 0.02 })
   recordUsage(db, { id: "u_new", sessionID: "s1", source: "title", at: NOW - DAY, cost: 0.01 })
   return db
@@ -68,13 +68,13 @@ describe("pruneOlderThan", () => {
   test("removes the steps, prompts and compactions older than the cutoff", () => {
     const db = seed()
     const result = pruneOlderThan(db, NOW - 30 * DAY)
-    expect(result).toEqual({ steps: 2, prompts: 1, events: 1, usage: 1 })
+    expect(result).toEqual({ steps: 2, prompts: 1, compactions: 1, usage: 1 })
     const steps = (db.query("SELECT message_id FROM steps").all() as { message_id: string }[]).map((row) => row.message_id)
     expect(steps).toEqual(["recent"])
     const prompts = (db.query("SELECT message_id FROM prompts").all() as { message_id: string }[]).map((row) => row.message_id)
     expect(prompts).toEqual(["p_new"])
-    const events = (db.query("SELECT at FROM events").all() as { at: number }[]).map((row) => row.at)
-    expect(events).toEqual([NOW - DAY])
+    const compactions = (db.query("SELECT at FROM compactions").all() as { at: number }[]).map((row) => row.at)
+    expect(compactions).toEqual([NOW - DAY])
     const usage = (db.query("SELECT id FROM usage").all() as { id: string }[]).map((row) => row.id)
     expect(usage).toEqual(["u_new"])
     db.close()
@@ -92,7 +92,7 @@ describe("pruneOlderThan", () => {
     expect(result.steps).toBe(5_200)
     expect(db.query("SELECT message_id FROM steps").all()).toEqual([{ message_id: "kept" }])
     // A second pass finds nothing: the loop stops on an empty batch.
-    expect(pruneOlderThan(db, NOW - 30 * DAY)).toEqual({ steps: 0, prompts: 0, events: 0, usage: 0 })
+    expect(pruneOlderThan(db, NOW - 30 * DAY)).toEqual({ steps: 0, prompts: 0, compactions: 0, usage: 0 })
     db.close()
   })
 
@@ -106,7 +106,7 @@ describe("pruneOlderThan", () => {
 
   test("is a no-op when nothing is older than the cutoff", () => {
     const db = seed()
-    expect(pruneOlderThan(db, NOW - 400 * DAY)).toEqual({ steps: 0, prompts: 0, events: 0, usage: 0 })
+    expect(pruneOlderThan(db, NOW - 400 * DAY)).toEqual({ steps: 0, prompts: 0, compactions: 0, usage: 0 })
     db.close()
   })
 })
@@ -114,8 +114,8 @@ describe("pruneOlderThan", () => {
 describe("wipeAll", () => {
   test("deletes every recorded row, including the sessions, and keeps the schema", () => {
     const db = seed()
-    expect(wipeAll(db)).toEqual({ steps: 3, prompts: 2, events: 2, usage: 2, sessions: 1 })
-    for (const table of ["sessions", "prompts", "events", "steps", "usage"] as const) {
+    expect(wipeAll(db)).toEqual({ steps: 3, prompts: 2, compactions: 2, usage: 2, sessions: 1 })
+    for (const table of ["sessions", "prompts", "compactions", "steps", "usage"] as const) {
       expect((db.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n).toBe(0)
     }
     // The file still carries its schema, so the next recorded event opens and
@@ -130,7 +130,7 @@ describe("wipeAll", () => {
     for (let index = 0; index < 5_200; index += 1) {
       recordStep(db, { messageID: `bulk_${index}`, sessionID: "s1", input: 1, createdAt: NOW, recordedAt: NOW })
     }
-    expect(wipeAll(db)).toEqual({ steps: 5_200, prompts: 0, events: 0, usage: 0, sessions: 1 })
+    expect(wipeAll(db)).toEqual({ steps: 5_200, prompts: 0, compactions: 0, usage: 0, sessions: 1 })
     expect(db.query("SELECT COUNT(*) AS n FROM steps").get()).toEqual({ n: 0 })
     expect(db.query("SELECT COUNT(*) AS n FROM sessions").get()).toEqual({ n: 0 })
     db.close()
@@ -139,7 +139,7 @@ describe("wipeAll", () => {
   test("degrades when an older database has no usage table", () => {
     const db = seed()
     db.exec("DROP TABLE usage")
-    expect(wipeAll(db)).toEqual({ steps: 3, prompts: 2, events: 2, usage: 0, sessions: 1 })
+    expect(wipeAll(db)).toEqual({ steps: 3, prompts: 2, compactions: 2, usage: 0, sessions: 1 })
     expect((db.query("SELECT COUNT(*) AS n FROM steps").get() as { n: number }).n).toBe(0)
     db.close()
   })

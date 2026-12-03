@@ -8,9 +8,6 @@ import { cacheDrop, stepGap, tokensPerSecond, type AssistantMessage } from "../c
  * need window functions or custom SQLite builds are computed in JS.
  */
 
-/** Event kind written by the recorder when a compaction completes. */
-export const COMPACTION_KIND = "compaction"
-
 /**
  * Idle gap above which a cache reuse loss is attributed to provider-side
  * expiry rather than to a mid-session event. Heuristic: the empirical TTL
@@ -209,11 +206,12 @@ export const STEP_TIME = "COALESCE(created_at, recorded_at)"
  * is a different model to the provider, so a variant never shares a row with
  * its family. The JS twin is `modelKey` below; both have to agree.
  */
-export const MODEL_KEY_SQL = "COALESCE(model_id, '(unknown)') || '#' || COALESCE(variant, '')"
+export const MODEL_KEY_SEPARATOR = "#"
+export const MODEL_KEY_SQL = `COALESCE(model_id, '(unknown)') || '${MODEL_KEY_SEPARATOR}' || COALESCE(variant, '')`
 
 /** `modelKey(modelID, variant)`: the family, with the variant as a suffix. */
 export function modelKey(modelID: string, variant: string | undefined): string {
-  return `${modelID}#${variant ?? ""}`
+  return `${modelID}${MODEL_KEY_SEPARATOR}${variant ?? ""}`
 }
 
 /** Human label of a model key or a model id and variant. */
@@ -496,31 +494,6 @@ export function timeline(db: Database, range: Range | undefined, bucketMs: numbe
     )
     .all(bucketMs, bucketMs, ...filter.params) as (UsageRow & { bucket: number })[]
   return rows.map((row) => ({ at: row.bucket, ...usageFrom(row) }))
-}
-
-export type DropReason = "compaction" | "expired" | "unknown"
-
-export type CacheDropRow = {
-  sessionID: string
-  messageID: string
-  providerID: string | undefined
-  modelID: string | undefined
-  variant: string | undefined
-  at: number
-  tokens: number
-  gapMs: number | undefined
-  prevCached: number
-  reason: DropReason
-}
-
-export type TtlEvidenceRow = {
-  providerID: string
-  modelID: string
-  samples: number
-  /** Largest idle gap that still hit the cache. */
-  maxHitGapMs: number | undefined
-  /** Smallest idle gap after which reuse was lost. */
-  minDropGapMs: number | undefined
 }
 
 export type LatencyStats = {

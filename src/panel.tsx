@@ -266,7 +266,7 @@ export function Panel(props: {
     try {
       const result = await api().prune({ days, confirm: true })
       props.ctx.ui.toast.show({
-        message: `pruned ${result.steps} steps · ${result.prompts} prompts · ${result.events} compactions · ${result.usage} other usage`,
+        message: `pruned ${result.steps} steps · ${result.prompts} prompts · ${result.compactions} compactions · ${result.usage} other usage`,
         variant: "success",
       })
     } catch (cause) {
@@ -301,7 +301,7 @@ export function Panel(props: {
     try {
       const result = await api().wipe({ confirm: true })
       props.ctx.ui.toast.show({
-        message: `wiped ${result.steps} steps · ${result.prompts} prompts · ${result.events} compactions · ${result.usage} other usage · ${result.sessions} sessions`,
+        message: `wiped ${result.steps} steps · ${result.prompts} prompts · ${result.compactions} compactions · ${result.usage} other usage · ${result.sessions} sessions`,
         variant: "success",
       })
     } catch (cause) {
