@@ -36,17 +36,6 @@ window connected to the server. Manual config and local checkout are in
 - **Private by design.** SQLite on your server, no prompts or responses stored,
   no third-party requests. TUI and Desktop, local or remote.
 
-## The line
-
-```text
-14:32:07 · Δ 3m12s · opencode-go/deepseek-v4.1-flash max · in 85.4k (1.62M), cached 1.53M, out 3.7k, cost $0.21 · sess in 2.1M (14.5M), cached 12.4M, out 88k, cost $1.90 · ⚠ cache expired (−11.7k)
-```
-
-Time, the gap since the previous prompt, the provider and model, the turn's
-tokens and cost, the session totals, and a warning when the cache or provider
-changed. A cost of `$0` is left out, so a free model reads as free. `≈` marks a
-list-price estimate, never a charge. [Every segment →](docs/tui.md#the-line)
-
 ## See it in action
 
 ![Annotated Turns insights: Go forecast and renewal, request TPS/TTFT/spend and one line per turn](docs/images/desktop-turns-go-annotated.png)
@@ -59,6 +48,17 @@ per turn with tokens, cache hit, TPS, TTFT and cost.*
 *The TUI overview: cost, cache and rates at a glance.*
 
 [More screenshots →](docs/demo.md)
+
+## The line
+
+```text
+14:32:07 · Δ 3m12s · opencode-go/deepseek-v4.1-flash max · in 85.4k (1.62M), cached 1.53M, out 3.7k, cost $0.21 · sess in 2.1M (14.5M), cached 12.4M, out 88k, cost $1.90 · ⚠ cache expired (−11.7k)
+```
+
+Time, the gap since the previous prompt, the provider and model, the turn's
+tokens and cost, the session totals, and a warning when the cache or provider
+changed. A cost of `$0` is left out, so a free model reads as free. `≈` marks a
+list-price estimate, never a charge. [Every segment →](docs/tui.md#the-line)
 
 ## Settings
 
