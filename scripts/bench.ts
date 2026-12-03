@@ -126,7 +126,6 @@ function build(db: Database, steps: number, sessionCount: number): void {
       directory: `/home/dev/project-${session % 40}`,
       title: `Bench session ${session}`,
       startedAt,
-      updatedAt: startedAt,
     })
     const turns = Math.max(1, Math.round(stepsPerSession / 6))
     const perTurn = Math.ceil(stepsPerSession / turns)

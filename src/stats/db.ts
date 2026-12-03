@@ -20,7 +20,7 @@ import { isToken, sanitizeLabel, TEXT_LIMIT } from "../text"
  *   that gives up quickly instead of holding the recorder up.
  */
 
-export const SCHEMA_VERSION = 12
+export const SCHEMA_VERSION = 13
 
 /** Longest title or path kept: a label on a line, not a document. */
 const LABEL_LIMIT = 4 * TEXT_LIMIT
@@ -36,8 +36,7 @@ CREATE TABLE IF NOT EXISTS sessions (
   parent_id TEXT,
   directory TEXT,
   title TEXT,
-  started_at INTEGER,
-  updated_at INTEGER
+  started_at INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS prompts (
@@ -51,7 +50,6 @@ CREATE INDEX IF NOT EXISTS prompts_created ON prompts(created_at);
 CREATE TABLE IF NOT EXISTS steps (
   message_id TEXT PRIMARY KEY,
   session_id TEXT NOT NULL,
-  parent_id TEXT,
   provider_id TEXT,
   model_id TEXT,
   variant TEXT,
@@ -79,13 +77,15 @@ CREATE INDEX IF NOT EXISTS steps_completed ON steps(completed_at);
 CREATE INDEX IF NOT EXISTS steps_at ON steps(COALESCE(created_at, recorded_at));
 CREATE INDEX IF NOT EXISTS steps_session_at ON steps(session_id, COALESCE(created_at, recorded_at));
 
+-- The compaction timeline: when a compaction ended, by host event ID. The
+-- cost and tokens live in the usage table; the payload that used to be copied
+-- here was never read.
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   session_id TEXT NOT NULL,
   kind TEXT NOT NULL,
   message_id TEXT,
-  at INTEGER,
-  data TEXT
+  at INTEGER
 );
 CREATE INDEX IF NOT EXISTS events_session ON events(session_id, at);
 CREATE INDEX IF NOT EXISTS events_kind ON events(kind, at);
@@ -119,7 +119,6 @@ export type TableName = (typeof TABLES)[number]
 export type StepRecord = {
   messageID: string
   sessionID: string
-  parentID?: string | undefined
   /** The provider the model ran through, as OpenCode configured it (`opencode-go`). */
   providerID?: string | undefined
   modelID?: string | undefined
@@ -157,7 +156,6 @@ export type EventRecord = {
   kind: string
   messageID?: string | undefined
   at?: number | undefined
-  data?: unknown
 }
 
 /**
@@ -184,17 +182,6 @@ export type SessionRecord = {
   directory?: string | undefined
   title?: string | undefined
   startedAt?: number | undefined
-  updatedAt?: number | undefined
-}
-
-function jsonText(value: unknown): string | null {
-  if (value === undefined || value === null) return null
-  if (typeof value === "string") return value
-  try {
-    return JSON.stringify(value)
-  } catch {
-    return null
-  }
 }
 
 /**
@@ -226,8 +213,15 @@ function timestamp(value: unknown): number | null {
  * response header (`x-opencode-endpoint-id`) stopped naming one: the identity a
  * step is grouped by is the provider the model ran through, and the endpoint a
  * gateway happened to route to is no longer observable at all.
+ *
+ * `steps.parent_id` was never filled by the recorder, and the session's parent
+ * relationship is the one the views read. `sessions.updated_at` was written on
+ * every rename and move but never read.
  */
-const REMOVED_COLUMNS = ["provider_state", "upstream", "upstream_source", "upstream_model", "tps", "router"] as const
+const REMOVED_COLUMNS = {
+  steps: ["provider_state", "upstream", "upstream_source", "upstream_model", "tps", "router", "parent_id"],
+  sessions: ["updated_at"],
+} as const
 const REMOVED_EVENT_KINDS = ["execution", "step-failed", "model-selected", "usage-recorded"] as const
 
 function dropUnused(db: Database): void {
@@ -244,9 +238,13 @@ function dropUnused(db: Database): void {
   if (indexes.has("steps_upstream")) db.exec("DROP INDEX steps_upstream")
   if (indexes.has("steps_router")) db.exec("DROP INDEX steps_router")
 
-  const columns = new Set((db.query("PRAGMA table_info(steps)").all() as { name: string }[]).map((column) => column.name))
-  for (const name of REMOVED_COLUMNS) {
-    if (columns.has(name)) db.exec(`ALTER TABLE steps DROP COLUMN ${name}`)
+  for (const [table, names] of Object.entries(REMOVED_COLUMNS)) {
+    const columns = new Set(
+      (db.query(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((column) => column.name),
+    )
+    for (const name of names) {
+      if (columns.has(name)) db.exec(`ALTER TABLE ${table} DROP COLUMN ${name}`)
+    }
   }
 
   if (tables.has("events")) {
@@ -271,21 +269,31 @@ function addMissing(db: Database): void {
   }
 }
 
+/** Columns of the events table, or undefined when the table does not exist. */
+function eventColumns(db: Database): Set<string> | undefined {
+  const table = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'events'").get()
+  if (table === null) return undefined
+  return new Set((db.query("PRAGMA table_info(events)").all() as { name: string }[]).map((column) => column.name))
+}
+
 /**
  * Older recorders inserted a compaction event on every delivery, and the host
  * replays events on reconnect: the same compaction can be stored several times.
  * Keep one row per exact duplicate before the unique key is installed, so the
- * event count and any future cost aggregation stay honest.
+ * event count and any future cost aggregation stay honest. Once the payload has
+ * been dropped there is nothing left to tell two rows apart but the session and
+ * the time.
  */
 function dedupeEvents(db: Database): void {
-  const table = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'events'").get()
-  if (table === null) return
+  const columns = eventColumns(db)
+  if (columns === undefined) return
+  const legacyGroup = columns.has("data") ? "session_id, at, data" : "session_id, at"
   db.exec(`DELETE FROM events
             WHERE kind = 'compaction' AND message_id IS NULL
               AND rowid NOT IN (
                 SELECT MIN(rowid) FROM events
                  WHERE kind = 'compaction' AND message_id IS NULL
-                 GROUP BY session_id, at, data
+                 GROUP BY ${legacyGroup}
               )`)
   db.exec(`DELETE FROM events
             WHERE message_id IS NOT NULL
@@ -319,6 +327,7 @@ function backfillCompactionUsage(db: Database): void {
     (db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((row) => row.name),
   )
   if (!tables.has("events") || !tables.has("usage")) return
+  if (eventColumns(db)?.has("data") !== true) return
   db.exec(`INSERT OR IGNORE INTO usage (
              id, session_id, source, at, cost,
              input_tokens, output_tokens, reasoning_tokens, cache_read, cache_write
@@ -336,10 +345,19 @@ function backfillCompactionUsage(db: Database): void {
 }
 
 /**
+ * The event payload was write-only: cost and tokens already live in `usage`.
+ * Drop it only after the recovery above has read everything it needs.
+ */
+function dropEventPayload(db: Database): void {
+  if (eventColumns(db)?.has("data") !== true) return
+  db.exec("ALTER TABLE events DROP COLUMN data")
+}
+
+/**
  * Bring an existing file up to date: drop what no view reads, add what a newer
- * recorder writes, repair the event log a replayed write duplicated, and
- * recover the compaction usage older versions left in the event payload. Every
- * step is idempotent.
+ * recorder writes, repair the event log a replayed write duplicated, recover
+ * the compaction usage older versions left in the event payload, and finally
+ * drop that payload. Every step is idempotent.
  */
 function migrate(db: Database): void {
   dropUnused(db)
@@ -347,6 +365,7 @@ function migrate(db: Database): void {
   dedupeEvents(db)
   backfillCompactionUsage(db)
   addEventKey(db)
+  dropEventPayload(db)
 }
 
 /**
@@ -454,17 +473,16 @@ export function recordStep(db: Database, record: StepRecord): void {
       : null
   db.query(
     `INSERT INTO steps (
-       message_id, session_id, parent_id, provider_id, model_id, variant,
+       message_id, session_id, provider_id, model_id, variant,
        input_tokens, output_tokens, reasoning_tokens, cache_read, cache_write, cost, list_cost,
        created_at, first_token_at, streamed_at, completed_at, finish, recorded_at
      ) VALUES (
-       $messageID, $sessionID, $parentID, $providerID, $modelID, $variant,
+       $messageID, $sessionID, $providerID, $modelID, $variant,
        $input, $output, $reasoning, $cacheRead, $cacheWrite, $cost, $listCost,
        $createdAt, $firstTokenAt, $streamedAt, $completedAt, $finish, $recordedAt
      )
      ON CONFLICT(message_id) DO UPDATE SET
        session_id = excluded.session_id,
-       parent_id = COALESCE(excluded.parent_id, steps.parent_id),
        provider_id = COALESCE(excluded.provider_id, steps.provider_id),
        model_id = COALESCE(excluded.model_id, steps.model_id),
        variant = COALESCE(excluded.variant, steps.variant),
@@ -486,7 +504,6 @@ export function recordStep(db: Database, record: StepRecord): void {
   ).run({
     $messageID: record.messageID,
     $sessionID: record.sessionID,
-    $parentID: record.parentID ?? null,
     $providerID: record.providerID !== undefined && isToken(record.providerID) ? record.providerID : null,
     $modelID: record.modelID ?? null,
     $variant: record.variant ?? null,
@@ -548,27 +565,25 @@ export function recordPrompt(db: Database, record: PromptRecord): void {
 
 export function recordEvent(db: Database, record: EventRecord): void {
   db.query(
-    `INSERT OR IGNORE INTO events (session_id, kind, message_id, at, data)
-     VALUES ($sessionID, $kind, $messageID, $at, $data)`,
+    `INSERT OR IGNORE INTO events (session_id, kind, message_id, at)
+     VALUES ($sessionID, $kind, $messageID, $at)`,
   ).run({
     $sessionID: record.sessionID,
     $kind: sanitizeLabel(record.kind, 64),
     $messageID: record.messageID ?? null,
     $at: timestamp(record.at) ?? Date.now(),
-    $data: jsonText(record.data),
   })
 }
 
 export function upsertSession(db: Database, record: SessionRecord): void {
   db.query(
-    `INSERT INTO sessions (session_id, parent_id, directory, title, started_at, updated_at)
-     VALUES ($sessionID, $parentID, $directory, $title, $startedAt, $updatedAt)
+    `INSERT INTO sessions (session_id, parent_id, directory, title, started_at)
+     VALUES ($sessionID, $parentID, $directory, $title, $startedAt)
      ON CONFLICT(session_id) DO UPDATE SET
        parent_id = COALESCE(excluded.parent_id, sessions.parent_id),
        directory = COALESCE(excluded.directory, sessions.directory),
        title = COALESCE(excluded.title, sessions.title),
-       started_at = COALESCE(sessions.started_at, excluded.started_at),
-       updated_at = COALESCE(excluded.updated_at, sessions.updated_at)`,
+       started_at = COALESCE(sessions.started_at, excluded.started_at)`,
   ).run({
     $sessionID: record.sessionID,
     $parentID: record.parentID ?? null,
@@ -577,7 +592,6 @@ export function upsertSession(db: Database, record: SessionRecord): void {
     $directory: record.directory === undefined ? null : sanitizeLabel(record.directory, LABEL_LIMIT),
     $title: record.title === undefined ? null : sanitizeLabel(record.title, LABEL_LIMIT),
     $startedAt: timestamp(record.startedAt),
-    $updatedAt: timestamp(record.updatedAt),
   })
 }
 
@@ -625,12 +639,76 @@ function importValue(value: unknown, column: ImportColumn): string | number | nu
   return sanitizeLabel(String(value), LABEL_LIMIT)
 }
 
+/** Key a non-step usage row by session and time, for import deduplication. */
+function usageKey(sessionID: unknown, at: unknown): string | undefined {
+  if (typeof sessionID !== "string" || sessionID === "") return undefined
+  const time = typeof at === "number" ? at : Number(at)
+  return Number.isFinite(time) ? `${sessionID}\u0000${time}` : undefined
+}
+
+type LegacyCompactionUsage = {
+  sessionID: string
+  at: number
+  cost: number
+  input: number
+  output: number
+  reasoning: number
+  cacheRead: number
+  cacheWrite: number
+}
+
+/**
+ * Older exports carried the compaction cost and tokens in `events.data`; the
+ * schema no longer has that column. Recover the same fields the old migration
+ * read, so a backup made by an older version still imports its totals.
+ */
+function legacyCompactionUsage(row: Record<string, unknown>): LegacyCompactionUsage | undefined {
+  if (row.kind !== "compaction") return undefined
+  if (row.message_id !== undefined && row.message_id !== null && row.message_id !== "") return undefined
+  if (typeof row.session_id !== "string" || row.session_id === "") return undefined
+  const at = typeof row.at === "number" ? row.at : Number(row.at)
+  if (!Number.isFinite(at)) return undefined
+  let payload = row.data
+  if (typeof payload === "string") {
+    try {
+      payload = JSON.parse(payload)
+    } catch {
+      return undefined
+    }
+  }
+  if (typeof payload !== "object" || payload === null) return undefined
+  const record = payload as Record<string, unknown>
+  const tokens =
+    typeof record.tokens === "object" && record.tokens !== null ? (record.tokens as Record<string, unknown>) : {}
+  const cache =
+    typeof tokens.cache === "object" && tokens.cache !== null ? (tokens.cache as Record<string, unknown>) : {}
+  const number = (value: unknown): number => {
+    const parsed = typeof value === "number" ? value : Number(value)
+    return Number.isFinite(parsed) ? Math.max(0, parsed) : 0
+  }
+  return {
+    sessionID: row.session_id,
+    at,
+    cost: number(record.cost),
+    input: Math.floor(number(tokens.input)),
+    output: Math.floor(number(tokens.output)),
+    reasoning: Math.floor(number(tokens.reasoning)),
+    cacheRead: Math.floor(number(cache.read)),
+    cacheWrite: Math.floor(number(cache.write)),
+  }
+}
+
 /**
  * Load an `exportNdjson` dump back in. Rows are inserted with `OR IGNORE`, so
  * importing the same dump twice is harmless. Unknown tables and rows that are
  * not objects are rejected; a row that cannot fill a required column is
  * skipped rather than aborting the rest of the import. A column the row does
  * not carry is left to its default, the same way a hand-written insert is.
+ *
+ * Dumps written before the event payload was dropped still carry the
+ * compaction cost and tokens there: a legacy event that imports successfully
+ * gets the equivalent `usage` row, unless the dump or the database already has
+ * one for the same session and time.
  */
 export function importNdjson(db: Database, text: string): number {
   const columns = new Map<TableName, ImportColumn[]>()
@@ -654,8 +732,42 @@ export function importNdjson(db: Database, text: string): number {
     )
   }
 
+  // Non-step usage already present, either in the target database or later in
+  // the dump. One key per session and time is enough to stop a legacy event
+  // from adding a second copy.
+  const usageKeys = new Set<string>()
+  const hasUsage = db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'usage'").get() !== null
+  if (hasUsage) {
+    for (const row of db.query("SELECT session_id, at FROM usage WHERE at IS NOT NULL").all() as {
+      session_id: string
+      at: number
+    }[]) {
+      const key = usageKey(row.session_id, row.at)
+      if (key !== undefined) usageKeys.add(key)
+    }
+  }
+  const lines = text.split("\n")
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    let parsed: { table?: string; row?: Record<string, unknown> }
+    try {
+      parsed = JSON.parse(trimmed) as { table?: string; row?: Record<string, unknown> }
+    } catch {
+      continue
+    }
+    if (parsed.table !== "usage" || parsed.row === undefined) continue
+    const id = parsed.row.id
+    const source = parsed.row.source
+    // Only a row the import can actually insert may suppress the recovery.
+    if ((typeof id !== "string" && typeof id !== "number") || id === "") continue
+    if (typeof source !== "string" || source === "") continue
+    const key = usageKey(parsed.row.session_id, parsed.row.at)
+    if (key !== undefined) usageKeys.add(key)
+  }
+
   let imported = 0
-  for (const line of text.split("\n")) {
+  for (const line of lines) {
     const trimmed = line.trim()
     if (!trimmed) continue
     let parsed: { table?: string; row?: Record<string, unknown> }
@@ -709,8 +821,34 @@ export function importNdjson(db: Database, text: string): number {
       }
     }
     const placeholders = names.map(() => "?").join(", ")
-    db.query(`INSERT OR IGNORE INTO ${table} (${names.join(", ")}) VALUES (${placeholders})`).run(...values)
+    const result = db.query(`INSERT OR IGNORE INTO ${table} (${names.join(", ")}) VALUES (${placeholders})`).run(...values)
     imported += 1
+    if (!hasUsage || table !== "events" || result.changes === 0) continue
+    const legacy = legacyCompactionUsage(row)
+    if (legacy === undefined) continue
+    const key = usageKey(legacy.sessionID, legacy.at)
+    if (key === undefined || usageKeys.has(key)) continue
+    const source = typeof row.id === "string" || typeof row.id === "number" ? String(row.id) : `${legacy.sessionID}:${legacy.at}`
+    db.query(
+      `INSERT OR IGNORE INTO usage (
+         id, session_id, source, at, cost,
+         input_tokens, output_tokens, reasoning_tokens, cache_read, cache_write
+       ) VALUES (
+         $id, $sessionID, 'compaction', $at, $cost,
+         $input, $output, $reasoning, $cacheRead, $cacheWrite
+       )`,
+    ).run({
+      $id: `compaction:import:${source}`,
+      $sessionID: legacy.sessionID,
+      $at: legacy.at,
+      $cost: legacy.cost,
+      $input: legacy.input,
+      $output: legacy.output,
+      $reasoning: legacy.reasoning,
+      $cacheRead: legacy.cacheRead,
+      $cacheWrite: legacy.cacheWrite,
+    })
+    usageKeys.add(key)
   }
   return imported
 }

@@ -24,10 +24,11 @@ replayed events, restarts and re-imports never duplicate rows.
 
 Tables: `sessions`, `prompts`, `steps`, `events`, `usage` and `meta` (the
 schema version). The `steps` table is the interesting one: `message_id` (primary key),
-`session_id`, `parent_id`, provider/model/variant, input/output/reasoning and
+`session_id`, provider/model/variant, input/output/reasoning and
 cache-read/cache-write tokens, charged `cost`, list-price `list_cost`,
 `created_at`, `first_token_at`, `streamed_at`, `completed_at`, `finish` and
-`recorded_at`.
+`recorded_at`. `events` is only the compaction timeline (session, host event
+ID and time); the cost and tokens of non-step usage live in `usage`.
 `list_cost` is nullable on purpose: `NULL` means the step was charged or its
 price was unknown; `0` means the host's model list knows the model is free; a
 positive value is an estimate for a step the host reported as `$0`. Storing zero for a
@@ -272,8 +273,9 @@ The host also publishes `session.usage.recorded` with `source: "compaction"` or
 `source: "title"` for generation that has no assistant step of its own. The
 recorder stores it in the `usage` table (`id` = host event ID, `session_id`,
 `source`, `at`, `cost`, and the token buckets). The primary key makes a
-replayed event a no-op; the compaction event itself is stored in `events` for
-the cache-loss reason and keyed by its own host ID.
+replayed event a no-op. The compaction timeline is kept in `events` for the
+cache-loss reason, keyed by its own host ID; only the session and time are
+read, so its payload is not stored.
 
 The host includes this usage in the session's own `cost` and token totals, so
 the views that claim to describe a whole selection include its cost: the
@@ -302,8 +304,8 @@ total meanwhile.
 An event with a host ID is stored with `message_id`; a partial unique index
 (`kind, message_id`) turns a replay into `INSERT OR IGNORE`. A migration
 deduplicates compaction rows an older recorder inserted on every delivery
-before the index is created, so the event count and any cost read from the
-table stay honest.
+before the index is created, so the event count and the usage recovered from
+their payload stay honest.
 
 ## OpenCode Go allowance
 
@@ -374,9 +376,10 @@ that read.
 
 **What is stored.** Per step: timings, token counts, charged cost and the
 list-price estimate when the host reported `$0`, the provider/model/variant it
-ran as, the finish reason, the session and parent ids, and the session's title
-and working directory as the host reports them. Per compaction or title
-generation: the host event ID, its source, time, cost and token counts. Prompt
+ran as, the finish reason, the session id and the parent session id, and the
+session's title and working directory as the host reports them. Per compaction
+or title generation: the host event ID, its source, time, cost and token
+counts. Prompt
 text and generated text are never stored, including for those records.
 **Prompts and responses are not stored**: the recorder reads event payloads for
 numbers and identifiers and keeps nothing else — no message text, no tool

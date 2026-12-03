@@ -37,7 +37,6 @@ describe("recorder sessions", () => {
       directory: "/tmp/other",
       title: "Renamed",
       started_at: 100,
-      updated_at: 300,
     })
   })
 
@@ -78,7 +77,6 @@ describe("recorder steps", () => {
     expect(stepRow(db)).toEqual({
       message_id: "a1",
       session_id: "s1",
-      parent_id: null,
       provider_id: "opencode",
       model_id: "m1",
       variant: "max",
@@ -357,6 +355,8 @@ describe("recorder non-step usage", () => {
     recorder.handleEvent(event)
     recorder.handleEvent(event)
     expect(db.query("SELECT kind, message_id FROM events").all()).toEqual([{ kind: "compaction", message_id: "c1" }])
+    const columns = (db.query("PRAGMA table_info(events)").all() as { name: string }[]).map((column) => column.name)
+    expect(columns).not.toContain("data")
     db.close()
   })
 })

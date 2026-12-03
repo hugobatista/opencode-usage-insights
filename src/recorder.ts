@@ -236,7 +236,6 @@ export function createRecorder(db: Database, options?: RecorderOptions): Recorde
             directory: data.location?.directory,
             title: data.title,
             startedAt: at,
-            updatedAt: at,
           }),
         )
         if (data.model !== undefined) remember(lastModel, sessionID, data.model, MAX_TRACKED_SESSIONS)
@@ -250,12 +249,12 @@ export function createRecorder(db: Database, options?: RecorderOptions): Recorde
       }
       case "session.renamed": {
         if (sessionID === undefined) return
-        write(() => upsertSession(db, { sessionID, title: data.title, updatedAt: at }))
+        write(() => upsertSession(db, { sessionID, title: data.title }))
         return
       }
       case "session.moved": {
         if (sessionID === undefined) return
-        write(() => upsertSession(db, { sessionID, directory: data.location?.directory, updatedAt: at }))
+        write(() => upsertSession(db, { sessionID, directory: data.location?.directory }))
         return
       }
       case "session.inbox.enqueued": {
@@ -349,13 +348,7 @@ export function createRecorder(db: Database, options?: RecorderOptions): Recorde
         const messageID =
           typeof event.id === "string" && event.id !== "" ? event.id : `compaction:${sessionID}:${at}`
         write(() =>
-          recordEvent(db, {
-            sessionID,
-            kind: COMPACTION_KIND,
-            messageID,
-            at,
-            data: { reason: data.reason, model: data.model, tokens: data.tokens, cost: data.cost },
-          }),
+          recordEvent(db, { sessionID, kind: COMPACTION_KIND, messageID, at }),
         )
         return
       }

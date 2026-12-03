@@ -65,14 +65,14 @@ const s1Steps: StepRecord[] = [
 ]
 
 const s2Steps: StepRecord[] = [
-  { messageID: "b1", sessionID: "s2", parentID: "s1", providerID: "github-copilot", modelID: "m2", createdAt: 1_500_000, streamedAt: 1_500_300, completedAt: 1_505_000, cacheRead: 20_000, input: 100, output: 50, cost: 0.001 },
-  { messageID: "b2", sessionID: "s2", parentID: "s1", providerID: "github-copilot", modelID: "m2", createdAt: 1_506_000, streamedAt: 1_506_200, completedAt: 1_507_000, cacheRead: 19_500, input: 200, output: 100, cost: 0.002 },
-  { messageID: "b3", sessionID: "s2", parentID: "s1", providerID: "github-copilot", modelID: "m2", createdAt: 1_509_000, streamedAt: 1_509_300, completedAt: 1_510_000, cacheRead: 25_000, input: 50, output: 20, cost: 0.0005 },
+  { messageID: "b1", sessionID: "s2", providerID: "github-copilot", modelID: "m2", createdAt: 1_500_000, streamedAt: 1_500_300, completedAt: 1_505_000, cacheRead: 20_000, input: 100, output: 50, cost: 0.001 },
+  { messageID: "b2", sessionID: "s2", providerID: "github-copilot", modelID: "m2", createdAt: 1_506_000, streamedAt: 1_506_200, completedAt: 1_507_000, cacheRead: 19_500, input: 200, output: 100, cost: 0.002 },
+  { messageID: "b3", sessionID: "s2", providerID: "github-copilot", modelID: "m2", createdAt: 1_509_000, streamedAt: 1_509_300, completedAt: 1_510_000, cacheRead: 25_000, input: 50, output: 20, cost: 0.0005 },
 ]
 
 function seed(): Database {
   const db = freshDb()
-  upsertSession(db, { sessionID: "s1", title: "Session one", directory: "/tmp/s1", startedAt: 900_000, updatedAt: 2_610_000 })
+  upsertSession(db, { sessionID: "s1", title: "Session one", directory: "/tmp/s1", startedAt: 900_000 })
   upsertSession(db, { sessionID: "s2", parentID: "s1", directory: "/tmp/s1" })
   const prompts: [string, string, number][] = [
     ["s1", "p1", 900_000],
@@ -83,7 +83,7 @@ function seed(): Database {
   ]
   for (const [sessionID, messageID, createdAt] of prompts) recordPrompt(db, { sessionID, messageID, createdAt })
   for (const step of [...s1Steps, ...s2Steps]) recordStep(db, step)
-  recordEvent(db, { sessionID: "s1", kind: "compaction", at: 2_500_000, data: { reason: "auto" } })
+  recordEvent(db, { sessionID: "s1", kind: "compaction", at: 2_500_000 })
   return db
 }
 
@@ -115,9 +115,11 @@ describe("stats db", () => {
   test("drops the columns and tables no view reads", () => {
     const db = freshDb()
     const columns = (db.query("PRAGMA table_info(steps)").all() as { name: string }[]).map((column) => column.name)
-    for (const gone of ["provider_state", "upstream", "upstream_source", "upstream_model", "tps", "router"]) {
+    for (const gone of ["provider_state", "upstream", "upstream_source", "upstream_model", "tps", "router", "parent_id"]) {
       expect(columns).not.toContain(gone)
     }
+    const sessionColumns = (db.query("PRAGMA table_info(sessions)").all() as { name: string }[]).map((column) => column.name)
+    expect(sessionColumns).not.toContain("updated_at")
     const tables = (db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((row) => row.name)
     expect(tables).not.toContain("http_responses")
     db.close()
@@ -135,9 +137,9 @@ describe("stats db", () => {
   test("upsertSession keeps existing values when new ones are missing", () => {
     const db = freshDb()
     upsertSession(db, { sessionID: "s1", title: "First", directory: "/tmp" })
-    upsertSession(db, { sessionID: "s1", updatedAt: 42 })
-    const row = db.query("SELECT title, directory, updated_at FROM sessions").get() as Record<string, unknown>
-    expect(row).toEqual({ title: "First", directory: "/tmp", updated_at: 42 })
+    upsertSession(db, { sessionID: "s1" })
+    const row = db.query("SELECT title, directory FROM sessions").get() as Record<string, unknown>
+    expect(row).toEqual({ title: "First", directory: "/tmp" })
   })
 
   test("export/import round-trips every table", () => {
@@ -661,9 +663,16 @@ describe("stats db migrations", () => {
       `INSERT INTO steps (message_id, session_id, output_tokens, reasoning_tokens, created_at, streamed_at, completed_at, provider_state, upstream, upstream_source, upstream_model, tps, router, recorded_at)
        VALUES ('old_1', 's1', 100, 50, 500, 1000, 1500, '{"route":"go"}', 'DeepInfra', 'header:x-served-by', 'deepinfra/x', 300, 'orcarouter-dsv4.1flash', 1500)`,
     ).run()
-    for (const kind of ["execution", "step-failed", "model-selected", "usage-recorded", "compaction"]) {
+    for (const kind of ["execution", "step-failed", "model-selected", "usage-recorded"]) {
       db.query("INSERT INTO events (session_id, kind, at) VALUES ('s1', $kind, 10)").run({ $kind: kind })
     }
+    db.query("INSERT INTO events (session_id, kind, at, data) VALUES ('s1', 'compaction', 10, $data)").run({
+      $data: JSON.stringify({
+        reason: "auto",
+        cost: 0.02,
+        tokens: { input: 10, output: 2, reasoning: 1, cache: { read: 3, write: 4 } },
+      }),
+    })
     db.query("INSERT INTO http_responses (at, status, headers) VALUES (10, 200, '{\"server\":\"cloudflare\"}')").run()
     db.close()
   }
@@ -676,7 +685,13 @@ describe("stats db migrations", () => {
       const db = openStatsDb(path)
 
       const columns = (db.query("PRAGMA table_info(steps)").all() as { name: string }[]).map((column) => column.name)
-      for (const gone of ["provider_state", "upstream", "upstream_source", "upstream_model", "tps", "router"]) expect(columns).not.toContain(gone)
+      for (const gone of ["provider_state", "upstream", "upstream_source", "upstream_model", "tps", "router", "parent_id"]) {
+        expect(columns).not.toContain(gone)
+      }
+      const sessionColumns = (db.query("PRAGMA table_info(sessions)").all() as { name: string }[]).map((column) => column.name)
+      expect(sessionColumns).not.toContain("updated_at")
+      const eventColumns = (db.query("PRAGMA table_info(events)").all() as { name: string }[]).map((column) => column.name)
+      expect(eventColumns).not.toContain("data")
       const tables = (db.query("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((row) => row.name)
       expect(tables).not.toContain("http_responses")
       const indexes = (db.query("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]).map((row) => row.name)
@@ -690,6 +705,10 @@ describe("stats db migrations", () => {
       // Only the compaction event is kept: it is the one the cache view reads.
       const kinds = (db.query("SELECT kind FROM events").all() as { kind: string }[]).map((event) => event.kind)
       expect(kinds).toEqual(["compaction"])
+      // Its cost and tokens were recovered before the payload was dropped.
+      expect(db.query("SELECT source, cost, input_tokens, output_tokens FROM usage").all()).toEqual([
+        { source: "compaction", cost: 0.02, input_tokens: 10, output_tokens: 2 },
+      ])
 
       const version = (db.query("SELECT value FROM meta WHERE key = 'schema_version'").get() as { value: string }).value
       expect(version).toBe(String(SCHEMA_VERSION))

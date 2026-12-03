@@ -340,8 +340,13 @@ describe("event migration", () => {
     const directory = tempDir("event-dedupe")
     const path = join(directory, "usage.db")
     try {
-      const first = openStatsDb(path)
-      // Older recorders had no event ID and inserted a row on every delivery.
+      // A database from before the payload was dropped: `events.data` exists
+      // and the older recorder could insert the same compaction on every
+      // delivery. The other tables are created by `openStatsDb`.
+      const first = new Database(path, { create: true })
+      first.exec(
+        "CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, kind TEXT NOT NULL, message_id TEXT, at INTEGER, data TEXT)",
+      )
       for (let index = 0; index < 3; index += 1) {
         first
           .query("INSERT INTO events (session_id, kind, at, data) VALUES ('ses', 'compaction', ?, ?)")
@@ -358,6 +363,8 @@ describe("event migration", () => {
       first.close()
       const second = openStatsDb(path)
       expect(second.query("SELECT COUNT(*) AS n FROM events").get()).toEqual({ n: 3 })
+      const columns = (second.query("PRAGMA table_info(events)").all() as { name: string }[]).map((column) => column.name)
+      expect(columns).not.toContain("data")
       const indexes = (second.query("SELECT name FROM sqlite_master WHERE type = 'index'").all() as { name: string }[]).map((row) => row.name)
       expect(indexes).toContain("events_kind_message")
       // The old compaction payload carried its cost and tokens: the migration
@@ -389,12 +396,12 @@ describe("importNdjson", () => {
       JSON.stringify({ table: "steps", row: { message_id: "imp1", session_id: "imp", input_tokens: "42", cost: "not a number", recorded_at: "1000" } }),
     ]
     expect(importNdjson(db, lines.join("\n"))).toBe(2)
-    const session = db.query("SELECT title, started_at, updated_at FROM sessions WHERE session_id = 'imp'").get() as {
+    // `updated_at` is a column an older dump carried: an unknown one is ignored.
+    const session = db.query("SELECT title, started_at FROM sessions WHERE session_id = 'imp'").get() as {
       title: string
       started_at: number
-      updated_at: null
     }
-    expect(session).toEqual({ title: "a]0;xb", started_at: 123, updated_at: null })
+    expect(session).toEqual({ title: "a]0;xb", started_at: 123 })
     const step = db.query("SELECT input_tokens, cost, recorded_at FROM steps WHERE message_id = 'imp1'").get() as {
       input_tokens: number
       cost: number
@@ -443,6 +450,57 @@ describe("importNdjson", () => {
       input_tokens: 0,
     })
     expect(db.query("SELECT cost, input_tokens FROM usage WHERE id = 'u1'").get()).toEqual({ cost: 0, input_tokens: 0 })
+    db.close()
+  })
+
+  test("recovers the compaction usage from a legacy event payload", () => {
+    const db = target()
+    const event = JSON.stringify({
+      table: "events",
+      row: {
+        id: 7,
+        session_id: "ses",
+        kind: "compaction",
+        at: BASE,
+        data: { cost: 0.02, tokens: { input: 10, output: 2, reasoning: 1, cache: { read: 3, write: 4 } } },
+      },
+    })
+    expect(importNdjson(db, event)).toBe(1)
+    expect(db.query("SELECT session_id, kind, at FROM events").get()).toEqual({
+      session_id: "ses",
+      kind: "compaction",
+      at: BASE,
+    })
+    expect(
+      db.query("SELECT source, cost, input_tokens, output_tokens, reasoning_tokens, cache_read, cache_write FROM usage").all(),
+    ).toEqual([
+      {
+        source: "compaction",
+        cost: 0.02,
+        input_tokens: 10,
+        output_tokens: 2,
+        reasoning_tokens: 1,
+        cache_read: 3,
+        cache_write: 4,
+      },
+    ])
+    // The same dump does not add a second usage row.
+    expect(importNdjson(db, event)).toBe(1)
+    expect(db.query("SELECT COUNT(*) AS n FROM usage").get()).toEqual({ n: 1 })
+    db.close()
+  })
+
+  test("does not recover a legacy event the dump already priced in usage", () => {
+    const db = target()
+    const dump = [
+      JSON.stringify({
+        table: "events",
+        row: { id: 8, session_id: "ses", kind: "compaction", at: BASE, data: { cost: 0.02, tokens: { input: 10 } } },
+      }),
+      JSON.stringify({ table: "usage", row: { id: "host_1", session_id: "ses", source: "compaction", at: BASE, cost: 0.02 } }),
+    ].join("\n")
+    expect(importNdjson(db, dump)).toBe(2)
+    expect(db.query("SELECT id, cost FROM usage").all()).toEqual([{ id: "host_1", cost: 0.02 }])
     db.close()
   })
 
