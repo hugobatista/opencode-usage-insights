@@ -810,6 +810,7 @@ describe("panel chrome", () => {
     expect(body).toContain("forecast")
     expect(body).toContain("renews")
     expect(body).toContain("console")
+    expect(find(lines, "forecast")?.tone).toBe("base")
     const plus = goQuotaLines(
       {
         kind: "ok",
@@ -824,6 +825,26 @@ describe("panel chrome", () => {
       { now, width: 120, name: "OpenCode Go Plus" },
     )
     expect(text(plus)).toContain("OpenCode Go Plus · Default")
+  })
+
+  test("colours the Go view forecast by severity", () => {
+    const now = Date.UTC(2026, 11, 9, 0, 0)
+    const view = (percent: number) =>
+      goQuotaLines(
+        {
+          kind: "ok",
+          quota: {
+            rolling: { percent: 2, limited: false, resetsAt: now + 5 * 60 * 60 * 1000 },
+            weekly: { percent: 9, limited: false, resetsAt: now + 6 * 24 * 60 * 60 * 1000 },
+            monthly: { percent, limited: false, resetsAt: Date.UTC(2026, 11, 15, 0, 0) },
+            observedAt: now,
+          },
+        },
+        { now, width: 120 },
+      )
+
+    expect(find(view(75), "~94% at reset")?.tone).toBe("warning")
+    expect(find(view(90), "limit before renewal")?.tone).toBe("danger")
   })
 
   test("the sidebar block stays compact and names the renewal", () => {
@@ -844,7 +865,8 @@ describe("panel chrome", () => {
     expect(lines).toHaveLength(4)
     expect(lines[0]?.text).toBe("OpenCode Go")
     expect(lines[1]?.text).toBe("5h 2% · week 9% · month 40%")
-    expect(lines[2]?.text).toContain("forecast")
+    expect(lines[2]?.text).toBe("forecast ~75% at reset")
+    expect(lines[2]?.tone).toBe("muted")
     expect(lines[3]?.text).toContain("renews")
     for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(34)
     const plus = goSidebarLines(
@@ -862,6 +884,40 @@ describe("panel chrome", () => {
       "OpenCode Go Plus",
     )
     expect(plus[0]?.text).toBe("OpenCode Go Plus")
+  })
+
+  test("colours the monthly forecast by its projected percentage", () => {
+    const resetsAt = Date.UTC(2026, 11, 15, 0, 0)
+    const block = (percent: number, now: number, limited = false) =>
+      goSidebarLines(
+        {
+          kind: "ok",
+          quota: {
+            rolling: { percent: 2, limited: false, resetsAt: now + 5 * 60 * 60 * 1000 },
+            weekly: { percent: 9, limited: false, resetsAt: now + 6 * 24 * 60 * 60 * 1000 },
+            monthly: { percent, limited, resetsAt },
+            observedAt: now,
+          },
+        },
+        now,
+        34,
+      )
+
+    // 24 of 30 days elapsed; 75% used projects ~94% at the reset.
+    const warning = block(75, Date.UTC(2026, 11, 9, 0, 0))
+    expect(warning[2]?.text).toBe("forecast ~94% at reset")
+    expect(warning[2]?.tone).toBe("warning")
+
+    // The same point at 90% projects ~113%: the allowance runs out early.
+    const danger = block(90, Date.UTC(2026, 11, 9, 0, 0))
+    expect(danger[2]?.text).toBe("forecast ~113% at reset")
+    expect(danger[2]?.tone).toBe("danger")
+    expect(danger.some((line) => line.text.includes("limit before renewal"))).toBe(false)
+
+    // A limited meter names the limit instead of projecting.
+    const reached = block(100, Date.UTC(2026, 11, 9, 0, 0), true)
+    expect(reached[2]?.text).toBe("monthly limit reached")
+    expect(reached[2]?.tone).toBe("danger")
   })
 
   test("the key hints match the view that is open", () => {

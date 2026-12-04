@@ -1,11 +1,11 @@
 /** @jsxImportSource @opentui/solid */
-import type { RGBA } from "@opentui/core"
 import type { Context } from "@opencode/plugin/tui/context"
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { goSidebarLines, type PanelLine, type PanelTone } from "./panel-data"
 import type { QuotaFetch } from "./quota"
 import { usageApi } from "./rpc-client"
 import type { TurnsOutput } from "./rpc"
+import { panelToneColor } from "./tone"
 
 /**
  * Sidebar history: the session's accumulated usage, then the last finished
@@ -32,18 +32,7 @@ export function TurnsSidebar(props: {
   /** Full subscription label. */
   readonly quotaName?: string | undefined
 }) {
-  const color = (tone: PanelTone | undefined): RGBA => {
-    switch (tone) {
-      case "muted":
-        return props.ctx.theme.text.muted
-      case "warning":
-        return props.ctx.theme.text.feedback.warning.base
-      case "accent":
-        return props.ctx.theme.text.feedback.info.base
-      default:
-        return props.ctx.theme.text.base
-    }
-  }
+  const color = (tone: PanelTone | undefined) => panelToneColor(props.ctx.theme, tone)
 
   const [data, setData] = createSignal<TurnsOutput | undefined>(undefined)
   const [error, setError] = createSignal<unknown>(undefined)

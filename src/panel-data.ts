@@ -41,6 +41,7 @@ import {
   quotaStatus,
   type GoMeter,
   type QuotaFetch,
+  type QuotaSeverity,
 } from "./quota"
 
 /**
@@ -67,7 +68,7 @@ export type RangeKey = (typeof RANGE_KEYS)[number]
 export const GRANULARITIES = ["day", "week", "month"] as const
 export type Granularity = (typeof GRANULARITIES)[number]
 
-export type PanelTone = "base" | "muted" | "warning" | "accent"
+export type PanelTone = "base" | "muted" | "warning" | "danger" | "accent"
 
 /** What a selectable line stands for; Enter drills into it. */
 export type PanelRow = {
@@ -625,7 +626,19 @@ function quotaMeterLine(label: string, meter: GoMeter, now: number): PanelLine {
   const countdown = formatCountdown(meter.resetsAt, now)
   return {
     text: `  ${padCell(label, 9)}${quotaBar(meter.percent)}  ${state} · ${countdown === "due" ? "resets due" : `resets in ${countdown}`}`,
-    tone: meter.limited || meter.percent >= 100 ? "warning" : "base",
+    tone: meter.limited || meter.percent >= 100 ? "danger" : "base",
+  }
+}
+
+/** The forecast severity as a line tone; `normal` reads as the default tone. */
+function severityTone(severity: QuotaSeverity): PanelTone {
+  switch (severity) {
+    case "danger":
+      return "danger"
+    case "warning":
+      return "warning"
+    default:
+      return "base"
   }
 }
 
@@ -673,7 +686,7 @@ export function goQuotaLines(
   push("")
 
   if (forecast.reached || quota.monthly.limited) {
-    push(`forecast  monthly limit reached · renews ${formatRenewal(quota.monthly.resetsAt)}`, "warning")
+    push(`forecast  monthly limit reached · renews ${formatRenewal(quota.monthly.resetsAt)}`, "danger")
   } else if (now >= forecast.endAt) {
     push("forecast  monthly reset due · refresh", "warning")
   } else if (!forecast.available) {
@@ -685,12 +698,15 @@ export function goQuotaLines(
       `forecast  limit before renewal ~${formatRenewal(forecast.exhaustAt)} · ${formatDuration(
         forecast.exhaustAt - now,
       )} from now · ${forecast.ratePerDay.toFixed(1)}%/day`,
-      "warning",
+      "danger",
     )
   } else {
     const projected = Math.min(999, Math.round(forecast.projectedPercent))
     const headroom = Math.max(0, Math.round(100 - forecast.projectedPercent))
-    push(`forecast  ~${projected}% at reset · ${headroom}% headroom · ${forecast.ratePerDay.toFixed(1)}%/day`)
+    push(
+      `forecast  ~${projected}% at reset · ${headroom}% headroom · ${forecast.ratePerDay.toFixed(1)}%/day`,
+      severityTone(forecast.severity),
+    )
   }
 
   const renewal = formatRenewal(quota.monthly.resetsAt)
@@ -719,17 +735,15 @@ export function goSidebarLines(
   const base = `5h ${Math.round(quota.rolling.percent)}% · week ${Math.round(
     quota.weekly.percent,
   )}% · month ${Math.round(quota.monthly.percent)}%`
-  const baseTone: PanelTone = status !== "active" || quota.monthly.percent >= 80 ? "warning" : "base"
+  const baseTone: PanelTone = status !== "active" ? "warning" : "base"
   let forecastText = "forecast too early"
   let forecastTone: PanelTone = "muted"
   if (forecast.reached || quota.monthly.limited) {
     forecastText = "monthly limit reached"
-    forecastTone = "warning"
-  } else if (forecast.willExhaust) {
-    forecastText = "limit before renewal"
-    forecastTone = "warning"
+    forecastTone = "danger"
   } else if (forecast.available && quota.monthly.percent > 0) {
     forecastText = `forecast ~${Math.min(999, Math.round(forecast.projectedPercent))}% at reset`
+    forecastTone = forecast.severity === "normal" ? "muted" : forecast.severity
   } else if (forecast.available && quota.monthly.percent === 0) {
     forecastText = "forecast no usage yet"
   }

@@ -213,6 +213,7 @@ button[data-component="oui-header-badge"]:focus-visible {
 .oui-tone-base { color: var(--v2-text-text-base); }
 .oui-tone-muted { color: var(--v2-text-text-muted); }
 .oui-tone-warning { color: var(--v2-state-fg-warning); }
+.oui-tone-danger { color: var(--v2-state-fg-danger); }
 .oui-tone-accent { color: var(--v2-text-text-accent); }
 
 /* OpenCode Go: current meters and the monthly forecast. The bars are plain
@@ -383,8 +384,12 @@ button[data-component="oui-header-badge"]:focus-visible {
   text-align: right;
 }
 
-[data-slot="oui-go-forecast-value"][data-warning="true"] {
+[data-slot="oui-go-forecast-value"][data-severity="warning"] {
   color: var(--v2-state-fg-warning);
+}
+
+[data-slot="oui-go-forecast-value"][data-severity="danger"] {
+  color: var(--v2-state-fg-danger);
 }
 
 [data-slot="oui-go-legend"] {

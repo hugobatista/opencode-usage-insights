@@ -101,6 +101,37 @@ describe("monthly forecast", () => {
   })
 })
 
+describe("forecast severity", () => {
+  test("is normal below 90% at the reset", () => {
+    const forecast = forecastMonthly(meter(), Date.UTC(2026, 11, 1, 0, 0))
+    expect(forecast.projectedPercent).toBeCloseTo(75, 5)
+    expect(forecast.severity).toBe("normal")
+  })
+
+  test("warns from 90% at the reset", () => {
+    const forecast = forecastMonthly(meter({ percent: 75 }), Date.UTC(2026, 11, 9, 0, 0))
+    expect(forecast.projectedPercent).toBeCloseTo(93.75, 5)
+    expect(forecast.severity).toBe("warning")
+  })
+
+  test("turns danger when the allowance runs out before the reset", () => {
+    const forecast = forecastMonthly(meter({ percent: 90 }), Date.UTC(2026, 11, 9, 0, 0))
+    expect(forecast.willExhaust).toBe(true)
+    expect(forecast.severity).toBe("danger")
+  })
+
+  test("a reached meter is danger", () => {
+    const forecast = forecastMonthly(meter({ percent: 100, limited: true }), Date.UTC(2026, 11, 1, 0, 0))
+    expect(forecast.severity).toBe("danger")
+  })
+
+  test("a cycle too young for a projection stays normal", () => {
+    const forecast = forecastMonthly(meter({ percent: 2 }), START + 10 * 60 * 1000)
+    expect(forecast.available).toBe(false)
+    expect(forecast.severity).toBe("normal")
+  })
+})
+
 describe("chart and formatting", () => {
   test("clamps the projection into a 0-100 track and marks overshoot", () => {
     const now = Date.UTC(2026, 11, 9, 0, 0)
@@ -110,6 +141,7 @@ describe("chart and formatting", () => {
     expect(chart.headroom).toBe(0)
     expect(chart.over).toBe(true)
     expect(chart.reached).toBe(false)
+    expect(chart.severity).toBe("danger")
   })
 
   test("formats the renewal in the requested zone", () => {

@@ -27,6 +27,7 @@ import { QUOTA_VIEW, type QuotaResource } from "./quota"
 import { usageApi } from "./rpc-client"
 import type { FiltersOutput, PanelInput as UsagePanelInput } from "./rpc"
 import type { DbInfo } from "./stats/maintenance"
+import { panelToneColor } from "./tone"
 
 /**
  * The `/usage-insights` panel. One read-only view over the stats database at a time,
@@ -502,18 +503,7 @@ export function Panel(props: {
     }
   })
 
-  const color = (tone: PanelTone | undefined): RGBA => {
-    switch (tone) {
-      case "muted":
-        return props.ctx.theme.text.muted
-      case "warning":
-        return props.ctx.theme.text.feedback.warning.base
-      case "accent":
-        return props.ctx.theme.text.feedback.info.base
-      default:
-        return props.ctx.theme.text.base
-    }
-  }
+  const color = (tone: PanelTone | undefined): RGBA => panelToneColor(props.ctx.theme, tone)
 
   // The host paints the panel surface with `background.raised.base` (and
   // `background.base` full screen), so the cursor has to step up a rung: a

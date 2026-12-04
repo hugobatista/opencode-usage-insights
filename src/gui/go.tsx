@@ -79,6 +79,7 @@ export function GoQuotaView(props: Props) {
   const reached = () => chart()?.reached === true
   const available = () => chart()?.available === true
   const noUsage = () => quota()?.monthly.percent === 0
+  const severity = () => chart()?.severity ?? "normal"
   const renewal = () => {
     const value = quota()
     return value === undefined ? "–" : formatRenewal(value.monthly.resetsAt)
@@ -134,7 +135,7 @@ export function GoQuotaView(props: Props) {
             <div data-slot="oui-go-forecast">
               <div data-slot="oui-go-forecast-head">
                 <span data-slot="oui-go-forecast-title">Forecast at renewal</span>
-                <span data-slot="oui-go-forecast-value" data-warning={over() ? "true" : undefined}>
+                <span data-slot="oui-go-forecast-value" data-severity={severity() === "normal" ? undefined : severity()}>
                   {reached()
                     ? "Monthly limit reached"
                     : noUsage()

@@ -18,6 +18,8 @@ export const DEFAULT_QUOTA_NAME = "OpenCode Go"
 const DAY_MS = 24 * 60 * 60 * 1000
 /** Below this much of a cycle the integer percentage is too coarse to project. */
 const MIN_FORECAST_ELAPSED_MS = 30 * 60 * 1000
+/** The projected percentage at which the forecast starts to warn. */
+const FORECAST_WARNING_PERCENT = 90
 
 /**
  * The subscription label shown in the UI. The host's usage payload has no
@@ -66,6 +68,9 @@ export type QuotaResource = {
   readonly refresh: () => void
 }
 
+/** How urgent the projected monthly usage is. */
+export type QuotaSeverity = "normal" | "warning" | "danger"
+
 export type MonthlyForecast = {
   /** Inferred start of the monthly cycle. */
   startAt: number
@@ -85,6 +90,8 @@ export type MonthlyForecast = {
   available: boolean
   /** The limit is expected before the reset. */
   willExhaust: boolean
+  /** Colour band for the projection: warning from 90%, danger at 100%. */
+  severity: QuotaSeverity
 }
 
 export type QuotaChart = {
@@ -102,6 +109,7 @@ export type QuotaChart = {
   /** Monthly reset reported by the host. */
   resetsAt: number
   exhaustAt?: number | undefined
+  severity: QuotaSeverity
 }
 
 function finite(value: unknown): value is number {
@@ -160,6 +168,14 @@ export function forecastMonthly(meter: GoMeter, now: number): MonthlyForecast {
   const exhaustAt = rawExhaustAt !== undefined && rawExhaustAt < endAt ? rawExhaustAt : undefined
   const willExhaust = exhaustAt !== undefined
   const available = !reached && now < endAt && (elapsedMs >= MIN_FORECAST_ELAPSED_MS || percent === 0)
+  // The band looks at the projected percentage, not today's: 90% at the reset
+  // is a warning, 100% means the allowance runs out before the renewal.
+  const severity: QuotaSeverity =
+    reached || projectedPercent >= 100
+      ? "danger"
+      : available && projectedPercent >= FORECAST_WARNING_PERCENT
+        ? "warning"
+        : "normal"
 
   return {
     startAt,
@@ -172,6 +188,7 @@ export function forecastMonthly(meter: GoMeter, now: number): MonthlyForecast {
     reached,
     available,
     willExhaust,
+    severity,
   }
 }
 
@@ -189,6 +206,7 @@ export function quotaChart(meter: GoMeter, now: number): QuotaChart {
     available: forecast.available,
     resetsAt: forecast.endAt,
     ...(forecast.exhaustAt !== undefined ? { exhaustAt: forecast.exhaustAt } : {}),
+    severity: forecast.severity,
   }
 }
 

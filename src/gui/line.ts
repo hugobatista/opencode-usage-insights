@@ -121,6 +121,7 @@ export function lineTextFor(stats: TurnStats | undefined, options: GuiLineOption
 export function toneClass(tone: string | undefined): string {
   if (tone === "muted") return "oui-tone-muted"
   if (tone === "warning") return "oui-tone-warning"
+  if (tone === "danger") return "oui-tone-danger"
   if (tone === "accent") return "oui-tone-accent"
   return "oui-tone-base"
 }

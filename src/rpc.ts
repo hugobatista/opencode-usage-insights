@@ -82,7 +82,7 @@ export type RecordedEvent = {
 
 export type UsageFormat = LineFormatOptions
 
-const Tone = { type: "string", enum: ["base", "muted", "warning", "accent"] } as const
+const Tone = { type: "string", enum: ["base", "muted", "warning", "danger", "accent"] } as const
 
 const PanelRowSchema = {
   type: "object",

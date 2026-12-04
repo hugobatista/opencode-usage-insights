@@ -156,7 +156,10 @@ exposes whole-number percentages and the reset instant, but not the start of the
 cycle, so the start is inferred. When nothing has been used yet it reads `no
 monthly usage yet`; when the cycle is younger than 30 minutes it says it is too
 early to project. The `renews` line is the exact `monthly.resetsAt` in local
-time, with its countdown.
+time, with its countdown. The forecast line is muted below 90%, uses the theme's
+warning colour from 90% and its danger colour from 100%; the colour reinforces
+the percentage rather than replacing it, so the line still reads in a monochrome
+terminal.
 
 The TUI sidebar and the Desktop **Turns insights** tab show the compact form:
 
@@ -166,6 +169,9 @@ OpenCode Go
 forecast ~75% at reset
 renews 17 Dec 12:25
 ```
+
+When the projection passes 100% the line reads `forecast ~113% at reset` in the
+danger colour, so the warning and the number live on the same line.
 
 The values come from the host's local usage-limits endpoint. The plugin never
 reads the Console API key and makes no external request; turning **Allowance
