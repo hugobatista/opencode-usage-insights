@@ -77,6 +77,7 @@
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.gui.json",
+    "check:host": "bash scripts/check-host.sh",
     "build": "bun run scripts/build.ts",
     "demo": "bun run scripts/demo.ts",
     "docs:images": "bun run scripts/screenshot.ts",
