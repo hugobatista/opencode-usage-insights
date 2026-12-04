@@ -463,8 +463,12 @@ export function Panel(props: {
           draft.view = "periods"
         })),
         command("usage-insights.scope", "Toggle the turns scope", "a", () => props.update((draft) => {
-          draft.turnsScope = sanitizeSettings(draft).turnsScope === "session" ? "all" : "session"
+          const state = sanitizeSettings(draft)
           draft.view = "turns"
+          // This-session range pins one session; there is no wider scope to
+          // switch to, and the footer does not advertise the key either.
+          if (state.range === "session") return
+          draft.turnsScope = state.turnsScope === "session" ? "all" : "session"
         })),
         command("usage-insights.filter.model", "Filter by model", "m", () => void pickFilter("model")),
         command("usage-insights.filter.provider", "Filter by provider", "p", () => void pickFilter("provider")),
@@ -554,7 +558,7 @@ export function Panel(props: {
           <text fg={props.ctx.theme.text.muted}>loading…</text>
         </Show>
         <text fg={props.ctx.theme.text.muted}>{""}</text>
-        <text fg={props.ctx.theme.text.muted}>{keysFor(view())}</text>
+        <text fg={props.ctx.theme.text.muted}>{keysFor(view(), settings().range)}</text>
       </scrollbox>
     </box>
   )

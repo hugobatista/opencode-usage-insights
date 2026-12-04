@@ -118,6 +118,16 @@ describe("buildPanel", () => {
     db.close()
   })
 
+  test("the subagent rollup obeys the model filter like the session block does", () => {
+    const db = seed()
+    const withoutB = text(buildPanel(request(db, { view: "overview", filters: { modelID: "model-b" } })))
+    expect(withoutB).not.toContain("subagents")
+    // model-a covers both steps of the subagent (m4 and m7).
+    const withA = text(buildPanel(request(db, { view: "overview", filters: { modelID: "model-a" } })))
+    expect(withA.split("\n").find((line) => line.includes("subagents"))).toContain("2 steps")
+    db.close()
+  })
+
   test("the session range covers the session, not the window after it started", () => {
     const db = seed()
     const lines = buildPanel(request(db, { view: "overview", range: "session", sessionID: "s1", sessionStart: BASE }))
@@ -316,6 +326,14 @@ describe("buildPanel", () => {
     db.close()
   })
 
+  test("sessions: the this-session range lists that session instead of failing", () => {
+    const db = seed()
+    const lines = buildPanel(request(db, { view: "sessions", range: "session" }))
+    expect(lines.some((line) => line.text.includes("stats query failed"))).toBe(false)
+    expect(lines.filter((line) => line.row?.kind === "session").map((line) => line.row!.value)).toEqual(["s1"])
+    db.close()
+  })
+
   test("sessions: the default sort is newest first", () => {
     const db = openStatsDb(":memory:")
     recordStep(db, { messageID: "a", sessionID: "s1", providerID: "p", modelID: "m", input: 10, createdAt: BASE, completedAt: BASE + 1, finish: "stop" })
@@ -352,6 +370,19 @@ describe("buildPanel", () => {
     expect(text(session)).not.toContain("Docs pass")
     const all = buildPanel(request(db, { view: "turns", turnsScope: "all" }))
     expect(text(all)).toContain("Docs pass")
+    db.close()
+  })
+
+  test("turns: the this-session range wins over the all-sessions scope", () => {
+    const db = seed()
+    const session = buildPanel(request(db, { view: "turns", range: "session", turnsScope: "session" }))
+    const all = buildPanel(request(db, { view: "turns", range: "session", turnsScope: "all" }))
+    expect(all.some((line) => line.text.includes("stats query failed"))).toBe(false)
+    // A persisted "all" scope must not add a title column or widen the range.
+    expect(text(all)).toBe(text(session))
+    const rows = all.filter((line) => line.row?.kind === "turn")
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.every((line) => line.row!.value === "s1")).toBe(true)
     db.close()
   })
 

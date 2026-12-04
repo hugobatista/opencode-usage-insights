@@ -867,6 +867,8 @@ describe("panel chrome", () => {
   test("the key hints match the view that is open", () => {
     expect(keysFor("periods")).toContain("b bucket")
     expect(keysFor("turns")).toContain("a scope")
+    expect(keysFor("turns", "session")).not.toContain("a scope")
+    expect(keysFor("turns", "all")).toContain("a scope")
     expect(keysFor("models")).toContain("enter drill")
     expect(keysFor("models")).toContain("m/p filter")
     expect(keysFor("models")).toContain("? help")

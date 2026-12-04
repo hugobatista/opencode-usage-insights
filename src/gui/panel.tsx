@@ -388,7 +388,7 @@ export function UsagePanel(props: Props) {
             <ctx.ui.Button size="small" variant="ghost" onClick={() => void pickFilter("provider")}>
               {settings().providerID === "" ? ctx.t("panel.provider") : settings().providerID}
             </ctx.ui.Button>
-            <Show when={view() === "turns"}>
+            <Show when={view() === "turns" && settings().range !== "session"}>
               <ctx.ui.Select
                 label={ctx.t("panel.scope")}
                 value={settings().turnsScope}

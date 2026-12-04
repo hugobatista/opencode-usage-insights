@@ -207,7 +207,15 @@ export const STEP_TIME = "COALESCE(created_at, recorded_at)"
  * its family. The JS twin is `modelKey` below; both have to agree.
  */
 export const MODEL_KEY_SEPARATOR = "#"
-export const MODEL_KEY_SQL = `COALESCE(model_id, '(unknown)') || '${MODEL_KEY_SEPARATOR}' || COALESCE(variant, '')`
+/**
+ * The identity of a model *and* its variant, in SQL: `modelKey` says a variant
+ * is a different model to the provider, so a variant never shares a row with
+ * its family. `prefix` qualifies the columns for a query that joins another
+ * table. The JS twin is `modelKey` below; both have to agree.
+ */
+function modelKeySQL(prefix = ""): string {
+  return `COALESCE(${prefix}model_id, '(unknown)') || '${MODEL_KEY_SEPARATOR}' || COALESCE(${prefix}variant, '')`
+}
 
 /** `modelKey(modelID, variant)`: the family, with the variant as a suffix. */
 export function modelKey(modelID: string, variant: string | undefined): string {
@@ -256,30 +264,33 @@ function rangeWhere(range: Range | undefined, column = STEP_TIME): { where: stri
 
 /**
  * `WHERE` for a range plus the panel filters. Shared with the analysis layer so
- * a filtered view and a drill-down agree on what is in scope.
+ * a filtered view and a drill-down agree on what is in scope. `prefix` qualifies
+ * the filter columns; a query that joins another table must pass its `steps`
+ * alias (`"st."`), or a column the two tables share is ambiguous.
  */
 export function buildWhere(
   range: Range | undefined,
   filters?: Filters | undefined,
   column = STEP_TIME,
+  prefix = "",
 ): { where: string; params: (string | number)[] } {
   const rangeClause = rangeWhere(range, column)
   const clauses = rangeClause.where === "" ? [] : [rangeClause.where.slice("WHERE ".length)]
   const params: (string | number)[] = [...rangeClause.params]
   if (filters?.modelID !== undefined && filters.modelID !== "") {
-    clauses.push("model_id = ?")
+    clauses.push(`${prefix}model_id = ?`)
     params.push(filters.modelID)
   }
   if (filters?.modelKey !== undefined && filters.modelKey !== "") {
-    clauses.push(`${MODEL_KEY_SQL} = ?`)
+    clauses.push(`${modelKeySQL(prefix)} = ?`)
     params.push(filters.modelKey)
   }
   if (filters?.provider !== undefined && filters.provider !== "") {
-    clauses.push("provider_id = ?")
+    clauses.push(`${prefix}provider_id = ?`)
     params.push(filters.provider)
   }
   if (filters?.sessionID !== undefined && filters.sessionID !== "") {
-    clauses.push("session_id = ?")
+    clauses.push(`${prefix}session_id = ?`)
     params.push(filters.sessionID)
   }
   return { where: clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "", params }
@@ -557,7 +568,7 @@ export function sessions(
 ): SessionUsage[] {
   if (options?.sessionIDs !== undefined && options.sessionIDs.length === 0) return []
   const range = options?.range
-  const filter = buildWhere(range, options?.filters, "COALESCE(st.created_at, st.recorded_at)")
+  const filter = buildWhere(range, options?.filters, "COALESCE(st.created_at, st.recorded_at)", "st.")
   const limit = options?.limit ?? 20
   const clauses = filter.where === "" ? [] : [filter.where.slice("WHERE ".length)]
   const params: (number | string)[] = [...filter.params]
@@ -653,8 +664,8 @@ export function childSessionIDs(db: Database, parentID: string): string[] {
 }
 
 /** Session usage rows for a specific set of sessions (subagent rollups). */
-export function sessionUsageOf(db: Database, sessionIDs: readonly string[]): SessionUsage[] {
-  return sessions(db, { sessionIDs, limit: sessionIDs.length })
+export function sessionUsageOf(db: Database, sessionIDs: readonly string[], filters?: Filters): SessionUsage[] {
+  return sessions(db, { sessionIDs, limit: sessionIDs.length, filters })
 }
 
 export type TurnDrop = {

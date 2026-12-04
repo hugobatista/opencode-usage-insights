@@ -153,8 +153,12 @@ function build(request: PanelRequest): PanelLine[] {
         request.sessionID === "" ? undefined : overview(db, undefined, { ...request.filters, sessionID: request.sessionID })
       // Subagents are their own sessions; showing them apart explains why the
       // line's `sess` segment (one session) is smaller than the whole family.
+      // The model/provider filters apply to them too, or the rollup would
+      // disagree with the session block above it. The session filter does not:
+      // these are other sessions.
       const childIDs = request.sessionID === "" ? [] : childSessionIDs(db, request.sessionID)
-      const children = childIDs.length === 0 ? [] : sessionUsageOf(db, childIDs)
+      const childFilters: Filters = { ...request.filters, sessionID: undefined }
+      const children = childIDs.length === 0 ? [] : sessionUsageOf(db, childIDs, childFilters)
       return overviewLines(
         {
           usage,
@@ -254,10 +258,13 @@ function build(request: PanelRequest): PanelLine[] {
         },
       ]
     case "turns": {
-      const sessionID = request.turnsScope === "session" ? request.sessionID : undefined
+      // The this-session range is one session; the scope control cannot widen
+      // it, even when a persisted setting still says "all sessions".
+      const scope: TurnsScope = scoped ? "session" : request.turnsScope
+      const sessionID = scope === "session" ? request.sessionID : undefined
       const rows = sortTurns(turns(db, { sessionID, range, filters, limit: 300 }), request.sort, request.sortDesc, estimates)
       const titles =
-        request.turnsScope === "all"
+        scope === "all"
           ? new Map(sessions(db, { range, filters, limit: 200 }).map((row) => [row.sessionID, row.title ?? row.sessionID]))
           : undefined
       return turnsLines(rows.slice(0, 60), width, { ...request.format, estimates, sessionTitles: titles })

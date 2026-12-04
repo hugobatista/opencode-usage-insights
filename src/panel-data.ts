@@ -533,11 +533,15 @@ export function viewBar(view: PanelView, width = 200, views: readonly PanelView[
   return { text: `[${index === -1 ? "?" : key(index)} ${view}] · 1-9 0 or [ ] to switch`, tone: "muted" }
 }
 
-export function keysFor(of: PanelView): string {
+export function keysFor(of: PanelView, range?: RangeKey): string {
   if (of === QUOTA_VIEW) return "r refresh · t range · 0 view · ? help · the quotas come from OpenCode Go"
   if (of === "db") return "↑↓ pick a retention · enter prune · the last row wipes · e backfill · v vacuum · r refresh · 1-9 0 view · ? help"
   if (of === "periods") return "↑↓ move · enter drill · b bucket · t range · m/p filter · x clear · 1-9 0 view · ? help"
-  if (of === "turns") return "↑↓ move · a scope · t range · m/p filter · x clear · 1-9 0 view · ? help"
+  if (of === "turns") {
+    return range === "session"
+      ? "↑↓ move · t range · m/p filter · x clear · 1-9 0 view · ? help"
+      : "↑↓ move · a scope · t range · m/p filter · x clear · 1-9 0 view · ? help"
+  }
   return "↑↓ move · enter drill · s sort · t range · m/p filter · x clear · 1-9 0 view · ? help"
 }
 
@@ -561,7 +565,7 @@ export function helpLines(width: number): PanelLine[] {
     { text: "  t shift+t    previous / next range" },
     { text: "  s shift+s    cycle sort column · reverse" },
     { text: "  b            periods bucket: day → week → month" },
-    { text: "  a            turns scope: this session ↔ all sessions" },
+    { text: "  a            turns scope: this session ↔ all sessions (time ranges)" },
     { text: "  m p          filter by model / provider (x clears)" },
     { text: "  r            re-read the database · f full screen · escape close" },
     { text: "  e            db: backfill list-price estimates for the $0 steps" },

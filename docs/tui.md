@@ -69,7 +69,7 @@ panel reopens where it was left.
 | `t` / `shift+t` | Next / previous range. |
 | `s` / `shift+s` | Cycle the sort column / reverse it. |
 | `b` | `periods` bucket: day → week → month. |
-| `a` | `turns` scope: this session ↔ every session. |
+| `a` | `turns` scope: this session ↔ every session (only with a time range; the `this session` range already pins one session). |
 | `m` `p` | Filter by model or by provider (a picker of the values actually observed). |
 | `x` | Clear the filters. |
 | `r` | Re-read the database; in `go`, refresh the live allowance. |

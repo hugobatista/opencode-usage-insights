@@ -28,11 +28,13 @@ import {
 import {
   cacheHitRatio,
   filterOptions,
+  modelKey,
   models,
   otherUsageRows,
   overview,
   percentile,
   sessionListCost,
+  sessionUsageOf,
   sessions,
   timeline,
   turns,
@@ -424,6 +426,28 @@ describe("stats queries", () => {
     const s1 = sessions(seed(), { range: { from: 2_000_000, to: 2_700_000 } }).find((row) => row.sessionID === "s1")!
     expect(s1.steps).toBe(2)
     expect(s1.prompts).toBe(1)
+  })
+
+  test("sessions applies a session filter without an ambiguous column", () => {
+    const rows = sessions(seed(), { filters: { sessionID: "s1" } })
+    expect(rows.map((row) => row.sessionID)).toEqual(["s1"])
+    expect(rows[0]).toMatchObject({ title: "Session one", directory: "/tmp/s1", steps: 4, prompts: 4 })
+    // A subagent keeps its parent when it is the only row in the selection.
+    expect(sessions(seed(), { filters: { sessionID: "s2" } })[0]).toMatchObject({ parentID: "s1", steps: 3 })
+  })
+
+  test("sessions combines the session filter with the model and provider filters", () => {
+    expect(sessions(seed(), { filters: { sessionID: "s1", provider: "opencode" } })[0]!.steps).toBe(4)
+    expect(sessions(seed(), { filters: { sessionID: "s1", modelKey: modelKey("m1", undefined) } })[0]!.steps).toBe(4)
+    // The filter columns belong to the joined session too: this must not throw,
+    // it must simply match nothing.
+    expect(sessions(seed(), { filters: { sessionID: "s1", provider: "github-copilot" } })).toEqual([])
+  })
+
+  test("sessionUsageOf applies the filters to the requested sessions", () => {
+    const rows = sessionUsageOf(seed(), ["s1", "s2"], { modelID: "m2" })
+    expect(rows.map((row) => row.sessionID)).toEqual(["s2"])
+    expect(rows[0]!.steps).toBe(3)
   })
 
   test("filterOptions lists the models and the providers actually observed", () => {
