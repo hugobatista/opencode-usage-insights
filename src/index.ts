@@ -1,7 +1,7 @@
 import { Plugin } from "@opencode/plugin"
 import type { Database } from "bun:sqlite"
 import type { LineFormatOptions } from "./panel-data"
-import { UsageInsights, type BackfillInput, type ListCostInput, type PanelInput, type PruneInput, type TurnsInput, type VacuumInput, type WipeInput } from "./rpc"
+import { UsageInsights, type BackfillInput, type PanelInput, type PruneInput, type SessionTotalsInput, type TurnsInput, type VacuumInput, type WipeInput } from "./rpc"
 import { UsageInsightsSettings } from "./settings-rpc"
 import { costOf, priceTable, type PriceFn, type PriceTable } from "./pricing"
 import { createRecorder, type RecorderEvent } from "./recorder"
@@ -262,7 +262,7 @@ export default Plugin.define({
       .register(UsageInsights, {
         panel: (input, context) => request("panel", input as PanelInput, context),
         turns: (input, context) => request("turns", input as TurnsInput, context),
-        listCost: (input, context) => request("listCost", input as ListCostInput, context),
+        sessionTotals: (input, context) => request("sessionTotals", input as SessionTotalsInput, context),
         filters: (_input, context) => request("filters", {}, context),
         dbInfo: (_input, context) => request("dbInfo", {}, context),
         prune: (input, context) => request("prune", input as PruneInput, context),

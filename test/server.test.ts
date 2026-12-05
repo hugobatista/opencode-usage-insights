@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DEFAULT_SETTINGS } from "../src/panel-data"
-import type { PanelInput, PruneInput, TurnsInput, WipeInput } from "../src/rpc"
+import type { PanelInput, PruneInput, SessionTotalsOutput, TurnsInput, WipeInput } from "../src/rpc"
 import { defaultUsageSettings, mergeUsageSettings, type UsageSettings, type UsageSettingsPatch } from "../src/settings"
 import { openStatsDb, recordPrompt, recordStep, upsertSession } from "../src/stats/db"
 
@@ -170,8 +170,10 @@ describe("the usage RPC server", () => {
       expect(turns.summary.length).toBeGreaterThan(0)
       expect(turns.history.length).toBeGreaterThan(0)
 
-      const cost = (await server.handlers.listCost!({ sessionID: "ses_server" })) as { cost: number }
-      expect(cost.cost).toBe(0)
+      const totals = (await server.handlers.sessionTotals!({ sessionID: "ses_server" })) as SessionTotalsOutput
+      expect(totals.steps).toBe(2)
+      expect(totals.cost).toBe(1.5)
+      expect(totals.listCost).toBe(0)
     } finally {
       await server.cleanup()
     }
@@ -229,8 +231,9 @@ describe("the usage RPC server", () => {
     seed()
     const server = await start()
     try {
-      const cost = (await server.handlers.listCost!({ sessionID: "x' OR 1=1 --" })) as { cost: number }
-      expect(cost.cost).toBe(0)
+      const totals = (await server.handlers.sessionTotals!({ sessionID: "x' OR 1=1 --" })) as SessionTotalsOutput
+      expect(totals.steps).toBe(0)
+      expect(totals.cost).toBe(0)
     } finally {
       await server.cleanup()
     }

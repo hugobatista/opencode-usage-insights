@@ -91,6 +91,14 @@ describe("the worker client fallback", () => {
         history: unknown[]
       }
       expect(history.history.length).toBeGreaterThan(0)
+      const totals = (await client.request("sessionTotals", { sessionID: "ses_client" })) as {
+        steps: number
+        cost: number
+        listCost: number
+      }
+      expect(totals.steps).toBe(1)
+      expect(totals.cost).toBeCloseTo(0.01, 12)
+      expect(totals.listCost).toBe(0)
       const info = (await client.request("dbInfo", {})) as { path: string }
       expect(info.path).toBe("usage.db")
     } finally {

@@ -11,7 +11,7 @@ plugin keeps it in view. A telemetry line after each turn, the session's running
 spend, and a `/usage-insights` panel for cost, tokens, prompt-cache reuse and
 latency — in the TUI and in OpenCode Desktop.
 
-![Annotated Overview: turn spend, Usage insights, session totals and data coverage](docs/images/desktop-overview-annotated.png)
+![Annotated Overview: session spend, Usage insights, session totals and data coverage](docs/images/desktop-overview-annotated.png)
 
 ```sh
 opencode plugin add opencode-usage-insights

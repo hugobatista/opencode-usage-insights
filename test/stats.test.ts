@@ -33,7 +33,7 @@ import {
   otherUsageRows,
   overview,
   percentile,
-  sessionListCost,
+  sessionTotalsOf,
   sessionUsageOf,
   sessions,
   timeline,
@@ -261,14 +261,46 @@ describe("stats queries", () => {
     db.close()
   })
 
-  test("sessionListCost sums only the requested session", () => {
+  test("sessionTotalsOf sums only the requested session", () => {
     const db = freshDb()
     recordStep(db, { messageID: "s1a", sessionID: "s1", cost: 0, listCost: 0.01, createdAt: 0 })
     recordStep(db, { messageID: "s1b", sessionID: "s1", cost: 0, listCost: 0.02, createdAt: 1 })
     recordStep(db, { messageID: "s2a", sessionID: "s2", cost: 0, listCost: 0.5, createdAt: 2 })
-    expect(sessionListCost(db, "s1")).toBeCloseTo(0.03, 12)
-    expect(sessionListCost(db, "s2")).toBeCloseTo(0.5, 12)
-    expect(sessionListCost(db, "missing")).toBe(0)
+    expect(sessionTotalsOf(db, "s1").steps).toBe(2)
+    expect(sessionTotalsOf(db, "s1").listCost).toBeCloseTo(0.03, 12)
+    expect(sessionTotalsOf(db, "s2").listCost).toBeCloseTo(0.5, 12)
+    const empty = {
+      steps: 0,
+      input: 0,
+      cached: 0,
+      cacheWrite: 0,
+      output: 0,
+      reasoning: 0,
+      cost: 0,
+      listCost: 0,
+    }
+    expect(sessionTotalsOf(db, "missing")).toEqual(empty)
+    expect(sessionTotalsOf(db, "")).toEqual(empty)
+    db.close()
+  })
+
+  test("sessionTotalsOf matches overview and includes non-step usage", () => {
+    const db = freshDb()
+    recordStep(db, { messageID: "a", sessionID: "s", cost: 0.01, input: 100, output: 10, createdAt: 0 })
+    recordStep(db, { messageID: "b", sessionID: "s", cost: 0, listCost: 0.03, input: 50, output: 5, createdAt: 1 })
+    recordUsage(db, { id: "u1", sessionID: "s", source: "compaction", at: 2, cost: 0.05 })
+    const totals = sessionTotalsOf(db, "s")
+    const summary = overview(db, undefined, { sessionID: "s" })
+    expect(totals.steps).toBe(summary.steps)
+    expect(totals.input).toBe(summary.input)
+    expect(totals.cached).toBe(summary.cached)
+    expect(totals.cacheWrite).toBe(summary.cacheWrite)
+    expect(totals.output).toBe(summary.output)
+    expect(totals.reasoning).toBe(summary.reasoning)
+    expect(totals.cost).toBeCloseTo(summary.cost, 12)
+    expect(totals.listCost).toBeCloseTo(summary.listCost, 12)
+    expect(totals.cost).toBeCloseTo(0.06, 12)
+    expect(totals.listCost).toBeCloseTo(0.03, 12)
     db.close()
   })
 

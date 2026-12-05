@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test"
+import type { Totals } from "../src/core"
 import { badgeForSession, badgeLabel, lineFor, lineTextFor, toneClass } from "../src/gui/line"
-import type { RuntimeMessage, RuntimeSessionInfo } from "../src/line"
+import type { RuntimeMessage } from "../src/line"
+import { sessionSummaryLines } from "../src/panel-data"
+import type { Overview } from "../src/stats/queries"
 
 const MODEL = { providerID: "opencode", id: "deepseek-v4.1-flash" }
 
@@ -19,39 +22,57 @@ function turn(messageID: string): RuntimeMessage[] {
 }
 
 const messages = [...turn("msg_gui_1"), ...turn("msg_gui_2")]
-const info: RuntimeSessionInfo = {
+const session: Totals = {
+  steps: 2,
+  input: 2_000,
+  cached: 100_000,
+  cacheWrite: 0,
+  output: 100,
+  reasoning: 0,
   cost: 0.04,
-  tokens: { input: 2_000, output: 100, cache: { read: 100_000 } },
-  time: { created: 0 },
+  listCost: 0.25,
 }
+const options = { estimates: true }
 
 describe("the desktop line helpers", () => {
   test("computes the same turn as the TUI from the synced transcript", () => {
-    const stats = lineFor({ messages, info, listCost: 0, status: "idle" })
+    const stats = lineFor({ messages, session, status: "idle" })
     expect(stats).toBeDefined()
     expect(stats!.providerID).toBe("opencode")
     expect(stats!.modelID).toBe("deepseek-v4.1-flash")
     expect(stats!.totals.output).toBe(50)
-    expect(lineTextFor(stats, { estimates: true })).toContain("cost $0.0200")
+    expect(lineTextFor(stats, options)).toContain("cost $0.0200")
   })
 
-  test("shows the finished turn's spend when the session is idle", () => {
-    const badge = badgeForSession(
-      { status: "idle", messages: () => messages, info: () => info, listCost: 0.25 },
-      { estimates: true },
-    )
-    expect(badge?.label).toBe("$0.0200")
-    expect(badge?.title).toContain("cost $0.0200")
-    expect(badge?.title).toContain("cost $0.0400 + ≈ $0.2500")
+  test("shows the session total in every state", () => {
+    const idle = badgeForSession({ status: "idle", messages: () => messages, totals: () => session }, options)
+    const running = badgeForSession({ status: "running", messages: () => messages, totals: () => session }, options)
+    const unknown = badgeForSession({ status: undefined, messages: () => messages, totals: () => session }, options)
+    expect(idle?.label).toBe("$0.0400 + ≈ $0.2500")
+    expect(running?.label).toBe("$0.0400 + ≈ $0.2500")
+    expect(unknown?.label).toBe("$0.0400 + ≈ $0.2500")
+    expect(idle?.title).toContain("cost $0.0200")
+    expect(idle?.title).toContain("cost $0.0400 + ≈ $0.2500")
+    expect(running?.title).toContain("sess in 2k (102k), cached 100k, out 100, cost $0.0400 + ≈ $0.2500")
   })
 
-  test("shows the session total while the turn is running", () => {
-    const badge = badgeForSession(
-      { status: "running", messages: () => messages, info: () => info, listCost: 0.25 },
-      { estimates: true },
-    )
-    expect(badge?.label).toBe("≈$0.2900")
-    expect(badge?.title).toContain("sess in 2k (102k), cached 100k, out 100, cost $0.0400 + ≈ $0.2500")
+  test("matches the session block of Turns insights", () => {
+    const badge = badgeForSession({ status: "idle", messages: () => messages, totals: () => session }, options)!
+    const usage: Overview = {
+      ...session,
+      sessions: 1,
+      prompts: 1,
+      firstAt: undefined,
+      lastAt: undefined,
+      cacheHitRatio: undefined,
+      tps: undefined,
+      requestTps: undefined,
+      ttft: undefined,
+    }
+    const summary = sessionSummaryLines(usage, 60)
+      .map((line) => line.text)
+      .join("\n")
+    expect(summary).toContain(badge.label)
   })
 
   test("does not read the transcript or the catalog while the turn is running", () => {
@@ -64,16 +85,15 @@ describe("the desktop line helpers", () => {
           reads += 1
           return messages
         },
-        info: () => info,
-        listCost: 0,
+        totals: () => session,
         price: () => {
           prices += 1
           return undefined
         },
       },
-      { estimates: true },
+      options,
     )
-    expect(badge?.label).toBe("$0.0400")
+    expect(badge?.label).toBe("$0.0400 + ≈ $0.2500")
     expect(reads).toBe(0)
     expect(prices).toBe(0)
 
@@ -84,36 +104,56 @@ describe("the desktop line helpers", () => {
           reads += 1
           return messages
         },
-        info: () => info,
-        listCost: 0,
+        totals: () => session,
+        price: () => {
+          prices += 1
+          return undefined
+        },
       },
-      { estimates: true },
+      options,
     )
     expect(idle).toBeDefined()
     expect(reads).toBe(1)
   })
 
   test("hides the badge when the cost field is off", () => {
-    const options = { estimates: true, fields: { cost: false } }
-    expect(badgeForSession({ status: "idle", messages: () => messages, info: () => info, listCost: 0 }, options)).toBeUndefined()
-    expect(badgeForSession({ status: "running", messages: () => messages, info: () => info, listCost: 0 }, options)).toBeUndefined()
+    const hidden = { estimates: true, fields: { cost: false } }
+    expect(badgeForSession({ status: "idle", messages: () => messages, totals: () => session }, hidden)).toBeUndefined()
+    expect(badgeForSession({ status: "running", messages: () => messages, totals: () => session }, hidden)).toBeUndefined()
   })
 
-  test("keeps the running badge hidden when the session field is off", () => {
-    const options = { estimates: true, fields: { session: false } }
-    expect(badgeForSession({ status: "running", messages: () => messages, info: () => info, listCost: 0 }, options)).toBeUndefined()
-    expect(badgeForSession({ status: "idle", messages: () => messages, info: () => info, listCost: 0 }, options)).toBeDefined()
+  test("restores the per-turn badge when the session field is off", () => {
+    const turnOnly = { estimates: true, fields: { session: false } }
+    const idle = badgeForSession({ status: "idle", messages: () => messages, totals: () => undefined }, turnOnly)
+    const running = badgeForSession({ status: "running", messages: () => messages, totals: () => undefined }, turnOnly)
+    expect(idle?.label).toBe("$0.0200")
+    expect(running).toBeUndefined()
   })
 
-  test("hides the running badge without session info", () => {
-    expect(
-      badgeForSession({ status: "running", messages: () => messages, info: () => undefined, listCost: 0 }, { estimates: true }),
-    ).toBeUndefined()
+  test("hides the badge without session totals", () => {
+    expect(badgeForSession({ status: "idle", messages: () => messages, totals: () => undefined }, options)).toBeUndefined()
+    expect(badgeForSession({ status: "running", messages: () => messages, totals: () => undefined }, options)).toBeUndefined()
   })
 
-  test("drops the estimate from the running badge when pricing is off", () => {
+  test("keeps the session total when the transcript cannot be read", () => {
     const badge = badgeForSession(
-      { status: "running", messages: () => messages, info: () => info, listCost: 0.25 },
+      {
+        status: "idle",
+        messages: () => {
+          throw new Error("unreadable")
+        },
+        totals: () => session,
+        price: () => undefined,
+      },
+      options,
+    )
+    expect(badge?.label).toBe("$0.0400 + ≈ $0.2500")
+    expect(badge?.title).toContain("sess")
+  })
+
+  test("drops the estimate from the session badge when pricing is off", () => {
+    const badge = badgeForSession(
+      { status: "running", messages: () => messages, totals: () => session },
       { estimates: false },
     )
     expect(badge?.label).toBe("$0.0400")
@@ -121,7 +161,7 @@ describe("the desktop line helpers", () => {
   })
 
   test("hides the cost label when the cost field is off", () => {
-    const stats = lineFor({ messages, info, listCost: 0, status: "idle" })!
+    const stats = lineFor({ messages, session, status: "idle" })!
     expect(badgeLabel(stats, { estimates: true })).toContain("$")
     expect(badgeLabel(stats, { estimates: true, fields: { cost: false } })).toBeUndefined()
     expect(badgeLabel(undefined, { estimates: true })).toBeUndefined()
@@ -141,19 +181,17 @@ describe("the desktop line helpers", () => {
           listCost: 0.25,
         },
       ],
-      info: undefined,
-      listCost: 0,
+      session: undefined,
       status: "idle",
     })!
-    expect(badgeLabel(covered, { estimates: true })).toBe("≈$0.2500")
+    expect(badgeLabel(covered, { estimates: true })).toBe("≈ $0.2500")
     expect(badgeLabel(covered, { estimates: false })).toBe("$0")
   })
 
   test("shows the stored list estimate in the session segment", () => {
     const stats = lineFor({
       messages,
-      info: { cost: 0, tokens: { input: 2_000, output: 100, cache: { read: 100_000 } }, time: { created: 0 } },
-      listCost: 0.25,
+      session: { ...session, cost: 0, listCost: 0.25 },
       status: "idle",
     })!
     const text = lineTextFor(stats, { estimates: true })
@@ -163,8 +201,7 @@ describe("the desktop line helpers", () => {
   test("hides estimates when pricing is off", () => {
     const stats = lineFor({
       messages,
-      info: { cost: 0, tokens: { input: 2_000, output: 100, cache: { read: 100_000 } }, time: { created: 0 } },
-      listCost: 0.25,
+      session: { ...session, cost: 0, listCost: 0.25 },
       status: "idle",
     })!
     const text = lineTextFor(stats, { estimates: false })

@@ -39,12 +39,19 @@ export type TurnsOutput = {
   history: PanelLine[]
 }
 
-export type ListCostInput = {
+export type SessionTotalsInput = {
   sessionID: string
 }
 
-export type ListCostOutput = {
+export type SessionTotalsOutput = {
+  steps: number
+  input: number
+  cached: number
+  cacheWrite: number
+  output: number
+  reasoning: number
   cost: number
+  listCost: number
 }
 
 export type FiltersOutput = {
@@ -275,17 +282,26 @@ export const UsageInsights = Rpc.define({
       },
       errors,
     },
-    listCost: {
+    sessionTotals: {
       input: {
         type: "object",
-        properties: { sessionID: { type: "string", maxLength: 200 } },
+        properties: { sessionID: { type: "string", minLength: 1, maxLength: 200 } },
         required: ["sessionID"],
         additionalProperties: false,
       },
       output: {
         type: "object",
-        properties: { cost: { type: "number" } },
-        required: ["cost"],
+        properties: {
+          steps: { type: "number" },
+          input: { type: "number" },
+          cached: { type: "number" },
+          cacheWrite: { type: "number" },
+          output: { type: "number" },
+          reasoning: { type: "number" },
+          cost: { type: "number" },
+          listCost: { type: "number" },
+        },
+        required: ["steps", "input", "cached", "cacheWrite", "output", "reasoning", "cost", "listCost"],
         additionalProperties: false,
       },
       errors,

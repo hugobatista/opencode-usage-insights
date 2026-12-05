@@ -13,15 +13,15 @@ import {
 import { costOf, type PriceTable } from "./pricing"
 import { openStatsDbWrite } from "./stats/db"
 import { backfillListCost, dbInfo, pruneOlderThan, vacuum, wipeAll, type BackfillResult, type DbInfo, type PruneResult, type WipeResult } from "./stats/maintenance"
-import { filterOptions, overview, sessionListCost, turns, type FilterOption, type Filters } from "./stats/queries"
+import { filterOptions, overview, sessionTotalsOf, turns, type FilterOption, type Filters } from "./stats/queries"
 import type {
   BackfillInput,
   FiltersOutput,
-  ListCostInput,
-  ListCostOutput,
   PanelInput,
   PanelOutput,
   PruneInput,
+  SessionTotalsInput,
+  SessionTotalsOutput,
   TurnsInput,
   TurnsOutput,
   VacuumInput,
@@ -157,9 +157,8 @@ export function createService(db: () => Database, options: ServiceOptions) {
     return { summary, history }
   }
 
-  function listCost(input: ListCostInput): ListCostOutput {
-    if (!options.pricing) return { cost: 0 }
-    return { cost: sessionListCost(db(), input.sessionID) }
+  function sessionTotals(input: SessionTotalsInput): SessionTotalsOutput {
+    return sessionTotalsOf(db(), input.sessionID)
   }
 
   function filters(): FiltersOutput {
@@ -205,7 +204,7 @@ export function createService(db: () => Database, options: ServiceOptions) {
   return {
     panel,
     turnHistory,
-    listCost,
+    sessionTotals,
     filters,
     dbInfo: infoOf,
     prune,

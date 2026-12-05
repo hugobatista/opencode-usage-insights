@@ -27,9 +27,10 @@ import {
   type PanelSettings,
   type PanelView,
 } from "./panel-data"
+import type { Totals } from "./core"
 import { costOf, priceTable, type PriceFn, type PriceTable } from "./pricing"
 import { usageApi } from "./rpc-client"
-import type { RuntimeMessage, RuntimeSessionInfo } from "./line"
+import type { RuntimeMessage } from "./line"
 import { badgeForSession, type GuiBadge, type GuiLineOptions } from "./gui/line"
 import { UsageBadge } from "./gui/badge"
 import { UsageSettingsSections } from "./gui/settings-page"
@@ -53,9 +54,9 @@ const TurnsPanel = lazy(() => import("./gui/turns").then((module) => ({ default:
 
 /**
  * OpenCode Desktop side of the plugin. The window has no Bun and no SQLite:
- * the line comes from the server-synced transcript plus a tiny `listCost` RPC,
- * and the panel and the turn history come from the server's worker-backed
- * service. The same RPC is used by the TUI.
+ * the badge label comes from the recorded session totals, the tooltip from the
+ * server-synced transcript, and the panel and the turn history from the
+ * server's worker-backed service. The same RPC is used by the TUI.
  */
 
 const PanelStore = Store.global(
@@ -311,9 +312,13 @@ export default Plugin.define({
         ),
     )
 
-    const listCost = createLatest(
+    // The badge label is the recorded session total, the same aggregate the
+    // panel shows. Read it after a write, never on every streamed delta, and
+    // keep the result tied to its session: a source switch must not flash the
+    // previous session's total.
+    const sessionTotals = createLatest(
       () => {
-        if (!pricing()) return
+        if (resolved().format.fields.cost === false) return
         const session = ctx.sessions.current()
         if (!session) return
         return {
@@ -324,13 +329,18 @@ export default Plugin.define({
           refresh: refresh(),
         }
       },
-      (target, signal) => usageApi(target.client, { directory: target.directory }).listCost({ sessionID: target.id }, signal),
+      (target, signal) =>
+        usageApi(target.client, { directory: target.directory })
+          .sessionTotals({ sessionID: target.id }, signal)
+          .then((value) => ({ key: target.key, value })),
     )
 
-    function listCostFor(session: MountedSession): number {
+    function sessionTotalsFor(session: MountedSession): Totals | undefined {
       const current = ctx.sessions.current()
-      if (current?.key !== session.key) return 0
-      return listCost.latest?.cost ?? 0
+      if (current?.key !== session.key) return undefined
+      const latest = sessionTotals.latest
+      if (latest === undefined || latest.key !== session.key) return undefined
+      return latest.value
     }
 
     let priceCache: { key: string; table: PriceTable; at: number } | undefined
@@ -366,8 +376,7 @@ export default Plugin.define({
           {
             status: session.server.data.session.status(session.id),
             messages: () => session.server.data.session.message.list(session.id) as unknown as RuntimeMessage[],
-            info: () => session.server.data.session.get(session.id) as unknown as RuntimeSessionInfo | undefined,
-            listCost: listCostFor(session),
+            totals: () => sessionTotalsFor(session),
             price: () => priceFor(session),
           },
           lineOptions(),

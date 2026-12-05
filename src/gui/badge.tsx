@@ -5,9 +5,8 @@ import type { GuiBadge } from "./line"
 
 /**
  * The usage insights chip in the session header, next to the peak/off-peak
- * badge. It shows the finished turn's spend, or the session's accumulated spend
- * while a turn runs; the full telemetry line is the hover title, and a click
- * opens the Turns insights tab.
+ * badge. It shows the session's accumulated spend; the full telemetry line is
+ * the hover title, and a click opens the Turns insights tab.
  */
 export function UsageBadge(props: {
   readonly view: () => GuiBadge | undefined

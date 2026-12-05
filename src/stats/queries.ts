@@ -75,15 +75,22 @@ export function hasEstimate(usage: Pick<Usage, "listCost">): boolean {
 }
 
 /**
- * The list-price estimate of one session, from the steps the plugin recorded.
- * The live line uses it for the `sess` segment; a session with no recorded
- * estimate (or a database without the column) answers 0.
+ * The recorded totals of one session: every assistant step plus the host's
+ * non-step usage (compaction/title). It is the same aggregate `overview`
+ * reports for a session, and feeds the Desktop badge and the Turns insights
+ * summary.
  */
-export function sessionListCost(db: Database, sessionID: string): number {
+export function sessionTotalsOf(db: Database, sessionID: string): Usage {
+  // An empty id is not "all sessions": every caller of this function asks for
+  // one session, and the filters treat an empty session id as no filter.
+  if (sessionID === "") return emptyUsage()
+  const filter = buildWhere(undefined, { sessionID })
   const row = db
-    .query("SELECT COALESCE(SUM(list_cost), 0) AS listCost FROM steps WHERE session_id = ?")
-    .get(sessionID) as { listCost: number | null } | null
-  return row?.listCost ?? 0
+    .query(`SELECT ${USAGE_SELECT} FROM steps ${filter.where}`)
+    .get(...filter.params) as UsageRow | null
+  const usage = usageFrom(row ?? { steps: 0, input: 0, cached: 0, cacheWrite: 0, output: 0, reasoning: 0, cost: 0, listCost: 0 })
+  const other = otherUsage(db, undefined, { sessionID })
+  return { ...usage, cost: usage.cost + other.cost }
 }
 
 /**

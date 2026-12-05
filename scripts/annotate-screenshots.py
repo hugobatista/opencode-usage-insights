@@ -183,7 +183,7 @@ annotate(
         },
     ],
     [
-        {"number": 1, "text": "Turn / session spend", "color": MONEY},
+        {"number": 1, "text": "Session spend", "color": MONEY},
         {"number": 2, "text": "Usage insights panel", "color": ACCENT},
         {"number": 3, "text": "Session totals", "color": ACCENT},
         {"number": 4, "text": "Data coverage", "color": ACCENT},

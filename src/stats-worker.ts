@@ -26,7 +26,7 @@ type WorkerInit = {
 
 type WorkerRequest = {
   id: number
-  method: "panel" | "turns" | "listCost" | "filters" | "dbInfo" | "prune" | "wipe" | "vacuum" | "backfill"
+  method: "panel" | "turns" | "sessionTotals" | "filters" | "dbInfo" | "prune" | "wipe" | "vacuum" | "backfill"
   input: unknown
   /** Serialized catalog for a backfill; undefined for every other method. */
   prices?: [string, ModelPrice][] | undefined
@@ -87,8 +87,8 @@ function run(request: WorkerRequest): unknown {
         return service.panel(request.input as PanelInput)
       case "turns":
         return service.turnHistory(request.input as TurnsInput)
-      case "listCost":
-        return service.listCost(request.input as { sessionID: string })
+      case "sessionTotals":
+        return service.sessionTotals(request.input as { sessionID: string })
       case "filters":
         return service.filters()
       case "dbInfo":

@@ -8,9 +8,10 @@ plugin stores a list-price estimate in `steps.list_cost` (USD per 1M tokens).
 | Surface | Price source |
 | --- | --- |
 | Server recorder and backfill | `ctx.model.list()` |
-| Live line (TUI/Desktop) | `data.location.model.list(location)` |
+| Live line (TUI and Desktop tooltip) | `data.location.model.list(location)` |
 | Panel, sidebar, NDJSON, CLI | stored `steps.list_cost` |
-| `sess` segment | `SUM(list_cost)` over the RPC |
+| Desktop badge | stored `steps.cost` + `usage.cost` and `steps.list_cost`, the same as the Turns insights session block |
+| `sess` segment (TUI) | `listCost` over the `sessionTotals` RPC |
 
 The host resolves provider config/overrides. The plugin does not read
 `~/.cache/opencode/models.json`, does not use `opencode models` for prices, and
@@ -33,10 +34,12 @@ stored in `usage`, keyed by the host event ID, and included in the overview,
 periods and sessions totals; it is not attributed to a model because the host
 record carries none. See [internals.md](internals.md#non-step-usage).
 
-The live line's turn estimate uses the client's current model list; the `sess`
-segment and historical views use the stored estimate, which freezes the price at
-recording time. If the plugin started mid-session, the estimate covers only the
-recorded steps; the charged total still follows the host.
+The live line's turn estimate uses the client's current model list; the Desktop
+badge and the historical views use the stored totals and list estimates, which
+freeze the price at recording time. The TUI `sess` segment uses the host charged
+total plus the stored estimate. If the plugin started mid-session, the badge and
+the panel can be incomplete where the TUI `sess` charged total still follows the
+host.
 
 Turning **List-price estimates** off in Settings hides estimates and disables the
 backfill without deleting data. The `db` view counts `$0` steps without an

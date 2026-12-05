@@ -3,12 +3,12 @@ import {
   UsageInsights,
   type BackfillInput,
   type FiltersOutput,
-  type ListCostInput,
-  type ListCostOutput,
   type PanelInput,
   type PanelOutput,
   type PruneInput,
   type RecordedEvent,
+  type SessionTotalsInput,
+  type SessionTotalsOutput,
   type TurnsInput,
   type TurnsOutput,
   type VacuumInput,
@@ -41,8 +41,8 @@ export function usageApi(client: OpenCodeClient, location?: UsageLocation | unde
       rpc.panel(input, options(signal)) as Promise<PanelOutput>,
     turns: (input: TurnsInput, signal?: AbortSignal) =>
       rpc.turns(input, options(signal)) as Promise<TurnsOutput>,
-    listCost: (input: ListCostInput, signal?: AbortSignal) =>
-      rpc.listCost(input, options(signal)) as Promise<ListCostOutput>,
+    sessionTotals: (input: SessionTotalsInput, signal?: AbortSignal) =>
+      rpc.sessionTotals(input, options(signal)) as Promise<SessionTotalsOutput>,
     filters: (signal?: AbortSignal) => rpc.filters({}, options(signal)) as Promise<FiltersOutput>,
     dbInfo: (signal?: AbortSignal) => rpc.dbInfo({}, options(signal)) as Promise<import("./stats/maintenance").DbInfo>,
     prune: (input: PruneInput, signal?: AbortSignal) =>

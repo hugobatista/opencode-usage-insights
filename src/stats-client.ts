@@ -25,7 +25,7 @@ export class StatsError extends Error {
   }
 }
 
-export type StatsMethod = "panel" | "turns" | "listCost" | "filters" | "dbInfo" | "prune" | "wipe" | "vacuum" | "backfill"
+export type StatsMethod = "panel" | "turns" | "sessionTotals" | "filters" | "dbInfo" | "prune" | "wipe" | "vacuum" | "backfill"
 
 type Pending = {
   resolve: (value: unknown) => void
@@ -159,8 +159,8 @@ export class StatsClient {
         return service.panel(input as never)
       case "turns":
         return service.turnHistory(input as never)
-      case "listCost":
-        return service.listCost(input as never)
+      case "sessionTotals":
+        return service.sessionTotals(input as never)
       case "filters":
         return service.filters()
       case "dbInfo":

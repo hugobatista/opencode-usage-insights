@@ -153,9 +153,11 @@ different rules on purpose:
 - **Money is always summed.** Every step of a turn is paid for, so the turn's
   cost is the sum over its steps whatever the token view shows (`totalsText`
   takes the cost explicitly for that reason, never the `latest` step's share).
-  For the session, the charged cost is the one the host reports; the list
-  estimate is `SUM(list_cost)` over the plugin's recorded steps, fetched over
-  the RPC and cached by the client, invalidated on every write event.
+  For the TUI `sess` segment, the charged cost is the one the host reports; the
+  list estimate is `SUM(list_cost)` over the plugin's recorded steps, fetched
+  over the RPC and cached by the client, invalidated on every write event. The
+  Desktop badge uses the recorded totals instead (see below), so it matches the
+  Turns insights session block.
 - **A zero cost is left out.** A free model reads as free instead of repeating
   `$0`; `fields.cost: false` hides both charged cost and estimate.
 - **A list estimate is labelled.** OpenCode 2.2.0 trusts a reported `cost: 0`
@@ -163,10 +165,11 @@ different rules on purpose:
   subscription-covered requests. The recorder keeps that charged `0` and stores
   the model-list price in `list_cost`; the line renders `cost ≈ $0.0344`. A turn
   that mixes charged and estimated steps renders both parts
-  (`cost $0.12 + ≈ $3.40`) rather than adding them silently. The `sess`
+  (`cost $0.12 + ≈ $3.40`) rather than adding them silently. The TUI `sess`
   segment applies the same rule: the host's charged total plus the estimate
   summed from the recorded steps, so a Go session shows its list cost there
-  too.
+  too. The Desktop badge reads the recorded session totals, including the
+  non-step usage, so its value is the one the Turns insights summary shows.
 - **Switches the line warns about are between turns.** A provider change against
   the previous prompt is `changed`, a model change inside one provider is
   `model changed`; the same comparison between *steps* is what the `models`
@@ -183,9 +186,10 @@ host's reported charge; the plugin does not recalculate it.
 | Surface | Source |
 | --- | --- |
 | Server recorder and backfill | `ctx.model.list()` → `ModelListOutput.data: ModelInfo[]` |
-| Live line (TUI/Desktop) | `data.location.model.list(location)` → `ModelInfo[] \| undefined` |
+| Live line (TUI and Desktop tooltip) | `data.location.model.list(location)` → `ModelInfo[] \| undefined` |
 | Panel, sidebar, NDJSON, CLI report | stored `steps.list_cost` |
-| `sess` segment | `SUM(list_cost)` from the database, served over the RPC |
+| Desktop badge | stored `steps.cost` + `usage.cost` and `steps.list_cost`, served over `sessionTotals` |
+| `sess` segment (TUI) | `listCost` from the `sessionTotals` RPC |
 
 Each `ModelInfo` carries the prices in `cost: ModelCost[]`, with
 `input`, `output`, `cache.read`, `cache.write` and an optional
@@ -439,9 +443,10 @@ TUI line and the Desktop header badge. The rules it keeps are:
   request, and the worker runs the query off the server's event loop. The
   panel's and the history's rows are shared; the file's own numbers (`dbInfo`)
   are only asked for by the `db` view.
-- **The Desktop badge reads the session mid-turn.** While a turn runs it reads
-  the host's session cost and tokens plus the cached list estimate, both O(1),
-  and never the transcript; only an idle badge walks the transcript tail.
+- **The Desktop badge reads the recorded session totals.** The label is the
+  `sessionTotals` RPC — one indexed aggregate over the session's steps plus the
+  non-step usage — and never the transcript. Only the idle tooltip walks the
+  transcript tail to add the last turn's details.
 - **The panel's cost is the range it shows.** A view folds the steps of its
   range — in SQLite where the answer is a sum or a count, in JavaScript where it
   is a percentile or a comparison between consecutive steps. That is why the

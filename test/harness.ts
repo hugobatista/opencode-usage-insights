@@ -210,7 +210,7 @@ export function createHarness(config: HarnessConfig = {}) {
   const dataRpc = {
     panel: (input: unknown) => Promise.resolve().then(() => currentService().panel(input as never)),
     turns: (input: unknown) => Promise.resolve().then(() => currentService().turnHistory(input as never)),
-    listCost: (input: unknown) => Promise.resolve().then(() => currentService().listCost(input as never)),
+    sessionTotals: (input: unknown) => Promise.resolve().then(() => currentService().sessionTotals(input as never)),
     filters: () => Promise.resolve().then(() => currentService().filters()),
     dbInfo: () => Promise.resolve().then(() => currentService().dbInfo()),
     prune: (input: unknown) => Promise.resolve().then(() => currentService().prune(input as never)),

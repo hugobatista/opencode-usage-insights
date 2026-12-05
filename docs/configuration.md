@@ -64,7 +64,7 @@ per server: a client connected to another server reads that server's value.
 | --- | --- | --- |
 | `pricing` | `true` | Price steps the host reports as free, and show the `≈` estimates. Off hides them everywhere and disables the historical backfill without deleting data. |
 | `turnTotals` | `"latest"` | `latest` shows the prompt size the turn ended with; `sum` adds every step of the turn. |
-| `fields` | all on except `reasoning` | Which segments the telemetry line shows. |
+| `fields` | all on except `reasoning` | Which segments the telemetry line shows. The `session` field also controls the Desktop badge: on shows the session total, off shows the finished turn (and hides the badge while a turn runs). |
 | `labels` | the built-in English labels | Text shown for each line segment. An empty label hides it. |
 | `panel` | `true` | Show the `/usage-insights` statistics panel and its commands. |
 | `sidebar` | `true` | TUI only: show the session summary and per-prompt history in the sidebar. The Desktop history is the Turns insights tab. |

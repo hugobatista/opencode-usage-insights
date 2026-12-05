@@ -320,9 +320,9 @@ export default Plugin.define({
       }
       pendingListCost.add(sessionID)
       try {
-        const result = await api.listCost({ sessionID })
+        const result = await api.sessionTotals({ sessionID })
         setListCosts((current) => {
-          const next = { ...current, [sessionID]: result.cost }
+          const next = { ...current, [sessionID]: result.listCost }
           const keys = Object.keys(next)
           if (keys.length > 512) for (const key of keys.slice(0, keys.length - 512)) delete next[key]
           return next

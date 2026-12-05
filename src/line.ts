@@ -148,8 +148,10 @@ function toModelRef(model: RuntimeModelRef | undefined): { providerID: string; i
 }
 
 /**
- * Session-wide accumulated usage: the host's tokens and charged cost, plus the
- * list-price estimate the plugin recorded for the session's steps.
+ * Session-wide accumulated usage for the TUI line: the host's tokens and
+ * charged cost, plus the list-price estimate the plugin recorded for the
+ * session's steps. The Desktop badge reads the recorded totals over the RPC
+ * instead.
  */
 /** A count from a host payload: finite, non-negative and integral. */
 function countOf(value: unknown): number {
