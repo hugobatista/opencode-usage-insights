@@ -109,7 +109,7 @@
     "effect": "4.1.0",
     "solid-js": "1.9.20",
     "typescript": "^7.0.2",
-    "vite": "^7",
+    "vite": "^8.0.0",
     "vite-plugin-solid": "^2.11.17"
   }
 }
