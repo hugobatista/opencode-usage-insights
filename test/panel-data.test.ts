@@ -39,6 +39,7 @@ import {
   sparkline,
   truncate,
   truncateMiddle,
+  truncateParts,
   turnsLines,
   viewBar,
   type PanelLine,
@@ -918,6 +919,94 @@ describe("panel chrome", () => {
     const reached = block(100, Date.UTC(2026, 11, 9, 0, 0), true)
     expect(reached[2]?.text).toBe("monthly limit reached")
     expect(reached[2]?.tone).toBe("danger")
+  })
+
+  test("colours each compact meter with its own severity", () => {
+    const now = Date.UTC(2026, 11, 9, 0, 0)
+    const lines = goSidebarLines(
+      {
+        kind: "ok",
+        quota: {
+          rolling: { percent: 100, limited: true, resetsAt: now + 5 * 60 * 60 * 1000 },
+          weekly: { percent: 92, limited: false, resetsAt: now + 6 * 24 * 60 * 60 * 1000 },
+          monthly: { percent: 40, limited: false, resetsAt: Date.UTC(2026, 11, 15, 0, 0) },
+          observedAt: now,
+        },
+      },
+      now,
+      34,
+    )
+    const meters = lines[1]!
+    expect(meters.text).toBe("5h 100% · week 92% · month 40%")
+    expect(meters.tone).toBe("danger")
+    expect(meters.parts).toEqual([
+      { text: "5h 100%", tone: "danger" },
+      { text: " · ", tone: "muted" },
+      { text: "week 92%", tone: "warning" },
+      { text: " · ", tone: "muted" },
+      { text: "month 40%", tone: "base" },
+    ])
+    expect(meters.parts?.map((part) => part.text).join("")).toBe(meters.text)
+    expect(lines[2]?.tone).toBe("muted")
+  })
+
+  test("keeps the compact meter tones when the width truncates", () => {
+    const now = Date.UTC(2026, 11, 9, 0, 0)
+    const lines = goSidebarLines(
+      {
+        kind: "ok",
+        quota: {
+          rolling: { percent: 100, limited: true, resetsAt: now + 5 * 60 * 60 * 1000 },
+          weekly: { percent: 92, limited: false, resetsAt: now + 6 * 24 * 60 * 60 * 1000 },
+          monthly: { percent: 40, limited: false, resetsAt: Date.UTC(2026, 11, 15, 0, 0) },
+          observedAt: now,
+        },
+      },
+      now,
+      24,
+    )
+    const meters = lines[1]!
+    expect(meters.text).toBe("5h 100% · week 92% · mo…")
+    expect(meters.text.length).toBe(24)
+    expect(meters.parts?.map((part) => part.text).join("")).toBe(meters.text)
+    expect(meters.parts?.at(-1)).toEqual({ text: "…", tone: "base" })
+    expect(truncateParts([{ text: "week 92%", tone: "warning" }], 5)).toEqual([
+      { text: "week", tone: "warning" },
+      { text: "…", tone: "warning" },
+    ])
+  })
+
+  test("colours the Go view meters with the same band", () => {
+    const now = Date.UTC(2026, 11, 9, 0, 0)
+    const view = (rolling: number, weekly: number, monthly: number, limited = false) =>
+      goQuotaLines(
+        {
+          kind: "ok",
+          quota: {
+            rolling: { percent: rolling, limited: false, resetsAt: now + 5 * 60 * 60 * 1000 },
+            weekly: { percent: weekly, limited: false, resetsAt: now + 6 * 24 * 60 * 60 * 1000 },
+            monthly: { percent: monthly, limited, resetsAt: Date.UTC(2026, 11, 15, 0, 0) },
+            observedAt: now,
+          },
+        },
+        { now, width: 120 },
+      )
+
+    const normal = view(2, 9, 40)
+    expect(find(normal, "rolling")?.tone).toBe("base")
+    expect(find(normal, "weekly")?.tone).toBe("base")
+    expect(find(normal, "monthly  [")?.tone).toBe("base")
+    expect(find(normal, "status")?.tone).toBe("base")
+
+    const warning = view(90, 95, 40)
+    expect(find(warning, "rolling")?.tone).toBe("warning")
+    expect(find(warning, "weekly")?.tone).toBe("warning")
+    expect(find(warning, "monthly  [")?.tone).toBe("base")
+    expect(find(warning, "status")?.tone).toBe("base")
+
+    const danger = view(12, 72, 100, true)
+    expect(find(danger, "monthly  [")?.tone).toBe("danger")
+    expect(find(danger, "status")?.tone).toBe("danger")
   })
 
   test("the key hints match the view that is open", () => {

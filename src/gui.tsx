@@ -32,7 +32,7 @@ import { costOf, priceTable, type PriceFn, type PriceTable } from "./pricing"
 import { usageApi } from "./rpc-client"
 import type { RuntimeMessage } from "./line"
 import { badgeForSession, type GuiBadge, type GuiLineOptions } from "./gui/line"
-import { UsageBadge } from "./gui/badge"
+import { SessionUsageBadge } from "./gui/badge"
 import { UsageSettingsSections } from "./gui/settings-page"
 import { createSettingsSync, type SettingsSync } from "./settings-client"
 import {
@@ -665,11 +665,13 @@ export default Plugin.define({
       at: "session.header",
       order: 90,
       render: (input) => (
-        <UsageBadge
+        <SessionUsageBadge
+          session={input.session}
           view={() => badgeForMounted(input.session)}
           icon={ctx.icons.usage}
           compact={input.compact}
           panelEnabled={panelEnabled()}
+          quotaEnabled={quotaReady()}
           open={() => openTurns(input.session)}
         />
       ),

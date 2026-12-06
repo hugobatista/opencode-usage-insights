@@ -159,7 +159,9 @@ early to project. The `renews` line is the exact `monthly.resetsAt` in local
 time, with its countdown. The forecast line is muted below 90%, uses the theme's
 warning colour from 90% and its danger colour from 100%; the colour reinforces
 the percentage rather than replacing it, so the line still reads in a monochrome
-terminal.
+terminal. The three current meters use the same band: default below 90%, warning
+from 90%, danger at 100% or when the host marks the meter limited. The `status`
+line turns danger when a meter has reached its limit.
 
 The TUI sidebar and the Desktop **Turns insights** tab show the compact form:
 
@@ -170,8 +172,11 @@ forecast ~75% at reset
 renews 17 Dec 12:25
 ```
 
-When the projection passes 100% the line reads `forecast ~113% at reset` in the
-danger colour, so the warning and the number live on the same line.
+Each value in the compact meter line carries its own tone, so a limited 5-hour
+window does not paint the weekly window; the separators stay muted. The block
+keeps the same four lines. When the projection passes 100% the forecast line
+reads `forecast ~113% at reset` in the danger colour, so the warning and the
+number live on the same line.
 
 The values come from the host's local usage-limits endpoint. The plugin never
 reads the Console API key and makes no external request; turning **Allowance

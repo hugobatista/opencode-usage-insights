@@ -2,6 +2,9 @@ import { describe, expect, test } from "bun:test"
 import {
   previousCycleStart,
   forecastMonthly,
+  meterSeverity,
+  metersSeverity,
+  quotaSeverity,
   quotaBar,
   quotaChart,
   quotaStatus,
@@ -129,6 +132,59 @@ describe("forecast severity", () => {
     const forecast = forecastMonthly(meter({ percent: 2 }), START + 10 * 60 * 1000)
     expect(forecast.available).toBe(false)
     expect(forecast.severity).toBe("normal")
+  })
+})
+
+describe("meter severity", () => {
+  test("is normal below the shared 90% band", () => {
+    expect(meterSeverity(meter({ percent: 0 }))).toBe("normal")
+    expect(meterSeverity(meter({ percent: 89 }))).toBe("normal")
+  })
+
+  test("warns from 90%", () => {
+    expect(meterSeverity(meter({ percent: 90 }))).toBe("warning")
+    expect(meterSeverity(meter({ percent: 99 }))).toBe("warning")
+  })
+
+  test("turns danger at 100% or when the host limits the meter", () => {
+    expect(meterSeverity(meter({ percent: 100 }))).toBe("danger")
+    expect(meterSeverity(meter({ percent: 12, limited: true }))).toBe("danger")
+  })
+
+  test("does not trust a non-finite percentage", () => {
+    expect(meterSeverity(meter({ percent: Number.NaN }))).toBe("normal")
+  })
+})
+
+describe("quota severity", () => {
+  test("takes the worst of the three meters", () => {
+    expect(metersSeverity(quota())).toBe("normal")
+    expect(metersSeverity(quota({ weekly: meter({ percent: 90 }) }))).toBe("warning")
+    expect(metersSeverity(quota({ rolling: meter({ percent: 100, limited: true }) }))).toBe("danger")
+    expect(metersSeverity(quota({ monthly: meter({ percent: 100, limited: true }) }))).toBe("danger")
+  })
+
+  test("keeps the forecast out of the meters-only severity", () => {
+    const now = Date.UTC(2026, 11, 9, 0, 0)
+    // 90% at day 24 of 30 projects 112.5%: the forecast is danger while the
+    // current monthly meter is only warning.
+    expect(metersSeverity(quota({ monthly: meter({ percent: 90 }) }))).toBe("warning")
+    expect(quotaSeverity(quota({ monthly: meter({ percent: 90 }) }), now)).toBe("danger")
+  })
+
+  test("a warning forecast lifts the badge without a warning meter", () => {
+    const now = Date.UTC(2026, 11, 9, 0, 0)
+    const value = quota({ monthly: meter({ percent: 75 }) })
+    expect(metersSeverity(value)).toBe("normal")
+    expect(quotaSeverity(value, now)).toBe("warning")
+  })
+
+  test("is normal when every meter and the forecast are normal", () => {
+    expect(quotaSeverity(quota(), Date.UTC(2026, 11, 1, 0, 0))).toBe("normal")
+  })
+
+  test("a warning meter lifts the whole badge to warning", () => {
+    expect(quotaSeverity(quota({ rolling: meter({ percent: 92 }) }), Date.UTC(2026, 11, 1, 0, 0))).toBe("warning")
   })
 })
 

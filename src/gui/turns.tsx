@@ -8,6 +8,7 @@ import { fetchGoQuota } from "../quota-client"
 import { usageApi } from "../rpc-client"
 import { subscriptionName } from "./go"
 import { toneClass } from "./line"
+import { PanelLineText } from "./line-text"
 import { createPanelMeasure } from "./measure"
 
 /**
@@ -82,7 +83,11 @@ export function TurnsPanel(props: {
   const QuotaBlock = () => (
     <Show when={quotaLines().length > 0}>
       <For each={quotaLines()}>
-        {(line) => <div data-slot="oui-line" class={toneClass(line.tone)}>{line.text}</div>}
+        {(line) => (
+          <div data-slot="oui-line" class={toneClass(line.tone)}>
+            <PanelLineText line={line} />
+          </div>
+        )}
       </For>
       <div data-slot="oui-divider" aria-hidden="true" />
     </Show>
@@ -123,7 +128,11 @@ export function TurnsPanel(props: {
             <div data-slot="oui-lines" style={{ "font-family": ctx.appearance.font("mono") }}>
               <QuotaBlock />
               <For each={lines(latest().summary)}>
-                {(line) => <div data-slot="oui-line" class={toneClass(line.tone)}>{line.text}</div>}
+                {(line) => (
+                  <div data-slot="oui-line" class={toneClass(line.tone)}>
+                    <PanelLineText line={line} />
+                  </div>
+                )}
               </For>
               <Show
                 when={latest().history.length > 0}
@@ -131,7 +140,11 @@ export function TurnsPanel(props: {
               >
                 <div data-slot="oui-divider" aria-hidden="true" />
                 <For each={lines(latest().history)}>
-                  {(line) => <div data-slot="oui-line" class={toneClass(line.tone)}>{line.text}</div>}
+                  {(line) => (
+                    <div data-slot="oui-line" class={toneClass(line.tone)}>
+                      <PanelLineText line={line} />
+                    </div>
+                  )}
                 </For>
               </Show>
             </div>

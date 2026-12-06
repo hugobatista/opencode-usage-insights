@@ -355,10 +355,13 @@ exhaustAt = now + (100 - percent) / rate
 The projection is shown only after 30 minutes of the cycle, and only when the
 percent is a useful signal; a fresh cycle reads `too early to project`. A
 limited or 100% meter reads `monthly limit reached` instead of a projection.
-The forecast carries a severity for the clients: `normal` below 90% at the
-reset, `warning` from 90% and `danger` at 100% or when the meter is limited.
-The forecast line uses it as a colour while keeping the percentage in the text,
-so a monochrome terminal still shows the state.
+The same severity band is shared by the clients: `normal` below 90%,
+`warning` from 90% and `danger` at 100% or when a meter is limited. For the
+forecast the percentage is the projection at the reset; for the three live
+meters it is the current percentage. The forecast line uses it as a colour
+while keeping the percentage in the text, so a monochrome terminal still shows
+the state. The Desktop header badge takes the worst of the three meters and the
+forecast, so the session spend follows the allowance state.
 There is deliberately no sample history: the host exposes one current value, so
 a line chart would imply observations the plugin never took. The Desktop draws
 current-versus-forecast bars from this single sample. If a real trend chart is

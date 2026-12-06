@@ -22,6 +22,7 @@ import { usageApi } from "../rpc-client"
 import type { FiltersOutput, PanelInput } from "../rpc"
 import { GoQuotaView, subscriptionName } from "./go"
 import { toneClass } from "./line"
+import { PanelLineText } from "./line-text"
 import { createPanelMeasure } from "./measure"
 
 /**
@@ -442,7 +443,11 @@ export function UsagePanel(props: Props) {
                   {(line) => (
                     <Show
                       when={line.row !== undefined}
-                      fallback={<div data-slot="oui-line" class={toneClass(line.tone)}>{line.text}</div>}
+                      fallback={
+                        <div data-slot="oui-line" class={toneClass(line.tone)}>
+                          <PanelLineText line={line} />
+                        </div>
+                      }
                     >
                       <button
                         type="button"
@@ -451,7 +456,7 @@ export function UsagePanel(props: Props) {
                         class={toneClass(line.tone)}
                         onClick={() => drill(line.row!)}
                       >
-                        {line.text}
+                        <PanelLineText line={line} />
                       </button>
                     </Show>
                   )}

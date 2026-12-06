@@ -18,8 +18,8 @@ export const DEFAULT_QUOTA_NAME = "OpenCode Go"
 const DAY_MS = 24 * 60 * 60 * 1000
 /** Below this much of a cycle the integer percentage is too coarse to project. */
 const MIN_FORECAST_ELAPSED_MS = 30 * 60 * 1000
-/** The projected percentage at which the forecast starts to warn. */
-const FORECAST_WARNING_PERCENT = 90
+/** The percentage at which a meter or the forecast starts to warn. */
+export const QUOTA_WARNING_PERCENT = 90
 
 /**
  * The subscription label shown in the UI. The host's usage payload has no
@@ -173,7 +173,7 @@ export function forecastMonthly(meter: GoMeter, now: number): MonthlyForecast {
   const severity: QuotaSeverity =
     reached || projectedPercent >= 100
       ? "danger"
-      : available && projectedPercent >= FORECAST_WARNING_PERCENT
+      : available && projectedPercent >= QUOTA_WARNING_PERCENT
         ? "warning"
         : "normal"
 
@@ -190,6 +190,39 @@ export function forecastMonthly(meter: GoMeter, now: number): MonthlyForecast {
     willExhaust,
     severity,
   }
+}
+
+/** The more urgent of two severities. */
+function worst(first: QuotaSeverity, second: QuotaSeverity): QuotaSeverity {
+  if (first === "danger" || second === "danger") return "danger"
+  if (first === "warning" || second === "warning") return "warning"
+  return "normal"
+}
+
+/**
+ * How urgent a current meter is: danger at the limit, warning from the same
+ * 90% band the forecast uses. The text always carries the number too.
+ */
+export function meterSeverity(meter: GoMeter): QuotaSeverity {
+  const percent = clamp(finite(meter.percent) ? meter.percent : 0, 0, 100)
+  if (meter.limited === true || percent >= 100) return "danger"
+  return percent >= QUOTA_WARNING_PERCENT ? "warning" : "normal"
+}
+
+/** The most urgent of the three live meters. */
+export function metersSeverity(quota: GoQuota): QuotaSeverity {
+  return worst(
+    worst(meterSeverity(quota.rolling), meterSeverity(quota.weekly)),
+    meterSeverity(quota.monthly),
+  )
+}
+
+/**
+ * The most urgent of the live meters and the monthly forecast. The header
+ * badge uses it so the session spend follows the allowance state.
+ */
+export function quotaSeverity(quota: GoQuota, now: number): QuotaSeverity {
+  return worst(metersSeverity(quota), forecastMonthly(quota.monthly, now).severity)
 }
 
 /** The values a bar chart needs, with the projection clamped to the track. */

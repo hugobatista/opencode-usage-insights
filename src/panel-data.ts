@@ -37,6 +37,8 @@ import {
   formatRenewal,
   formatRenewalCompact,
   forecastMonthly,
+  meterSeverity,
+  metersSeverity,
   quotaBar,
   quotaStatus,
   type GoMeter,
@@ -70,6 +72,12 @@ export type Granularity = (typeof GRANULARITIES)[number]
 
 export type PanelTone = "base" | "muted" | "warning" | "danger" | "accent"
 
+/** One coloured run of a line. Used when values in one line need their own tone. */
+export type PanelPart = {
+  text: string
+  tone?: PanelTone
+}
+
 /** What a selectable line stands for; Enter drills into it. */
 export type PanelRow = {
   kind: "model" | "session" | "period" | "provider" | "turn" | "prune" | "wipe"
@@ -80,6 +88,8 @@ export type PanelRow = {
 export type PanelLine = {
   text: string
   tone?: PanelTone
+  /** Coloured runs; when present, `text` is their concatenation. */
+  parts?: readonly PanelPart[] | undefined
   row?: PanelRow | undefined
   /** TUI-only key hint; the desktop GUI filters these lines out. */
   hint?: boolean | undefined
@@ -282,6 +292,41 @@ export function truncate(value: string, width: number): string {
   const clean = sanitizeText(value)
   if (clean.length <= width) return clean
   return `${clean.slice(0, width - 1).trimEnd()}…`
+}
+
+/**
+ * Cut coloured runs to `width` cells while keeping each run's tone. The
+ * ellipsis inherits the tone of the run it cuts, so the last visible colour
+ * still describes the truncated value.
+ */
+export function truncateParts(parts: readonly PanelPart[], width: number): PanelPart[] {
+  if (width <= 0) return []
+  const clean = parts.map((part) => ({
+    text: sanitizeText(part.text),
+    ...(part.tone !== undefined ? { tone: part.tone } : {}),
+  }))
+  const total = clean.reduce((sum, part) => sum + part.text.length, 0)
+  if (total <= width) return clean
+  if (width <= 1) return []
+  const budget = width - 1
+  const visible: PanelPart[] = []
+  let used = 0
+  for (const part of clean) {
+    const room = budget - used
+    if (room <= 0) break
+    if (part.text.length <= room) {
+      visible.push(part)
+      used += part.text.length
+      continue
+    }
+    const head = part.text.slice(0, room).trimEnd()
+    if (head !== "") visible.push({ ...part, text: head })
+    used = budget
+    break
+  }
+  const last = visible[visible.length - 1]
+  visible.push({ text: "…", ...(last?.tone !== undefined ? { tone: last.tone } : {}) })
+  return visible
 }
 
 /** Keep both ends of a long id: the family reads first, the `#variant` last. */
@@ -626,12 +671,12 @@ function quotaMeterLine(label: string, meter: GoMeter, now: number): PanelLine {
   const countdown = formatCountdown(meter.resetsAt, now)
   return {
     text: `  ${padCell(label, 9)}${quotaBar(meter.percent)}  ${state} · ${countdown === "due" ? "resets due" : `resets in ${countdown}`}`,
-    tone: meter.limited || meter.percent >= 100 ? "danger" : "base",
+    tone: severityTone(meterSeverity(meter)),
   }
 }
 
-/** The forecast severity as a line tone; `normal` reads as the default tone. */
-function severityTone(severity: QuotaSeverity): PanelTone {
+/** The quota severity as a line tone; `normal` reads as the default tone. */
+export function severityTone(severity: QuotaSeverity): PanelTone {
   switch (severity) {
     case "danger":
       return "danger"
@@ -678,7 +723,7 @@ export function goQuotaLines(
   const forecast = forecastMonthly(quota.monthly, now)
 
   push(`${name} · ${workspace}`, "accent")
-  push(`status    ${status}`, status === "active" ? "base" : "warning")
+  push(`status    ${status}`, status === "active" ? "base" : "danger")
   // The three meters keep their own line; the helper carries the tone.
   lines.push(quotaMeterLine("rolling", quota.rolling, now))
   lines.push(quotaMeterLine("weekly", quota.weekly, now))
@@ -730,12 +775,17 @@ export function goSidebarLines(
 ): PanelLine[] {
   if (state?.kind !== "ok" || width <= 0) return []
   const quota = state.quota
-  const status = quotaStatus(quota)
   const forecast = forecastMonthly(quota.monthly, now)
-  const base = `5h ${Math.round(quota.rolling.percent)}% · week ${Math.round(
-    quota.weekly.percent,
-  )}% · month ${Math.round(quota.monthly.percent)}%`
-  const baseTone: PanelTone = status !== "active" ? "warning" : "base"
+  const meters = truncateParts(
+    [
+      { text: `5h ${Math.round(quota.rolling.percent)}%`, tone: severityTone(meterSeverity(quota.rolling)) },
+      { text: " · ", tone: "muted" },
+      { text: `week ${Math.round(quota.weekly.percent)}%`, tone: severityTone(meterSeverity(quota.weekly)) },
+      { text: " · ", tone: "muted" },
+      { text: `month ${Math.round(quota.monthly.percent)}%`, tone: severityTone(meterSeverity(quota.monthly)) },
+    ],
+    width,
+  )
   let forecastText = "forecast too early"
   let forecastTone: PanelTone = "muted"
   if (forecast.reached || quota.monthly.limited) {
@@ -749,7 +799,11 @@ export function goSidebarLines(
   }
   return [
     { text: truncate(name, width), tone: "accent" },
-    { text: truncate(base, width), tone: baseTone },
+    {
+      text: meters.map((part) => part.text).join(""),
+      tone: severityTone(metersSeverity(quota)),
+      parts: meters,
+    },
     { text: truncate(forecastText, width), tone: forecastTone },
     { text: truncate(`renews ${formatRenewalCompact(quota.monthly.resetsAt)}`, width), tone: "muted" },
   ]

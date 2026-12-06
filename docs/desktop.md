@@ -16,18 +16,25 @@ rest.
 Next to the peak/off-peak badge, the usage insights badge shows the session's
 accumulated spend (`≈ $1.90` on a Go session; `$0.1200 + ≈ $3.40` when charged
 and covered steps mix). It reads the same recorded totals as the Turns insights
-session block, so their cost agrees. Hovering shows the full telemetry line;
-clicking it opens **Turns insights**. The shared line settings apply to the
-line, the badge label/tooltip and the panel: turning off the cost field hides
-the badge, and turning off the session field makes it show the finished turn's
-spend instead (and hides it while a turn runs).
+session block, so their cost agrees. When the allowance read is on and any of
+the 5-hour, weekly or monthly meters, or the monthly forecast, leaves the normal
+band, the badge text and icon take the warning or danger colour; danger wins.
+Hovering shows the full telemetry line; clicking it opens **Turns insights**.
+The shared line settings apply to the line, the badge label/tooltip and the
+panel: turning off the cost field hides the badge, and turning off the session
+field makes it show the finished turn's spend instead (and hides it while a turn
+runs).
 
 ## Usage insights and Turns insights
 
 `/usage-insights` (alias `/insights`) opens **Usage insights** in the side
 region. It has the same ten views, five ranges, drill-downs, sorting and filters
 as the TUI, plus the database view's maintenance buttons. The view menu lists
-**OpenCode Go** immediately after **Overview**.
+**OpenCode Go** immediately after **Overview**. In the `go` view each meter's
+value and fill use the same warning/danger band as the forecast: accent
+normally, warning from 90%, danger at 100% or when the host marks the meter
+limited. The compact Go block in Turns insights colours each of the three meter
+values independently.
 
 **Turns insights** shows the current session's history; its session block reads
 the same totals as the header badge. `/usage-insights turns` opens the same

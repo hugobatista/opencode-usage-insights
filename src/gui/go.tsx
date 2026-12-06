@@ -1,7 +1,7 @@
 /** @jsxImportSource solid-js */
 import { Show, createMemo } from "solid-js"
 import { usePlugin, type MountedSession } from "@opencode/plugin/gui"
-import { formatCountdown, formatRenewal, quotaChart, quotaNameOf, quotaStatus, type GoMeter, type QuotaFetch } from "../quota"
+import { formatCountdown, formatRenewal, meterSeverity, quotaChart, quotaNameOf, quotaStatus, type GoMeter, type QuotaFetch } from "../quota"
 
 /**
  * The Desktop `go` view. The native Usage dialog already lists the three
@@ -38,13 +38,14 @@ function whole(value: number): number {
 
 function MeterRow(props: { readonly label: string; readonly meter: GoMeter; readonly now: number }) {
   const percent = () => whole(props.meter.percent)
+  const severity = () => meterSeverity(props.meter)
   const reached = () => props.meter.limited || percent() >= 100
   const countdown = () => formatCountdown(props.meter.resetsAt, props.now)
   return (
     <div data-slot="oui-go-meter">
       <div data-slot="oui-go-meter-head">
         <span data-slot="oui-go-meter-label">{props.label}</span>
-        <span data-slot="oui-go-meter-value">
+        <span data-slot="oui-go-meter-value" data-severity={severity() === "normal" ? undefined : severity()}>
           {reached() ? "rate-limited" : `${percent()}% used`} · {countdown() === "due" ? "resets due" : `resets in ${countdown()}`}
         </span>
       </div>
@@ -52,7 +53,7 @@ function MeterRow(props: { readonly label: string; readonly meter: GoMeter; read
         data-slot="oui-go-track"
         role="img"
         aria-label={`${props.label}: ${percent()}% used`}
-        data-reached={reached() ? "true" : undefined}
+        data-severity={severity() === "normal" ? undefined : severity()}
       >
         <div data-slot="oui-go-fill" style={{ width: `${percent()}%` }} />
       </div>
@@ -121,7 +122,7 @@ export function GoQuotaView(props: Props) {
                 <span data-slot="oui-go-title">{props.name}</span>
                 <span data-slot="oui-go-workspace">· {workspace()}</span>
               </div>
-              <span data-slot="oui-go-status" data-warning={status() !== "active" ? "true" : undefined}>
+              <span data-slot="oui-go-status" data-severity={status() !== "active" ? "danger" : undefined}>
                 {status()}
               </span>
             </div>

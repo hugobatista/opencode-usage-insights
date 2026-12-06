@@ -19,7 +19,6 @@ import {
   type PanelLine,
   type PanelRow,
   type PanelSettings,
-  type PanelTone,
   type PanelView,
 } from "./panel-data"
 import { clampPanelWidth } from "./limits"
@@ -27,7 +26,7 @@ import { QUOTA_VIEW, type QuotaResource } from "./quota"
 import { usageApi } from "./rpc-client"
 import type { FiltersOutput, PanelInput as UsagePanelInput } from "./rpc"
 import type { DbInfo } from "./stats/maintenance"
-import { panelToneColor } from "./tone"
+import { TuiPanelLine } from "./tui-line"
 
 /**
  * The `/usage-insights` panel. One read-only view over the stats database at a time,
@@ -503,8 +502,6 @@ export function Panel(props: {
     }
   })
 
-  const color = (tone: PanelTone | undefined): RGBA => panelToneColor(props.ctx.theme, tone)
-
   // The host paints the panel surface with `background.raised.base` (and
   // `background.base` full screen), so the cursor has to step up a rung: a
   // `raised.base` band would be invisible on the panel it sits on. `raised.high`
@@ -528,19 +525,18 @@ export function Panel(props: {
         }}
         verticalScrollbarOptions={{ visible: true }}
       >
-        <For each={header()}>{(line) => <text fg={color(line.tone)}>{line.text}</text>}</For>
+        <For each={header()}>{(line) => <TuiPanelLine line={line} theme={props.ctx.theme} />}</For>
         <For each={content()}>
           {(line, index) => {
             const selected = () => index() === selectedLineIndex(content(), cursorIndex())
             return (
-              <text
+              <TuiPanelLine
+                line={line}
+                theme={props.ctx.theme}
                 id={`line-${index()}`}
-                fg={color(line.tone)}
                 bg={selected() ? selectedBackground() : undefined}
                 attributes={selected() ? TextAttributes.BOLD : undefined}
-              >
-                {line.text}
-              </text>
+              />
             )
           }}
         </For>

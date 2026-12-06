@@ -192,11 +192,19 @@ button[data-slot="oui-line"][data-selectable="true"]:focus-visible {
   color: var(--v2-text-text-base);
 }
 
+[data-component="oui-header-badge"][data-severity="warning"] {
+  color: var(--v2-state-fg-warning);
+}
+
+[data-component="oui-header-badge"][data-severity="danger"] {
+  color: var(--v2-state-fg-danger);
+}
+
 button[data-component="oui-header-badge"] {
   cursor: pointer;
 }
 
-button[data-component="oui-header-badge"]:hover {
+button[data-component="oui-header-badge"]:not([data-severity]):hover {
   color: var(--v2-text-text-accent);
 }
 
@@ -267,8 +275,8 @@ button[data-component="oui-header-badge"]:focus-visible {
   background: var(--v2-background-bg-layer-01);
 }
 
-[data-slot="oui-go-status"][data-warning="true"] {
-  color: var(--v2-state-fg-warning);
+[data-slot="oui-go-status"][data-severity="danger"] {
+  color: var(--v2-state-fg-danger);
 }
 
 [data-slot="oui-go-meters"] {
@@ -303,6 +311,14 @@ button[data-component="oui-header-badge"]:focus-visible {
   white-space: nowrap;
 }
 
+[data-slot="oui-go-meter-value"][data-severity="warning"] {
+  color: var(--v2-state-fg-warning);
+}
+
+[data-slot="oui-go-meter-value"][data-severity="danger"] {
+  color: var(--v2-state-fg-danger);
+}
+
 [data-slot="oui-go-track"] {
   position: relative;
   height: 10px;
@@ -318,6 +334,16 @@ button[data-component="oui-header-badge"]:focus-visible {
   transition: width 180ms ease;
 }
 
+[data-slot="oui-go-track"][data-severity="warning"] [data-slot="oui-go-fill"] {
+  background: var(--v2-state-fg-warning);
+}
+
+[data-slot="oui-go-track"][data-severity="danger"] [data-slot="oui-go-fill"] {
+  background: var(--v2-state-fg-danger);
+}
+
+/* The forecast track is the current month's fill; it only turns danger when
+   the month itself is at the limit, not when the projection is. */
 [data-slot="oui-go-track"][data-reached="true"] [data-slot="oui-go-fill"] {
   background: var(--v2-state-fg-danger);
 }

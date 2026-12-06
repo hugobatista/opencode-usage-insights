@@ -5,7 +5,7 @@ import { goSidebarLines, type PanelLine, type PanelTone } from "./panel-data"
 import type { QuotaFetch } from "./quota"
 import { usageApi } from "./rpc-client"
 import type { TurnsOutput } from "./rpc"
-import { panelToneColor } from "./tone"
+import { TuiPanelLine } from "./tui-line"
 
 /**
  * Sidebar history: the session's accumulated usage, then the last finished
@@ -32,8 +32,6 @@ export function TurnsSidebar(props: {
   /** Full subscription label. */
   readonly quotaName?: string | undefined
 }) {
-  const color = (tone: PanelTone | undefined) => panelToneColor(props.ctx.theme, tone)
-
   const [data, setData] = createSignal<TurnsOutput | undefined>(undefined)
   const [error, setError] = createSignal<unknown>(undefined)
   const [loading, setLoading] = createSignal(false)
@@ -85,7 +83,7 @@ export function TurnsSidebar(props: {
 
   return (
     <box flexDirection="column" paddingLeft={1} paddingRight={1}>
-      <For each={lines()}>{(line) => <text fg={color(line.tone)}>{line.text}</text>}</For>
+      <For each={lines()}>{(line) => <TuiPanelLine line={line} theme={props.ctx.theme} />}</For>
       <Show when={loading() && data() !== undefined}>
         <text fg={props.ctx.theme.text.muted}>…</text>
       </Show>
