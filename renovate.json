@@ -134,6 +134,23 @@
       "groupName": "security updates",
       "dependencyDashboardApproval": false,
       "minimumReleaseAge": null
+    },
+    {
+      "description": "effect is supplied by the OpenCode host; approve only with a host SDK bump",
+      "matchPackageNames": [
+        "effect"
+      ],
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Solid 2 requires @opentui/solid support",
+      "matchPackageNames": [
+        "solid-js"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true
     }
   ],
   "platformAutomerge": true,
