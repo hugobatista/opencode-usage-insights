@@ -33,8 +33,10 @@ as the TUI, plus the database view's maintenance buttons. The view menu lists
 **OpenCode Go** immediately after **Overview**. In the `go` view each meter's
 value and fill use the same warning/danger band as the forecast: accent
 normally, warning from 90%, danger at 100% or when the host marks the meter
-limited. The compact Go block in Turns insights colours each of the three meter
-values independently.
+limited. The monthly forecast card carries the projected percentage even past
+the limit (`~113% at reset`), the cycle's average pace (`Averaging 3.5% a day`)
+and, when the allowance runs out early, the exhaustion instant. The compact Go
+block in Turns insights colours each of the three meter values independently.
 
 **Turns insights** shows the current session's history; its session block reads
 the same totals as the header badge. `/usage-insights turns` opens the same

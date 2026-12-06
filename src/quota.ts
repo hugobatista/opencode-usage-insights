@@ -99,6 +99,10 @@ export type QuotaChart = {
   current: number
   /** Whole percentage at the reset, clamped to 0-100. */
   forecast: number
+  /** Whole percentage at the reset, rounded but not clamped: 105 when the projection passes the limit. */
+  projectedPercent: number
+  /** Percentage points used per day over the cycle so far. */
+  ratePerDay: number
   /** Percentage points left at the reset. */
   headroom: number
   /** The projection goes past 100%. */
@@ -233,7 +237,9 @@ export function quotaChart(meter: GoMeter, now: number): QuotaChart {
   return {
     current,
     forecast: clamp(projected, 0, 100),
-    headroom: Math.max(0, 100 - clamp(projected, 0, 100)),
+    projectedPercent: projected,
+    ratePerDay: forecast.ratePerDay,
+    headroom: Math.max(0, 100 - projected),
     over: !forecast.reached && forecast.projectedPercent > 100,
     reached: forecast.reached,
     available: forecast.available,

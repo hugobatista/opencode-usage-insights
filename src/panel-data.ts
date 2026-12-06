@@ -739,10 +739,12 @@ export function goQuotaLines(
   } else if (quota.monthly.percent === 0) {
     push("forecast  no monthly usage yet this cycle", "muted")
   } else if (forecast.willExhaust && forecast.exhaustAt !== undefined) {
+    const projected = Math.min(999, Math.round(forecast.projectedPercent))
+    const headroom = Math.max(0, Math.round(100 - forecast.projectedPercent))
     push(
-      `forecast  limit before renewal ~${formatRenewal(forecast.exhaustAt)} · ${formatDuration(
-        forecast.exhaustAt - now,
-      )} from now · ${forecast.ratePerDay.toFixed(1)}%/day`,
+      `forecast  ~${projected}% at reset · ${headroom}% headroom · limit before renewal ~${formatRenewal(
+        forecast.exhaustAt,
+      )} · ${forecast.ratePerDay.toFixed(1)}%/day`,
       "danger",
     )
   } else {
@@ -792,7 +794,7 @@ export function goSidebarLines(
     forecastText = "monthly limit reached"
     forecastTone = "danger"
   } else if (forecast.available && quota.monthly.percent > 0) {
-    forecastText = `forecast ~${Math.min(999, Math.round(forecast.projectedPercent))}% at reset`
+    forecastText = `~${Math.min(999, Math.round(forecast.projectedPercent))}% at reset · ${forecast.ratePerDay.toFixed(1)}%/day`
     forecastTone = forecast.severity === "normal" ? "muted" : forecast.severity
   } else if (forecast.available && quota.monthly.percent === 0) {
     forecastText = "forecast no usage yet"

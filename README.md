@@ -31,7 +31,7 @@ window connected to the server. Manual config and local checkout are in
 - **Latency you can compare.** TPS, request TPS and TTFT (p50/p90/p99) by model
   and provider.
 - **OpenCode Go allowance.** 5-hour, weekly and monthly meters, a monthly
-  forecast and the exact renewal time.
+  forecast with the average daily pace and the exact renewal time.
 - **Ten views, five ranges.** Overview, models, providers, cache, periods,
   latency, sessions, turns, database and Go — with drill-downs and filters.
 - **Private by design.** SQLite on your server, no prompts or responses stored,

@@ -138,8 +138,9 @@ reports as p50/p90/p99.
 ## OpenCode Go
 
 OpenCode 2.4 already has a native usage dialog. The plugin's `go` view adds the
-monthly forecast, the exact renewal instant, and a chart in the Desktop panel.
-`/usage` remains the host's command; the plugin command is `/usage-insights`.
+monthly forecast, the average daily pace, the exact renewal instant, and
+current-versus-forecast bars in the Desktop panel. `/usage` remains the host's
+command; the plugin command is `/usage-insights`.
 
 The forecast uses the average pace of the current monthly cycle:
 
@@ -156,27 +157,32 @@ exposes whole-number percentages and the reset instant, but not the start of the
 cycle, so the start is inferred. When nothing has been used yet it reads `no
 monthly usage yet`; when the cycle is younger than 30 minutes it says it is too
 early to project. The `renews` line is the exact `monthly.resetsAt` in local
-time, with its countdown. The forecast line is muted below 90%, uses the theme's
-warning colour from 90% and its danger colour from 100%; the colour reinforces
-the percentage rather than replacing it, so the line still reads in a monochrome
-terminal. The three current meters use the same band: default below 90%, warning
-from 90%, danger at 100% or when the host marks the meter limited. The `status`
-line turns danger when a meter has reached its limit.
+time, with its countdown. The forecast line carries the projection even when it
+passes 100% (`~113% at reset`), so the client never hides the number behind a
+generic "limit" label. It also carries the cycle's average pace (`3.8%/day`);
+the Desktop card shows that pace as `Averaging 3.8% a day`. The forecast line is
+muted below 90%, uses the theme's warning colour from 90% and its danger colour
+from 100%; the colour reinforces the percentage rather than replacing it, so the
+line still reads in a monochrome terminal. The three current meters use the same
+band: default below 90%, warning from 90%, danger at 100% or when the host marks
+the meter limited. The `status` line turns danger when a meter has reached its
+limit.
 
 The TUI sidebar and the Desktop **Turns insights** tab show the compact form:
 
 ```text
 OpenCode Go
 5h 2% · week 9% · month 40%
-forecast ~75% at reset
+~75% at reset · 2.5%/day
 renews 17 Dec 12:25
 ```
 
 Each value in the compact meter line carries its own tone, so a limited 5-hour
 window does not paint the weekly window; the separators stay muted. The block
-keeps the same four lines. When the projection passes 100% the forecast line
-reads `forecast ~113% at reset` in the danger colour, so the warning and the
-number live on the same line.
+keeps the same four lines. The forecast line carries the projection even past
+100% (`~113% at reset`) and the average pace; when it passes 100% it uses the
+danger colour, so the warning, the projection and the pace live on the same
+line.
 
 The values come from the host's local usage-limits endpoint. The plugin never
 reads the Console API key and makes no external request; turning **Allowance

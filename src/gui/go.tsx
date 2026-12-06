@@ -75,12 +75,20 @@ export function GoQuotaView(props: Props) {
   })
   const current = () => chart()?.current ?? 0
   const projected = () => chart()?.forecast ?? 0
+  const projectedPercent = () => chart()?.projectedPercent ?? 0
   const delta = () => Math.max(0, projected() - current())
   const over = () => chart()?.over === true
   const reached = () => chart()?.reached === true
   const available = () => chart()?.available === true
   const noUsage = () => quota()?.monthly.percent === 0
   const severity = () => chart()?.severity ?? "normal"
+  const average = () => {
+    const value = quota()
+    const currentChart = chart()
+    if (value === undefined || currentChart === undefined) return undefined
+    if (!currentChart.available || currentChart.reached || value.monthly.percent <= 0) return undefined
+    return currentChart.ratePerDay.toFixed(1)
+  }
   const renewal = () => {
     const value = quota()
     return value === undefined ? "–" : formatRenewal(value.monthly.resetsAt)
@@ -143,9 +151,7 @@ export function GoQuotaView(props: Props) {
                       ? "No monthly usage yet"
                       : !available()
                         ? "Too early in the cycle"
-                        : over()
-                          ? "Limit before renewal"
-                          : `~${projected()}% · ${Math.max(0, 100 - projected())}% headroom`}
+                        : `~${projectedPercent()}% at reset · ${Math.max(0, 100 - projectedPercent())}% headroom`}
                 </span>
               </div>
               <div
@@ -153,7 +159,7 @@ export function GoQuotaView(props: Props) {
                 data-forecast="true"
                 data-reached={reached() ? "true" : undefined}
                 role="img"
-                aria-label={`Monthly forecast: ${current()}% now, ${projected()}% at renewal`}
+                aria-label={`Monthly forecast: ${current()}% now, ~${projectedPercent()}% at reset`}
               >
                 <div data-slot="oui-go-fill" style={{ width: `${current()}%` }} />
                 <div
@@ -165,9 +171,12 @@ export function GoQuotaView(props: Props) {
               </div>
               <div data-slot="oui-go-legend">
                 <span>Now {current()}%</span>
-                <span>Forecast {projected()}%</span>
-                <span>{Math.max(0, 100 - projected())}% headroom</span>
+                <span>Forecast ~{projectedPercent()}%</span>
+                <span>{Math.max(0, 100 - projectedPercent())}% headroom</span>
               </div>
+              <Show when={average()}>
+                {(value) => <div data-slot="oui-go-average">Averaging {value()}% a day</div>}
+              </Show>
               <div data-slot="oui-go-renewal">
                 {reached()
                   ? `Renews ${renewal()}`

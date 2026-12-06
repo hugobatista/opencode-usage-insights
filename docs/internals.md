@@ -364,14 +364,16 @@ the state. The Desktop header badge takes the worst of the three meters and the
 forecast, so the session spend follows the allowance state.
 There is deliberately no sample history: the host exposes one current value, so
 a line chart would imply observations the plugin never took. The Desktop draws
-current-versus-forecast bars from this single sample. If a real trend chart is
-ever wanted, the clients must record quota samples first.
+current-versus-forecast bars from this single sample, with the unclamped
+projection beside it (`~113% at reset`) and the same average daily pace the TUI
+shows. If a real trend chart is ever wanted, the clients must record quota
+samples first.
 
 OpenCode 2.4 also has its own **Usage** dialog: Desktop's **View usage** lists
 the Go meters and Console budgets; the TUI `/usage` lists Console budgets and
 per-model remaining. The plugin does not duplicate the Console budget section;
-it adds the forecast, the exact renewal, the TUI sidebar block, the Desktop
-Turns block and the panel chart. The
+it adds the forecast, the average pace, the exact renewal, the TUI sidebar
+block, the Desktop Turns block and the panel bars. The
 plugin's command is `/usage-insights` (alias `/insights`) so the host keeps
 `/usage`.
 

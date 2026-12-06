@@ -845,7 +845,9 @@ describe("panel chrome", () => {
       )
 
     expect(find(view(75), "~94% at reset")?.tone).toBe("warning")
+    expect(find(view(90), "~113% at reset")?.tone).toBe("danger")
     expect(find(view(90), "limit before renewal")?.tone).toBe("danger")
+    expect(find(view(90), "3.8%/day")?.tone).toBe("danger")
   })
 
   test("the sidebar block stays compact and names the renewal", () => {
@@ -866,7 +868,7 @@ describe("panel chrome", () => {
     expect(lines).toHaveLength(4)
     expect(lines[0]?.text).toBe("OpenCode Go")
     expect(lines[1]?.text).toBe("5h 2% · week 9% · month 40%")
-    expect(lines[2]?.text).toBe("forecast ~75% at reset")
+    expect(lines[2]?.text).toBe("~75% at reset · 2.5%/day")
     expect(lines[2]?.tone).toBe("muted")
     expect(lines[3]?.text).toContain("renews")
     for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(34)
@@ -906,12 +908,12 @@ describe("panel chrome", () => {
 
     // 24 of 30 days elapsed; 75% used projects ~94% at the reset.
     const warning = block(75, Date.UTC(2026, 11, 9, 0, 0))
-    expect(warning[2]?.text).toBe("forecast ~94% at reset")
+    expect(warning[2]?.text).toBe("~94% at reset · 3.1%/day")
     expect(warning[2]?.tone).toBe("warning")
 
     // The same point at 90% projects ~113%: the allowance runs out early.
     const danger = block(90, Date.UTC(2026, 11, 9, 0, 0))
-    expect(danger[2]?.text).toBe("forecast ~113% at reset")
+    expect(danger[2]?.text).toBe("~113% at reset · 3.8%/day")
     expect(danger[2]?.tone).toBe("danger")
     expect(danger.some((line) => line.text.includes("limit before renewal"))).toBe(false)
 

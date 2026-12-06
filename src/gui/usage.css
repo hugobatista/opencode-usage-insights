@@ -428,6 +428,13 @@ button[data-component="oui-header-badge"]:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+[data-slot="oui-go-average"] {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--v2-text-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 [data-slot="oui-go-renewal"] {
   font-size: 12px;
   line-height: 16px;

@@ -194,10 +194,23 @@ describe("chart and formatting", () => {
     const chart = quotaChart(meter({ percent: 90 }), now)
     expect(chart.current).toBe(90)
     expect(chart.forecast).toBe(100)
+    expect(chart.projectedPercent).toBe(113)
+    expect(chart.ratePerDay).toBeCloseTo(3.75, 5)
     expect(chart.headroom).toBe(0)
     expect(chart.over).toBe(true)
     expect(chart.reached).toBe(false)
     expect(chart.severity).toBe("danger")
+  })
+
+  test("keeps the unclamped projection for the text beside the track", () => {
+    const now = Date.UTC(2026, 11, 1, 0, 0)
+    const chart = quotaChart(meter(), now)
+    expect(chart.current).toBe(40)
+    expect(chart.forecast).toBe(75)
+    expect(chart.projectedPercent).toBe(75)
+    expect(chart.ratePerDay).toBeCloseTo(2.5, 5)
+    expect(chart.headroom).toBe(25)
+    expect(chart.over).toBe(false)
   })
 
   test("formats the renewal in the requested zone", () => {
