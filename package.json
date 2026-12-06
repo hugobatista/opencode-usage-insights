@@ -86,8 +86,8 @@
     "prepublishOnly": "bun run typecheck && bun run build && bun test && bun run check:package",
     "bench": "bun run scripts/bench.ts",
     "check:platform": "bun run scripts/check-platform.ts",
-    "build:gui": "bun vite build",
-    "dev:gui": "bun vite build --watch",
+    "build:gui": "bun node_modules/vite/bin/vite.js build",
+    "dev:gui": "bun node_modules/vite/bin/vite.js build --watch",
     "check:package": "bun run scripts/check-package.ts"
   },
   "peerDependencies": {
