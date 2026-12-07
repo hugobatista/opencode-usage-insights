@@ -72,6 +72,9 @@ jobs:
       - name: Package check
         run: bun run check:package
 
+      - name: Package tarball check
+        run: bun run check:tarball
+
       # The data layer (paths, database, recorder, queries, panel assembly, dump
       # round-trip, file permissions) against a throwaway database. The script
       # is also the cross-platform check: it has no rendering dependency, so it
