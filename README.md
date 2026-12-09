@@ -105,9 +105,9 @@ worker are `src/rpc*.ts`, `src/service.ts`, `src/stats-worker.ts` and
 `src/stats-client.ts`; the TUI is `src/tui.tsx`, `src/panel.tsx` and
 `src/sidebar.tsx`; the Desktop is `src/gui.tsx` and `src/gui/`.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the ground rules and
-[docs/internals.md](docs/internals.md) for the schema, performance rules and
-client tests.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the ground rules and the pre-release
+checklist, and [docs/internals.md](docs/internals.md) for the schema, performance
+rules and client tests.
 
 ## License
 

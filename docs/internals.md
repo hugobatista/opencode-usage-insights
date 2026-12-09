@@ -503,18 +503,7 @@ Two consequences for render tests:
   reactive update added another full copy of the line. `bun run demo` shows the
   same cases as plain text.
 
-## Pre-release checklist
+## Releasing
 
-```sh
-bun install
-bun run typecheck
-bun run build
-bun test              # whole suite, Linux
-bun run check:package
-bun run check:platform
-bun run bench --full  # budgets at 120k steps
-npm pack --dry-run
-```
-
-Inspect the pack list (`dist/`, `README.md`, `LICENSE` only). Scan for secrets
-before `npm publish`.
+Release checks are in the
+[pre-release checklist](../CONTRIBUTING.md#pre-release-checklist).

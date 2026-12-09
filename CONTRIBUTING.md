@@ -94,6 +94,23 @@ with the host.
   keep `bun run check:platform` green. CI runs the suite on Linux, so run that
   check on macOS or Windows when you touch those.
 
+## Pre-release checklist
+
+```sh
+bun install
+bun run typecheck
+bun run build
+bun test              # whole suite, Linux
+bun run check:package
+bun run check:tarball
+bun run check:platform
+bun run bench --full  # budgets at 120k steps
+npm pack --dry-run
+```
+
+Inspect the pack list (`dist/`, `docs/`, `README.md`, `CONTRIBUTING.md`,
+`LICENSE` only). Scan for secrets before `npm publish`.
+
 ## Response Time Expectations
 
 Reviews may take a few days depending on availability. A PR sitting without a response is not a rejection. Please feel free to leave a polite ping after a week if there's been no activity.
