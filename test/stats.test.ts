@@ -376,16 +376,16 @@ describe("stats queries", () => {
     expect(drops.map((d) => d.messageID)).toEqual(["a2", "b2", "a3", "a4"])
 
     const byMessage = new Map(drops.map((d) => [d.messageID, d]))
-    expect(byMessage.get("a2")).toMatchObject({ tokens: 1_000, gapMs: 8_800, reason: "unknown", sessionID: "s1" })
-    expect(byMessage.get("a3")).toMatchObject({ tokens: 49_000, gapMs: 989_000, reason: "expired" })
-    expect(byMessage.get("b2")).toMatchObject({ tokens: 500, gapMs: 1_000, reason: "unknown", sessionID: "s2" })
+    expect(byMessage.get("a2")).toMatchObject({ tokens: 1_000, gapMs: 9_700, reason: "unknown", sessionID: "s1" })
+    expect(byMessage.get("a3")).toMatchObject({ tokens: 49_000, gapMs: 989_800, reason: "expired" })
+    expect(byMessage.get("b2")).toMatchObject({ tokens: 500, gapMs: 5_700, reason: "unknown", sessionID: "s2" })
   })
 
   test("cacheDrops calls a loss after a compaction a compaction", () => {
     const db = seed()
     const drops = cacheDropsOf(db, cachePairs(db), { ttlHintMs: 600_000 })
     const a4 = drops.find((d) => d.messageID === "a4")!
-    expect(a4).toMatchObject({ tokens: 50_000, gapMs: 599_000, reason: "compaction" })
+    expect(a4).toMatchObject({ tokens: 50_000, gapMs: 599_600, reason: "compaction" })
   })
 
   test("cacheDrops respects the range on the loss itself", () => {
@@ -399,11 +399,11 @@ describe("stats queries", () => {
     const db = seed()
     const evidence = ttlEvidenceOf(cachePairs(db))
     const m1 = evidence.find((row) => row.modelID === "m1")!
-    expect(m1).toMatchObject({ providerID: "opencode", samples: 3, minDropGapMs: 8_800 })
+    expect(m1).toMatchObject({ providerID: "opencode", samples: 3, minDropGapMs: 9_700 })
     expect(m1.maxHitGapMs).toBeUndefined()
 
     const m2 = evidence.find((row) => row.modelID === "m2")!
-    expect(m2).toMatchObject({ providerID: "github-copilot", samples: 2, maxHitGapMs: 2_000, minDropGapMs: 1_000 })
+    expect(m2).toMatchObject({ providerID: "github-copilot", samples: 2, maxHitGapMs: 2_800, minDropGapMs: 5_700 })
   })
 
   test("latency percentiles", () => {
@@ -525,6 +525,9 @@ describe("turns", () => {
     expect(single.endAt).toBe(5_200)
     expect(single.durationMs).toBe(100)
     expect(single.latest).toMatchObject({ input: 300, cached: 200, output: 60 })
+    // The provider changed, so the previous turn's cache is not a comparable
+    // reference: the cross-turn rule keeps the same identity scope as the line.
+    expect(single.drops).toEqual([])
     const loop = rows.find((row) => row.promptAt === 1_000)!
     expect(loop.steps).toBe(2)
     expect(loop.promptGapMs).toBeUndefined()
@@ -535,6 +538,52 @@ describe("turns", () => {
     expect(loop.totals).toMatchObject({ input: 120, cached: 1_900, output: 60, steps: 2 })
     expect(loop.latest).toMatchObject({ input: 100, cached: 900 })
     expect(loop.drops).toEqual([{ messageID: "a2", tokens: 100, gapMs: 300 }])
+  })
+
+  test("flags a cache loss across the turn boundary", () => {
+    const db = freshDb()
+    upsertSession(db, { sessionID: "s1", title: "Turns", directory: "/tmp/s1", startedAt: 900 })
+    recordPrompt(db, { sessionID: "s1", messageID: "p1", createdAt: 1_000 })
+    recordPrompt(db, { sessionID: "s1", messageID: "p2", createdAt: 20_000 })
+    recordStep(db, { messageID: "a1", sessionID: "s1", providerID: "opencode-go", modelID: "m1", createdAt: 1_100, streamedAt: 1_600, completedAt: 1_700, finish: "stop", cacheRead: 100_000, input: 20, output: 10, recordedAt: 1_700 })
+    recordStep(db, { messageID: "a2", sessionID: "s1", providerID: "opencode-go", modelID: "m1", createdAt: 20_100, streamedAt: 20_200, completedAt: 20_300, finish: "stop", cacheRead: 5_000, input: 90_000, output: 60, recordedAt: 20_300 })
+    const rows = turns(db, { sessionID: "s1" })
+    expect(rows.find((row) => row.promptAt === 1_000)!.drops).toEqual([])
+    // The idle gap is measured from the previous step's last streamed token, so
+    // a slow tool call between the turns is part of the cache's idle time.
+    expect(rows.find((row) => row.promptAt === 20_000)!.drops).toEqual([{ messageID: "a2", tokens: 95_000, gapMs: 18_500 }])
+    db.close()
+  })
+
+  test("does not compare a turn with the last step of another session", () => {
+    const db = freshDb()
+    upsertSession(db, { sessionID: "s1", title: "One", directory: "/tmp/s1", startedAt: 900 })
+    upsertSession(db, { sessionID: "s2", title: "Two", directory: "/tmp/s2", startedAt: 900 })
+    recordPrompt(db, { sessionID: "s1", messageID: "p1", createdAt: 1_000 })
+    recordPrompt(db, { sessionID: "s2", messageID: "p2", createdAt: 5_000 })
+    recordStep(db, { messageID: "a1", sessionID: "s1", providerID: "opencode-go", modelID: "m1", createdAt: 1_100, streamedAt: 1_200, completedAt: 1_300, finish: "stop", cacheRead: 100_000, recordedAt: 1_300 })
+    recordStep(db, { messageID: "b1", sessionID: "s2", providerID: "opencode-go", modelID: "m1", createdAt: 5_100, streamedAt: 5_200, completedAt: 5_300, finish: "stop", cacheRead: 1_000, recordedAt: 5_300 })
+    const rows = turns(db)
+    expect(rows.find((row) => row.sessionID === "s2")!.drops).toEqual([])
+    db.close()
+  })
+
+  test("sees the cache loss from the step before a range", () => {
+    const db = freshDb()
+    upsertSession(db, { sessionID: "s1", title: "Turns", directory: "/tmp/s1", startedAt: 900 })
+    recordPrompt(db, { sessionID: "s1", messageID: "p1", createdAt: 1_000 })
+    recordPrompt(db, { sessionID: "s1", messageID: "p2", createdAt: 20_000 })
+    recordStep(db, { messageID: "a1", sessionID: "s1", providerID: "opencode-go", modelID: "m1", createdAt: 1_100, streamedAt: 1_600, completedAt: 1_700, finish: "stop", cacheRead: 100_000, recordedAt: 1_700 })
+    recordStep(db, { messageID: "a2", sessionID: "s1", providerID: "opencode-go", modelID: "m1", createdAt: 20_100, streamedAt: 20_200, completedAt: 20_300, finish: "stop", cacheRead: 5_000, recordedAt: 20_300 })
+    const rows = turns(db, { range: { from: 15_000 } })
+    // The boundary step is a reference, never a turn of the range.
+    expect(rows.map((row) => row.promptAt)).toEqual([20_000])
+    expect(rows[0]!.drops).toEqual([{ messageID: "a2", tokens: 95_000, gapMs: 18_500 }])
+    // The session-scoped read has the same boundary.
+    const scoped = turns(db, { sessionID: "s1", range: { from: 15_000 } })
+    expect(scoped.map((row) => row.promptAt)).toEqual([20_000])
+    expect(scoped[0]!.drops).toEqual([{ messageID: "a2", tokens: 95_000, gapMs: 18_500 }])
+    db.close()
   })
 
   test("falls back to the prompt when the first step has no start stamp", () => {

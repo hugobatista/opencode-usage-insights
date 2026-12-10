@@ -283,7 +283,7 @@ describe("lineParts", () => {
     ])!
     expect(expired.cacheExpired).toBe(true)
     expect(expired.cacheDropTokens).toBe(11_700)
-    expect(expired.drops).toEqual([{ messageID: "msg_2", tokens: 11_700, prevCached: 1_530_000, gapMs: 190_000 }])
+    expect(expired.drops).toEqual([{ messageID: "msg_2", tokens: 11_700, prevCached: 1_530_000, gapMs: 199_000 }])
     const parts = lineParts(expired)
     const warning = parts[parts.length - 1]!
     expect(warning.tone).toBe("warning")

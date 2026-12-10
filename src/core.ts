@@ -260,12 +260,26 @@ export function cacheDrop(reference: AssistantMessage | undefined, current: Assi
   return drop > 0 ? drop : undefined
 }
 
-/** Milliseconds between a reference step's completion and the next request. */
+/**
+ * Milliseconds the prompt cache sat idle before the next request: the previous
+ * step's last provider activity to the next step's request.
+ *
+ * `stepEnd` is not the right start for this measurement: OpenCode stamps a
+ * step's completion after its tools have run, so a long tool call would read as
+ * a near-zero idle gap and hide the expiry it caused.
+ */
 export function stepGap(reference: AssistantMessage | undefined, current: AssistantMessage): number | undefined {
-  const ended = stepEnd(reference)
+  const ended = stepLastActivity(reference)
   const started = stepCreated(current)
   if (ended === undefined || started === undefined) return undefined
   return Math.max(0, started - ended)
+}
+
+/** The moment the provider last saw a step: its final streamed token. */
+function stepLastActivity(message: AssistantMessage | undefined): number | undefined {
+  const time = message?.time
+  if (!time) return undefined
+  return stampOf(time.streamed) ?? stampOf(time.completed) ?? stampOf(time.created)
 }
 
 /**

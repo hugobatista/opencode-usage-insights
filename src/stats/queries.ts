@@ -771,6 +771,7 @@ function stepMessage(row: TurnStepRow): AssistantMessage {
     time: {
       created: row.created_at ?? row.recorded_at,
       firstToken: row.first_token_at ?? undefined,
+      streamed: row.streamed_at ?? undefined,
       completed: row.completed_at ?? undefined,
     },
     model:
@@ -785,6 +786,126 @@ function stepMessage(row: TurnStepRow): AssistantMessage {
     },
     finish: row.finish ?? undefined,
   }
+}
+
+/** Cache losses inside a turn; the first step is measured against the previous turn. */
+function turnDrops(bucket: readonly TurnStepRow[], carried: TurnStepRow | undefined): TurnDrop[] {
+  const drops: TurnDrop[] = []
+  let reference: AssistantMessage | undefined = carried === undefined ? undefined : stepMessage(carried)
+  for (const row of bucket) {
+    const message = stepMessage(row)
+    const drop = cacheDrop(reference, message)
+    if (drop !== undefined) {
+      drops.push({ messageID: row.message_id, tokens: drop, gapMs: stepGap(reference, message) })
+    }
+    reference = message
+  }
+  return drops
+}
+
+/** The turn's measured rates and the first step's TTFT. */
+function turnRates(bucket: readonly TurnStepRow[]): { tps: number | undefined; requestTps: number | undefined; ttft: number | undefined } {
+  let produced = 0
+  let window = 0
+  let decodeProduced = 0
+  let decodeWindow = 0
+  for (const row of bucket) {
+    const tokens = (row.output_tokens ?? 0) + (row.reasoning_tokens ?? 0)
+    if (row.created_at !== null && row.streamed_at !== null && row.streamed_at > row.created_at) {
+      produced += tokens
+      window += row.streamed_at - row.created_at
+    }
+    const start = row.first_token_at ?? row.created_at
+    if (start !== null && row.streamed_at !== null && row.streamed_at > start) {
+      decodeProduced += tokens
+      decodeWindow += row.streamed_at - start
+    }
+  }
+  const first = bucket[0]
+  const ttft =
+    first !== undefined && first.created_at !== null && first.first_token_at !== null
+      ? Math.max(0, first.first_token_at - first.created_at)
+      : undefined
+  return { tps: tokensPerSecond(decodeProduced, 0, decodeWindow), requestTps: tokensPerSecond(produced, 0, window), ttft }
+}
+
+/**
+ * Assemble the finished turn in `bucket`, or nothing while its last step still
+ * asks for tools. `carried` always follows the last step seen, so the next turn
+ * can compare its first request against it.
+ */
+function closeTurn(
+  bucket: readonly TurnStepRow[],
+  promptAt: number | undefined,
+  carried: TurnStepRow | undefined,
+  previous: TurnUsage | undefined,
+): { turn: TurnUsage | undefined; carried: TurnStepRow | undefined } {
+  const last = bucket[bucket.length - 1]
+  if (last === undefined) return { turn: undefined, carried }
+  // A running turn is not history, but its last step is still the last thing
+  // the provider saw: the next turn compares against it.
+  if (!turnFinished(last.finish)) return { turn: undefined, carried: last }
+
+  const totals = emptyUsage()
+  for (const row of bucket) addUsage(totals, stepUsage(row))
+  const providerID = last.provider_id ?? undefined
+  const modelID = last.model_id ?? undefined
+  const variant = last.variant ?? undefined
+  const endAt = last.completed_at ?? last.created_at ?? last.recorded_at
+  // A turn starts when the first request goes out; a step recorded without its
+  // own start stamp falls back to the prompt that opened the turn.
+  const firstAt = bucket[0]?.created_at ?? promptAt
+  const rates = turnRates(bucket)
+  return {
+    turn: {
+      sessionID: last.session_id,
+      promptAt,
+      endAt,
+      durationMs: firstAt !== undefined && endAt > firstAt ? endAt - firstAt : undefined,
+      // The gap is against the previous *turn*, not the previous prompt row:
+      // a synthetic system-reminder prompt can sit between two user turns.
+      promptGapMs: promptAt !== undefined && previous?.promptAt !== undefined ? Math.max(0, promptAt - previous.promptAt) : undefined,
+      providerID,
+      modelID,
+      variant,
+      providerChanged: previous?.providerID !== undefined && providerID !== undefined && previous.providerID !== providerID,
+      modelChanged:
+        previous !== undefined &&
+        previous.providerID === providerID &&
+        `${previous.modelID ?? ""}#${previous.variant ?? ""}` !== `${modelID ?? ""}#${variant ?? ""}`,
+      steps: bucket.length,
+      latest: stepUsage(last),
+      totals,
+      drops: turnDrops(bucket, carried),
+      finish: last.finish ?? undefined,
+      tps: rates.tps,
+      requestTps: rates.requestTps,
+      ttft: rates.ttft,
+    },
+    carried: last,
+  }
+}
+
+/**
+ * The last step before the range, per session: a turn at the start of a range
+ * must still see the cache it inherited. The seek mirrors `cachePairs` — one
+ * index hit per session, never the whole history.
+ */
+function boundarySteps(db: Database, sessionIDs: Iterable<string>, from: number): Map<string, TurnStepRow> {
+  const seek = db.query(
+    `SELECT message_id, session_id, provider_id, model_id, variant,
+            input_tokens, cache_read, cache_write, output_tokens, reasoning_tokens, cost, list_cost,
+            created_at, first_token_at, streamed_at, recorded_at, completed_at, finish
+       FROM steps
+      WHERE session_id = ? AND ${STEP_TIME} < ?
+      ORDER BY ${STEP_TIME} DESC, message_id DESC LIMIT 1`,
+  )
+  const map = new Map<string, TurnStepRow>()
+  for (const sessionID of sessionIDs) {
+    const row = seek.get(sessionID, from) as TurnStepRow | null
+    if (row !== null) map.set(sessionID, row)
+  }
+  return map
 }
 
 /**
@@ -831,6 +952,11 @@ export function turns(
       )
       .all(...params) as TurnStepRow[]
 
+    // A range starts mid-session: the last step before it is still the cache
+    // reference of the first turn in the range. It is never returned as a turn.
+    const from = options?.range?.from
+    const boundary = from === undefined ? undefined : boundarySteps(db, new Set(steps.map((row) => row.session_id)), from)
+
     const promptClause = options?.sessionID === undefined ? "" : `WHERE session_id = ?${floor === undefined ? "" : " AND created_at >= ?"}`
     const promptParams = options?.sessionID === undefined ? [] : floor === undefined ? [options.sessionID] : [options.sessionID, floor]
     const promptRows = db
@@ -850,79 +976,21 @@ export function turns(
     let bucket: TurnStepRow[] = []
     let promptIndex = -2
     let promptAt: number | undefined
+    // The last step the session ran before this turn: an idle gap between two
+    // prompts is exactly when the provider's cache expires, so the first step
+    // of a turn must be measured against it, not only against its own steps.
+    let carried: TurnStepRow | undefined
 
     function close(): void {
       const last = bucket[bucket.length - 1]
-      if (last === undefined || !turnFinished(last.finish)) {
+      if (last === undefined) {
         bucket = []
         return
       }
-      const totals = emptyUsage()
-      for (const row of bucket) addUsage(totals, stepUsage(row))
-      const drops: TurnDrop[] = []
-      let reference: AssistantMessage | undefined
-      for (const row of bucket) {
-        const message = stepMessage(row)
-        const drop = cacheDrop(reference, message)
-        if (drop !== undefined) {
-          drops.push({ messageID: row.message_id, tokens: drop, gapMs: stepGap(reference, message) })
-        }
-        reference = message
-      }
-      const providerID = last.provider_id ?? undefined
-      const modelID = last.model_id ?? undefined
-      const variant = last.variant ?? undefined
-      let produced = 0
-      let window = 0
-      let decodeProduced = 0
-      let decodeWindow = 0
-      for (const row of bucket) {
-        const tokens = (row.output_tokens ?? 0) + (row.reasoning_tokens ?? 0)
-        if (row.created_at !== null && row.streamed_at !== null && row.streamed_at > row.created_at) {
-          produced += tokens
-          window += row.streamed_at - row.created_at
-        }
-        const start = row.first_token_at ?? row.created_at
-        if (start !== null && row.streamed_at !== null && row.streamed_at > start) {
-          decodeProduced += tokens
-          decodeWindow += row.streamed_at - start
-        }
-      }
-      const first = bucket[0]
-      const ttft =
-        first !== undefined && first.created_at !== null && first.first_token_at !== null
-          ? Math.max(0, first.first_token_at - first.created_at)
-          : undefined
       const previous = result.length > 0 && result[result.length - 1]!.sessionID === last.session_id ? result[result.length - 1] : undefined
-      const endAt = last.completed_at ?? last.created_at ?? last.recorded_at
-      // A turn starts when the first request goes out; a step recorded without
-      // its own start stamp falls back to the prompt that opened the turn.
-      const firstAt = bucket[0]?.created_at ?? promptAt
-      result.push({
-        sessionID: last.session_id,
-        promptAt,
-        endAt,
-        durationMs: firstAt !== undefined && endAt > firstAt ? endAt - firstAt : undefined,
-        // The gap is against the previous *turn*, not the previous prompt row:
-        // a synthetic system-reminder prompt can sit between two user turns.
-        promptGapMs: promptAt !== undefined && previous?.promptAt !== undefined ? Math.max(0, promptAt - previous.promptAt) : undefined,
-        providerID,
-        modelID,
-        variant,
-        providerChanged: previous?.providerID !== undefined && providerID !== undefined && previous.providerID !== providerID,
-        modelChanged:
-          previous !== undefined &&
-          previous.providerID === providerID &&
-          `${previous.modelID ?? ""}#${previous.variant ?? ""}` !== `${modelID ?? ""}#${variant ?? ""}`,
-        steps: bucket.length,
-        latest: stepUsage(last),
-        totals,
-        drops,
-        finish: last.finish ?? undefined,
-        tps: tokensPerSecond(decodeProduced, 0, decodeWindow),
-        requestTps: tokensPerSecond(produced, 0, window),
-        ttft,
-      })
+      const closed = closeTurn(bucket, promptAt, carried, previous)
+      carried = closed.carried
+      if (closed.turn !== undefined) result.push(closed.turn)
       bucket = []
     }
 
@@ -932,6 +1000,7 @@ export function turns(
         sessionID = row.session_id
         promptIndex = -2
         promptAt = undefined
+        carried = boundary?.get(row.session_id)
       }
       const time = row.created_at ?? row.recorded_at
       const prompts = promptsBySession.get(row.session_id) ?? []
