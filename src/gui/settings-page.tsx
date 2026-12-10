@@ -2,6 +2,9 @@ import { For, Show, createEffect, createSignal, type Accessor } from "solid-js"
 import { usePlugin, type Context } from "@opencode/plugin/gui"
 import { DEFAULT_FIELDS, DEFAULT_LABELS, type LineFields, type LineLabels } from "../core"
 import { sanitizeText } from "../text"
+import { createDebugClient, type DebugInfo } from "../debug-client"
+import { DebugSection } from "../debug-section"
+import { PLUGIN_VERSION } from "../version"
 import {
   MAX_LABEL_LENGTH,
   MAX_QUOTA_NAME_LENGTH,
@@ -33,6 +36,9 @@ const LABEL_KEYS = Object.keys(DEFAULT_LABELS) as (keyof LineLabels)[]
 export function UsageSettingsSections(props: UsageSettingsSectionsProps) {
   const ctx = usePlugin()
   const ui = ctx.ui
+  const debug = createDebugClient(() => ctx.client)
+  const [debugInfo, setDebugInfo] = createSignal<DebugInfo>()
+  void debug.info().then(setDebugInfo)
 
   return (
     <>
@@ -48,6 +54,37 @@ export function UsageSettingsSections(props: UsageSettingsSectionsProps) {
         )}
       </Show>
 
+      <ui.SettingsSection title={ctx.t("usageSettings.general")}>
+        <ui.SettingsRow
+          id="usage-settings-enabled"
+          title={ctx.t("usageSettings.enabled")}
+          description={ctx.t("usageSettings.enabled.description")}
+        >
+          <ui.Switch
+            label={ctx.t("usageSettings.enabled")}
+            hideLabel
+            checked={props.settings().enabled}
+            onChange={(checked) => props.update({ enabled: checked })}
+          />
+        </ui.SettingsRow>
+        <Show when={props.settings().enabled}>
+        <ui.SettingsRow
+          id="usage-settings-capture"
+          title={ctx.t("usageSettings.capture")}
+          description={ctx.t("usageSettings.capture.description")}
+        >
+          <ui.Switch
+            label={ctx.t("usageSettings.capture")}
+            hideLabel
+            checked={props.settings().capture}
+            onChange={(checked) => props.update({ capture: checked })}
+          />
+        </ui.SettingsRow>
+        </Show>
+      </ui.SettingsSection>
+
+      <Show when={props.settings().enabled}>
+        <>
       <ui.SettingsSection title={ctx.t("usageSettings.recording")}>
         <ui.SettingsRow
           id="usage-settings-pricing"
@@ -205,6 +242,16 @@ export function UsageSettingsSections(props: UsageSettingsSectionsProps) {
         />
       </ui.SettingsSection>
 
+      <DebugSection
+        debug={() => props.settings().debug}
+        onToggle={(enabled) => props.update({ debug: enabled })}
+        info={debugInfo}
+        onClear={async () => {
+          await debug.clear()
+          setDebugInfo(await debug.info())
+        }}
+      />
+
       <ui.SettingsSection title={ctx.t("usageSettings.reset")}>
         <ui.SettingsRow
           id="usage-settings-reset"
@@ -214,6 +261,18 @@ export function UsageSettingsSections(props: UsageSettingsSectionsProps) {
           <ui.Button size="small" onClick={() => void confirmReset(ctx, props)}>
             {ctx.t("usageSettings.reset")}
           </ui.Button>
+        </ui.SettingsRow>
+      </ui.SettingsSection>
+        </>
+      </Show>
+
+      <ui.SettingsSection title={ctx.t("usageSettings.about")}>
+        <ui.SettingsRow
+          id="usage-settings-version"
+          title={ctx.t("usageSettings.version")}
+          description={ctx.t("usageSettings.version.description")}
+        >
+          <span>{`v${PLUGIN_VERSION}`}</span>
         </ui.SettingsRow>
       </ui.SettingsSection>
     </>

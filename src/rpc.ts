@@ -1,7 +1,7 @@
 import { Rpc } from "@opencode/plugin/rpc"
 import { MAX_HISTORY_WIDTH, MAX_PANEL_WIDTH, MAX_TURNS } from "./limits"
 import type { LineFormatOptions, PanelLine, PanelRow, PanelSettings } from "./panel-data"
-import type { BackfillResult, DbInfo, PruneResult } from "./stats/maintenance"
+import type { DbInfo } from "./stats/maintenance"
 import type { FilterOption } from "./stats/queries"
 
 /**

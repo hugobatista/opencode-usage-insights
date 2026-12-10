@@ -12,6 +12,10 @@ import { sanitizeText } from "./text"
  * about what the plugin is configured to do.
  */
 export type UsageSettings = {
+  /** Master switch: off hides the views and stops the recorder. */
+  enabled: boolean
+  /** Record new usage events. Off keeps the history and views available. */
+  capture: boolean
   /** Price the steps the host reports as free, and show the estimates. */
   pricing: boolean
   /** How a turn counts prompt usage: its last step, or the sum of every step. */
@@ -30,6 +34,8 @@ export type UsageSettings = {
   quota: boolean
   /** Full subscription label; an empty string uses the host/provider default. */
   quotaName: string
+  /** Write `[usage-insights]` diagnostic lines to the server log file. */
+  debug: boolean
 }
 
 /**
@@ -37,6 +43,8 @@ export type UsageSettings = {
  * different sections cannot overwrite each other's values.
  */
 export type UsageSettingsPatch = {
+  enabled?: boolean | undefined
+  capture?: boolean | undefined
   pricing?: boolean | undefined
   turnTotals?: TurnTotalsView | undefined
   fields?: Partial<LineFields> | undefined
@@ -46,6 +54,7 @@ export type UsageSettingsPatch = {
   sidebarTurns?: number | undefined
   quota?: boolean | undefined
   quotaName?: string | undefined
+  debug?: boolean | undefined
 }
 
 /**
@@ -87,6 +96,8 @@ export const DEFAULT_SERVER_POLICY: ServerPolicy = {
 }
 
 export const DEFAULT_USAGE_SETTINGS: UsageSettings = {
+  enabled: true,
+  capture: true,
   pricing: true,
   turnTotals: "latest",
   fields: { ...DEFAULT_FIELDS },
@@ -96,6 +107,7 @@ export const DEFAULT_USAGE_SETTINGS: UsageSettings = {
   sidebarTurns: DEFAULT_SIDEBAR_TURNS,
   quota: true,
   quotaName: "",
+  debug: false,
 }
 
 /** A fresh copy of the built-in settings, safe for an editor to mutate. */
@@ -154,6 +166,8 @@ export function sanitizeUsageSettings(value: unknown): UsageSettings {
   if (!isRecord(value)) return defaultUsageSettings()
 
   return {
+    enabled: typeof value.enabled === "boolean" ? value.enabled : DEFAULT_USAGE_SETTINGS.enabled,
+    capture: typeof value.capture === "boolean" ? value.capture : DEFAULT_USAGE_SETTINGS.capture,
     pricing: typeof value.pricing === "boolean" ? value.pricing : DEFAULT_USAGE_SETTINGS.pricing,
     turnTotals: TURN_TOTALS.includes(value.turnTotals as TurnTotalsView)
       ? (value.turnTotals as TurnTotalsView)
@@ -168,6 +182,7 @@ export function sanitizeUsageSettings(value: unknown): UsageSettings {
       typeof value.quotaName === "string"
         ? sanitizeText(value.quotaName.trim(), MAX_QUOTA_NAME_LENGTH)
         : DEFAULT_USAGE_SETTINGS.quotaName,
+    debug: typeof value.debug === "boolean" ? value.debug : DEFAULT_USAGE_SETTINGS.debug,
   }
 }
 
@@ -194,6 +209,8 @@ export function sanitizeSettingsEnvelope(value: unknown): UsageSettingsEnvelope 
 export function mergeUsageSettings(current: UsageSettings, patch: UsageSettingsPatch): UsageSettings {
   const next = {
     ...current,
+    ...(typeof patch.enabled === "boolean" ? { enabled: patch.enabled } : {}),
+    ...(typeof patch.capture === "boolean" ? { capture: patch.capture } : {}),
     ...(typeof patch.pricing === "boolean" ? { pricing: patch.pricing } : {}),
     ...(TURN_TOTALS.includes(patch.turnTotals as TurnTotalsView) ? { turnTotals: patch.turnTotals } : {}),
     ...(isRecord(patch.fields) ? { fields: { ...current.fields, ...patch.fields } } : {}),
@@ -203,6 +220,7 @@ export function mergeUsageSettings(current: UsageSettings, patch: UsageSettingsP
     ...(patch.sidebarTurns !== undefined ? { sidebarTurns: patch.sidebarTurns } : {}),
     ...(typeof patch.quota === "boolean" ? { quota: patch.quota } : {}),
     ...(typeof patch.quotaName === "string" ? { quotaName: patch.quotaName } : {}),
+    ...(typeof patch.debug === "boolean" ? { debug: patch.debug } : {}),
   }
   return sanitizeUsageSettings(next)
 }

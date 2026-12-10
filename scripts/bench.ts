@@ -264,7 +264,6 @@ function main(): void {
   const now = Date.now()
   const range7d = { from: now - 7 * DAY }
   const sessionID = "ses_bench_000042"
-  const provider = "anthropic"
   const filters = { modelID: "claude-sonnet-4-5" }
   const shortTranscript = transcript(2_000)
   const longTranscript = transcript(16_000)

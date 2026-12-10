@@ -34,6 +34,7 @@ import {
 } from "./settings"
 import { TurnsSidebar } from "./sidebar"
 import { openUsageInsightsSettings, type SettingsDialogState } from "./tui-settings"
+import { createDebugClient, type DebugInfo } from "./debug-client"
 
 /**
  * TUI side of the plugin. Two contributions:
@@ -120,9 +121,15 @@ export default Plugin.define({
     })
     sync.connect()
 
-    const panelEnabled = (): boolean => usageSettings().panel
+    const debug = createDebugClient(() => ctx.client)
+    let debugInfo: DebugInfo | undefined
+    void debug.info().then((info) => {
+      debugInfo = info
+    })
+
+    const panelEnabled = (): boolean => usageSettings().enabled && usageSettings().panel
     const pricing = (): boolean => usageSettings().pricing
-    const quotaEnabled = (): boolean => usageSettings().quota
+    const quotaEnabled = (): boolean => usageSettings().enabled && usageSettings().quota
     // The Go poll waits for the first settings load, but the view itself is
     // always available: a stored `go` view must not fall back to `overview`.
     const quotaActive = (): boolean =>
@@ -159,6 +166,8 @@ export default Plugin.define({
       refresh: () => sync.refresh(true),
       update: saveSettings,
       reset: resetSettings,
+      debugInfo: () => debugInfo,
+      clearDebug: () => debug.clear(),
     }
 
     function providerName(): string | undefined {
@@ -407,7 +416,7 @@ export default Plugin.define({
 
     const disposeLine = ctx.ui.slot({
       append: "session.composer.top",
-      render: (input) => <Line sessionID={input.sessionID} />,
+      render: (input) => (usageSettings().enabled ? <Line sessionID={input.sessionID} /> : null),
     })
 
     const disposePanel = ctx.ui.slot({
@@ -431,7 +440,7 @@ export default Plugin.define({
     const disposeSidebar = ctx.ui.slot({
       append: "sidebar.content",
       render: (input) =>
-        usageSettings().sidebar ? (
+        usageSettings().enabled && usageSettings().sidebar ? (
           <TurnsSidebar
             sessionID={input.sessionID}
             ctx={ctx}

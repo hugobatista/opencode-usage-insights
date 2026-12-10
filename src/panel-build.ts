@@ -19,7 +19,6 @@ import {
   timingRows,
   ttlEvidenceOf,
   type CacheStats,
-  type ProviderRow,
   type PairRow,
   type ProviderSummary,
   type Dimension,

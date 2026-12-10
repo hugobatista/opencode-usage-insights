@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
-import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdtempSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -16,7 +16,6 @@ import {
 } from "../src/stats/db"
 
 const POSIX = process.platform !== "win32"
-const MIN = 60_000
 const BASE = 1_800_000_000_000
 
 function tempDir(name: string): string {

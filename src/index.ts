@@ -1,5 +1,7 @@
 import { Plugin } from "@opencode/plugin"
 import type { Database } from "bun:sqlite"
+import { UsageInsightsDebugRpc } from "./debug-rpc"
+import { clearDebug, debugPath, debugSize, writeDebug } from "./debug"
 import type { LineFormatOptions } from "./panel-data"
 import { UsageInsights, type BackfillInput, type PanelInput, type PruneInput, type SessionTotalsInput, type TurnsInput, type VacuumInput, type WipeInput } from "./rpc"
 import { UsageInsightsSettings } from "./settings-rpc"
@@ -137,23 +139,40 @@ function serviceOptionsFor(settings: UsageSettings, policy: ServerPolicy): Omit<
 export default Plugin.define({
   id: "usage-insights",
   async setup(ctx) {
+    function warnLog(message: string): void {
+      writeDebug("warn", message)
+      console.warn(`[usage-insights] ${message}`)
+    }
+
     // The old entry accepted an options object in `opencode.json(c)`. It is no
     // longer read; keep the warning so a stale configuration is not silent.
     if (Object.keys(ctx.options ?? {}).length > 0) {
-      console.warn(
-        "[usage-insights] plugin options in opencode.json(c) are no longer read; edit the settings in the TUI or Desktop instead",
-      )
+      warnLog("plugin options in opencode.json(c) are no longer read; edit the settings in the TUI or Desktop instead")
     }
 
     const policy = serverPolicy()
     const path = resolveDbPath()
     const stored = await ctx.storage.get(SETTINGS_STORAGE_KEY).catch(() => {
-      console.warn("[usage-insights] could not read the shared settings; using the defaults")
+      warnLog("could not read the shared settings; using the defaults")
       return undefined
     })
     let settings = sanitizeUsageSettings(stored)
+
+    function debugLog(message: string, details?: Record<string, unknown>): void {
+      if (!settings.debug) return
+      let text: string | undefined
+      if (details !== undefined) {
+        try {
+          text = JSON.stringify(details)
+        } catch {
+          text = "[unserializable details]"
+        }
+      }
+      writeDebug("debug", message, text)
+    }
+
     const source = createPriceSource(ctx)
-    if (settings.pricing) source.refresh(true)
+    if (settings.enabled && settings.pricing) source.refresh(true)
 
     let runtime: { db: Database; stats: StatsClient; recorder: ReturnType<typeof createRecorder> } | undefined
     let serviceOptions = serviceOptionsFor(settings, policy)
@@ -191,7 +210,7 @@ export default Plugin.define({
             path,
             priceTable: () => source.table(),
           }),
-        log: (message) => console.warn(`[usage-insights] ${message}`),
+        log: (message) => warnLog(message),
       })
       const recorder = createRecorder(db, {
         price: (ref, tokens) => (settings.pricing ? source.price(ref, tokens) : undefined),
@@ -205,7 +224,7 @@ export default Plugin.define({
       settings = next
       // The line's price table is shared; a newly enabled estimate needs a
       // fresh catalog, while disabling only stops new list prices.
-      if (next.pricing && !previous.pricing) source.refresh(true)
+      if (next.enabled && next.pricing && !previous.pricing) source.refresh(true)
 
       // Client-only settings (panel, sidebar, quota, its label) do not change
       // what the worker computes. Restarting it for them would reject reads
@@ -232,6 +251,7 @@ export default Plugin.define({
         const next = mergeUsageSettings(settings, (input as { patch: UsageSettingsPatch }).patch)
         await ctx.storage.set(SETTINGS_STORAGE_KEY, next as never)
         applySettings(next)
+        debugLog("settings saved", { pricing: next.pricing, panel: next.panel, sidebar: next.sidebar, debug: next.debug })
         const saved = envelope()
         // The value is stored and applied; a failed fan-out must not report
         // the save as failed, or the client would revert to the old value.
@@ -239,6 +259,7 @@ export default Plugin.define({
         return saved
       },
       reset: async () => {
+        debugLog("settings reset")
         await ctx.storage.remove(SETTINGS_STORAGE_KEY)
         applySettings(defaultUsageSettings())
         const saved = envelope()
@@ -247,6 +268,23 @@ export default Plugin.define({
       },
     })
     notifySettings = (next) => settingsRegistration.events.emit("updated", next)
+
+    await ctx.rpc.register(UsageInsightsDebugRpc, {
+      info: async () => ({ path: debugPath(), bytes: debugSize() }),
+      write: async (input) => {
+        const value = input as { level?: unknown; message?: unknown; details?: unknown }
+        if (value.level === "debug" || value.level === "warn" || value.level === "error") {
+          if (typeof value.message === "string") {
+            writeDebug(value.level, value.message, typeof value.details === "string" ? value.details : undefined)
+          }
+        }
+        return {}
+      },
+      clear: async () => {
+        clearDebug()
+        return {}
+      },
+    })
 
     async function request<T>(method: StatsMethod, input: unknown, context: ErrorContext): Promise<T | unknown> {
       const current = ensureRuntime()
@@ -288,14 +326,16 @@ export default Plugin.define({
           try {
             // The event carries no model details: a catalog refresh is the only
             // way to pick up a price change.
-            if (event.type === "model.updated" && settings.pricing) source.refresh(true)
-            runtime?.recorder.handleEvent(event as RecorderEvent)
-            if (RECORDED_EVENTS.has(event.type)) {
-              const data = (event as { data?: { sessionID?: unknown } }).data
-              const sessionID = typeof data?.sessionID === "string" ? data.sessionID : undefined
-              void dataRegistration.events
-                .emit("recorded", { at: Date.now(), ...(sessionID !== undefined ? { sessionID } : {}) })
-                .catch(() => {})
+            if (event.type === "model.updated" && settings.enabled && settings.pricing) source.refresh(true)
+            if (settings.enabled && settings.capture) {
+              runtime?.recorder.handleEvent(event as RecorderEvent)
+              if (RECORDED_EVENTS.has(event.type)) {
+                const data = (event as { data?: { sessionID?: unknown } }).data
+                const sessionID = typeof data?.sessionID === "string" ? data.sessionID : undefined
+                void dataRegistration.events
+                  .emit("recorded", { at: Date.now(), ...(sessionID !== undefined ? { sessionID } : {}) })
+                  .catch(() => {})
+              }
             }
           } catch {
             // A malformed event must never break the stream.

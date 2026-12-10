@@ -58,10 +58,14 @@ per server: a client connected to another server reads that server's value.
 - **Desktop:** Settings → Usage insights.
 - **TUI:** command palette → **Usage insights settings**, or
   `/insights-settings` (`/usage-insights-settings` also works).
-- **Reset to defaults:** both editors can restore the table below.
+- **Reset settings:** both editors can restore the table below.
+
+Both editors show the installed plugin version in their **About** entry. When the plugin is disabled, only **General → Enabled** and **About** remain; enable it to edit the other settings.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
+| `enabled` | `true` | Master switch. Off hides the views and stops the recorder; settings stay available. |
+| `capture` | `true` | Record new turns and session events. Off keeps the existing history and views available. |
 | `pricing` | `true` | Price steps the host reports as free, and show the `≈` estimates. Off hides them everywhere and disables the historical backfill without deleting data. |
 | `turnTotals` | `"latest"` | `latest` shows the prompt size the turn ended with; `sum` adds every step of the turn. |
 | `fields` | all on except `reasoning` | Which segments the telemetry line shows. The `session` field also controls the Desktop badge: on shows the session total, off shows the finished turn (and hides the badge while a turn runs). |
@@ -71,10 +75,26 @@ per server: a client connected to another server reads that server's value.
 | `sidebarTurns` | `8` | How many turns the TUI sidebar and the Desktop Turns insights tab show (`1`–`50`; values outside are clamped). |
 | `quota` | `true` | Read the host's OpenCode Go meters and show the `go` view, sidebar block and forecast. Off makes no usage-limits request. |
 | `quotaName` | empty | Full subscription label. Empty uses the provider display name, then `OpenCode Go`. |
+| `debug` | `false` | Write `[usage-insights]` diagnostic lines to the plugin log file on the server. |
 
 Panel view, range, sort, bucket and filter state stay local to each client: they
 are view state, not configuration, so two windows on different sessions do not
 move each other's panel.
+
+### Debug log
+
+**Debug logging** writes settings, database and maintenance events and errors to
+a per-user file. It never includes prompts, usage content, tokens or credentials.
+
+- Linux: `$XDG_STATE_HOME/opencode/usage-insights/debug.log`, falling back to
+  `~/.local/state/opencode/usage-insights/debug.log`.
+- macOS: `~/Library/Application Support/opencode/usage-insights/debug.log`.
+- Windows: `%LOCALAPPDATA%\opencode\usage-insights\debug.log`.
+
+The file is capped at 1 MiB and rotated to `debug.log.1`. The Desktop **Debug**
+section shows its server-side path and can copy, reveal or clear it; the TUI
+dialog shows the same path and can clear it. Errors are written even when debug
+logging is off.
 
 ### Line fields and labels
 

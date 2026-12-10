@@ -51,6 +51,16 @@ describe("the shared settings model", () => {
     const settings = sanitizeUsageSettings({ turnTotals: "median", sidebarTurns: -3 })
     expect(settings.turnTotals).toBe("latest")
     expect(settings.sidebarTurns).toBe(1)
+    expect(sanitizeUsageSettings({ debug: true }).debug).toBe(true)
+    expect(sanitizeUsageSettings({ debug: "yes" }).debug).toBe(false)
+    expect(sanitizeUsageSettings({ enabled: false, capture: false })).toMatchObject({
+      enabled: false,
+      capture: false,
+    })
+    expect(sanitizeUsageSettings({ enabled: "no", capture: 1 })).toMatchObject({
+      enabled: true,
+      capture: true,
+    })
   })
 
   test("sanitize limits the label length and strips terminal controls", () => {

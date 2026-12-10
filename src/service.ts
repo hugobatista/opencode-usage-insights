@@ -13,7 +13,7 @@ import {
 import { costOf, type PriceTable } from "./pricing"
 import { openStatsDbWrite } from "./stats/db"
 import { backfillListCost, dbInfo, pruneOlderThan, vacuum, wipeAll, type BackfillResult, type DbInfo, type PruneResult, type WipeResult } from "./stats/maintenance"
-import { filterOptions, overview, sessionTotalsOf, turns, type FilterOption, type Filters } from "./stats/queries"
+import { filterOptions, overview, sessionTotalsOf, turns, type Filters } from "./stats/queries"
 import type {
   BackfillInput,
   FiltersOutput,

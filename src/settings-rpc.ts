@@ -50,6 +50,8 @@ const LineLabels = {
 const Settings = {
   type: "object",
   properties: {
+    enabled: { type: "boolean" },
+    capture: { type: "boolean" },
     pricing: { type: "boolean" },
     turnTotals: { type: "string", enum: ["latest", "sum"] },
     fields: LineFields,
@@ -59,14 +61,17 @@ const Settings = {
     sidebarTurns: { type: "number", minimum: 1, maximum: 50 },
     quota: { type: "boolean" },
     quotaName: { type: "string", maxLength: MAX_QUOTA_NAME_LENGTH },
+    debug: { type: "boolean" },
   },
-  required: ["pricing", "turnTotals", "fields", "labels", "panel", "sidebar", "sidebarTurns", "quota", "quotaName"],
+  required: ["enabled", "capture", "pricing", "turnTotals", "fields", "labels", "panel", "sidebar", "sidebarTurns", "quota", "quotaName", "debug"],
   additionalProperties: false,
 } as const
 
 const Patch = {
   type: "object",
   properties: {
+    enabled: { type: "boolean" },
+    capture: { type: "boolean" },
     pricing: { type: "boolean" },
     turnTotals: { type: "string", enum: ["latest", "sum"] },
     // The nested objects remain partial: an editor can toggle one field or
@@ -78,6 +83,7 @@ const Patch = {
     sidebarTurns: { type: "number", minimum: 1, maximum: 50 },
     quota: { type: "boolean" },
     quotaName: { type: "string", maxLength: MAX_QUOTA_NAME_LENGTH },
+    debug: { type: "boolean" },
   },
   additionalProperties: false,
 } as const

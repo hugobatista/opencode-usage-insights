@@ -44,7 +44,7 @@ import {
   viewBar,
   type PanelLine,
 } from "../src/panel-data"
-import type { LatencyReport, TtlEvidenceRow } from "../src/stats/aggregates"
+import type { LatencyReport } from "../src/stats/aggregates"
 import type { CacheDropRow } from "../src/stats/aggregates"
 import type { ModelUsage, Overview, SessionUsage } from "../src/stats/queries"
 

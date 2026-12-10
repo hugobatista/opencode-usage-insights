@@ -91,9 +91,9 @@ export default Plugin.define({
     const settings = createMemo(() => envelope().settings)
     const resolved = createMemo(() => resolveUsageSettings(settings()))
     const policy = createMemo<ServerPolicy>(() => envelope().policy)
-    const panelEnabled = (): boolean => settings().panel
+    const panelEnabled = (): boolean => settings().enabled && settings().panel
     const pricing = (): boolean => settings().pricing
-    const quotaEnabled = (): boolean => settings().quota
+    const quotaEnabled = (): boolean => settings().enabled && settings().quota
     // The view stays available before the first load so a stored `go` view is
     // not reset to `overview`; only the poll waits for the server's value.
     const quotaReady = (): boolean => settingsLoaded() && quotaEnabled()
@@ -664,17 +664,18 @@ export default Plugin.define({
     ctx.add(Slot, {
       at: "session.header",
       order: 90,
-      render: (input) => (
-        <SessionUsageBadge
-          session={input.session}
-          view={() => badgeForMounted(input.session)}
-          icon={ctx.icons.usage}
-          compact={input.compact}
-          panelEnabled={panelEnabled()}
-          quotaEnabled={quotaReady()}
-          open={() => openTurns(input.session)}
-        />
-      ),
+      render: (input) =>
+        settings().enabled ? (
+          <SessionUsageBadge
+            session={input.session}
+            view={() => badgeForMounted(input.session)}
+            icon={ctx.icons.usage}
+            compact={input.compact}
+            panelEnabled={settings().panel}
+            quotaEnabled={quotaReady()}
+            open={() => openTurns(input.session)}
+          />
+        ) : null,
     })
   },
 })

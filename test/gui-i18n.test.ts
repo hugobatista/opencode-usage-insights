@@ -11,3 +11,9 @@ test("the desktop panels use their product names", () => {
   expect(en["view.go"]).toBe("OpenCode Go")
   expect(en["panel.go.open"]).toBe("Open usage page")
 })
+
+test("the settings page names its About section", () => {
+  expect(en["usageSettings.about"]).toBe("About")
+  expect(en["usageSettings.version"]).toBe("Version")
+  expect(en["usageSettings.version.description"]).toContain("plugin version")
+})

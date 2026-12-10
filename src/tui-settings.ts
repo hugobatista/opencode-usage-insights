@@ -1,6 +1,8 @@
 import type { Context } from "@opencode/plugin/tui/context"
 import { DEFAULT_FIELDS, DEFAULT_LABELS, type LineFields, type LineLabels } from "./core"
 import { sanitizeText } from "./text"
+import { formatBytes, type DebugInfo } from "./debug-client"
+import { PLUGIN_VERSION } from "./version"
 import {
   MAX_LABEL_LENGTH,
   MAX_QUOTA_NAME_LENGTH,
@@ -25,9 +27,13 @@ export type SettingsDialogState = {
   refresh(): Promise<void>
   update(patch: UsageSettingsPatch): Promise<void>
   reset(): Promise<void>
+  readonly debugInfo: () => DebugInfo | undefined
+  clearDebug(): Promise<void>
 }
 
 type MainChoice =
+  | "enabled"
+  | "capture"
   | "pricing"
   | "turnTotals"
   | "fields"
@@ -37,6 +43,9 @@ type MainChoice =
   | "sidebarTurns"
   | "quota"
   | "quotaName"
+  | "debug"
+  | "debugInfo"
+  | "debugClear"
   | "retry"
   | "reset"
   | "done"
@@ -91,10 +100,40 @@ export async function openUsageInsightsSettings(ctx: Context, state: SettingsDia
   for (;;) {
     const current = state.settings()
     const error = state.error()
+    if (!current.enabled) {
+      const choice = await ctx.ui.dialog.select<"enabled" | "done">({
+        title: "Usage insights settings",
+        options: [
+          { title: "Enabled", value: "enabled", description: "off", category: "General" },
+          {
+            title: "Version",
+            value: "done",
+            description: `v${PLUGIN_VERSION}`,
+            category: "About",
+            disabled: true,
+          },
+          { title: "Done", value: "done", category: "Actions" },
+        ],
+      })
+      if (choice === "enabled") await state.update({ enabled: true })
+      return
+    }
     const choice = await ctx.ui.dialog.select<MainChoice>({
       title: "Usage insights settings",
       placeholder: "Filter settings",
       options: [
+        {
+          title: "Enabled",
+          value: "enabled",
+          description: onOff(current.enabled),
+          category: "General",
+        },
+        {
+          title: "Capture new usage",
+          value: "capture",
+          description: onOff(current.capture),
+          category: "General",
+        },
         ...(error === undefined
           ? []
           : [
@@ -188,10 +227,38 @@ export async function openUsageInsightsSettings(ctx: Context, state: SettingsDia
           disabled: true,
         },
         {
-          title: "Reset to defaults",
+          title: "Reset settings",
           value: "reset",
           description: "Restore every shared setting",
           category: "Reset",
+        },
+        {
+          title: "Debug logging",
+          value: "debug",
+          description: onOff(current.debug),
+          category: "Debug",
+        },
+        {
+          title: "Log file",
+          value: "debugInfo",
+          description: state.debugInfo() === undefined
+            ? "loading…"
+            : `${state.debugInfo()!.path} · ${formatBytes(state.debugInfo()!.bytes)}`,
+          category: "Debug",
+          disabled: true,
+        },
+        {
+          title: "Clear debug log",
+          value: "debugClear",
+          description: "Remove the current debug log file",
+          category: "Debug",
+        },
+        {
+          title: "Version",
+          value: "done",
+          description: `v${PLUGIN_VERSION}`,
+          category: "About",
+          disabled: true,
         },
         { title: "Done", value: "done", category: "Actions" },
       ],
@@ -199,6 +266,12 @@ export async function openUsageInsightsSettings(ctx: Context, state: SettingsDia
     if (choice === undefined || choice === "done") return
 
     switch (choice) {
+      case "enabled":
+        await state.update({ enabled: !current.enabled })
+        break
+      case "capture":
+        await state.update({ capture: !current.capture })
+        break
       case "pricing":
         await state.update({ pricing: !current.pricing })
         break
@@ -231,6 +304,20 @@ export async function openUsageInsightsSettings(ctx: Context, state: SettingsDia
         break
       case "reset":
         await reset(ctx, state)
+        break
+      case "debug":
+        await state.update({ debug: !current.debug })
+        break
+      case "debugInfo":
+        const info = state.debugInfo()
+        await ctx.ui.dialog.alert({
+          title: "Debug log",
+          message: info === undefined ? "The log is not available yet." : `${info.path} · ${formatBytes(info.bytes)}`,
+        })
+        break
+      case "debugClear":
+        await state.clearDebug()
+        ctx.ui.toast.show({ message: "Debug log cleared", variant: "success" })
         break
     }
   }

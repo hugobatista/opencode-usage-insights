@@ -164,7 +164,6 @@ export function UsagePanel(props: Props) {
       toast(ctx.t("panel.unavailable"), errorMessage(cause), "error")
       return
     }
-    const current = settings()
     const list = kind === "model" ? all.models : all.providers
     const label = kind === "model" ? ctx.t("panel.model") : ctx.t("panel.provider")
     const value = await ctx.dialogs.select<string>({
@@ -416,7 +415,7 @@ export function UsagePanel(props: Props) {
       </div>
 
       <Show when={detail()}>
-        {(row) => (
+        {(_row) => (
           <div data-slot="oui-detail-head">
             <ctx.ui.Button size="small" variant="ghost" onClick={() => setDetail(undefined)}>
               ← {ctx.t("panel.back")}

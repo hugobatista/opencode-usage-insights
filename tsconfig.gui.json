@@ -6,6 +6,6 @@
     "types": ["vite/client", "bun"],
     "noEmit": true
   },
-  "include": ["src/gui.tsx", "src/gui/**/*", "src/rpc.ts", "src/rpc-client.ts", "vite.config.ts"],
+  "include": ["src/gui.tsx", "src/gui/**/*", "src/debug-section.tsx", "src/rpc.ts", "src/rpc-client.ts", "vite.config.ts"],
   "exclude": []
 }

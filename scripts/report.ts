@@ -12,7 +12,7 @@
  */
 import { existsSync, readFileSync } from "node:fs"
 import { buildPanel, type PanelRequest } from "../src/panel-build"
-import { DEFAULT_SETTINGS, GRANULARITIES, PANEL_VIEWS, RANGE_KEYS, count, type Granularity, type PanelLine, type PanelView, type RangeKey } from "../src/panel-data"
+import { GRANULARITIES, PANEL_VIEWS, RANGE_KEYS, count, type Granularity, type PanelLine, type PanelView, type RangeKey } from "../src/panel-data"
 import {
   cacheDropsOf,
   cachePairs,

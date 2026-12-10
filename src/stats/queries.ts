@@ -552,8 +552,6 @@ export function latencyStats(values: number[]): LatencyStats {
   }
 }
 
-const statsFor = latencyStats
-
 export type SessionUsage = Usage & {
   sessionID: string
   parentID: string | undefined
