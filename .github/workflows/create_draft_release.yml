@@ -37,8 +37,10 @@ jobs:
         bun-version: ${{ steps.host.outputs.bun }}
 
     - name: Record toolchain
+      env:
+        OPENCODE_VERSION: ${{ steps.host.outputs.opencode }}
       run: |
-        echo "OpenCode ${{ steps.host.outputs.opencode }} / Bun $(bun --version)" >> "$GITHUB_STEP_SUMMARY"
+        echo "OpenCode $OPENCODE_VERSION / Bun $(bun --version)" >> "$GITHUB_STEP_SUMMARY"
 
     - name: Install dependencies
       run: bun install --frozen-lockfile
@@ -47,7 +49,11 @@ jobs:
       id: get_version
       run: |
         version=$(node -p "require('./package.json').version")
-        echo "version=${version}" >> "$GITHUB_OUTPUT"
+        if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "Invalid version: $version" >&2
+          exit 1
+        fi
+        printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
 
     #validates that the version is a valid semver
     - name: Validate version
@@ -78,8 +84,10 @@ jobs:
         ls -R dist/
 
     - name: Package the release assets
+      env:
+        VERSION: ${{ steps.get_version.outputs.version }}
       run: |
-        version="${{ steps.get_version.outputs.version }}"
+        version="$VERSION"
         mkdir -p release-assets
         # The tarball is what the npm registry serves: the package's own "files"
         # list, packed by the same toolchain, with dist/stats/ in place.
@@ -97,8 +105,10 @@ jobs:
         if-no-files-found: error
 
     - name: Create release branch
+      env:
+        VERSION: ${{ steps.get_version.outputs.version }}
       run: |
-        branch="release/v${{ steps.get_version.outputs.version }}"
+        branch="release/v$VERSION"
         git checkout -B "$branch"
         # A re-dispatch finds the branch its predecessor pushed: replace it, it
         # only marks the commit the release was built from.
@@ -107,8 +117,9 @@ jobs:
     - name: Create DRAFT release through github cli and upload assets
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        VERSION: ${{ steps.get_version.outputs.version }}
       run: |
-        tag="v${{ steps.get_version.outputs.version }}"
+        tag="v$VERSION"
         # A re-run finds the draft left behind by the attempt that failed:
         # reuse it, but refuse to touch a release that was already published.
         state=$(gh release view "$tag" --json isDraft -q .isDraft 2>/dev/null || echo missing)
