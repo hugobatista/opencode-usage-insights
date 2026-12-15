@@ -25,8 +25,11 @@ Desktop reads only `opencode.json(c)`. If the plugin is in
 `~/.config/opencode/cli.json`, move that entry to `opencode.json(c)` and remove
 it from `cli.json`; keeping both loads the TUI part twice.
 
-To register a local checkout, point at the package root, not `src/`. Build once
-before loading it, and rebuild after source changes:
+To register a local checkout, point at the package root, not `src/`. The server,
+TUI and RPC exports load `src/` directly, so source edits need no server rebuild;
+after changing them, reload the plugin (or restart the background service with
+`opencode service restart`). The Desktop GUI is still a prebuilt bundle: install
+dependencies and build it once, and rebuild after GUI or RPC changes:
 
 ```sh
 cd /home/you/code/projects/opencode-usage-insights
@@ -40,10 +43,8 @@ bun run build
 ```
 
 For GUI development, keep `bun run dev:gui` running; each rebuild reloads the
-Desktop bundle in every window. After changing server or TUI source, restart the
-background service with `opencode service restart`. The host's `/usage` command
-stays the place for Console budget details; the plugin command is
-`/usage-insights`.
+Desktop bundle in every window. The host's `/usage` command stays the place for
+Console budget details; the plugin command is `/usage-insights`.
 
 Restart OpenCode and send a prompt to verify: the line appears above the
 composer, the Desktop badge appears in the session header, and `/usage-insights`

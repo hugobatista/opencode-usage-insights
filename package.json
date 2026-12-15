@@ -50,6 +50,7 @@
     "access": "public"
   },
   "files": [
+    "src",
     "dist",
     "README.md",
     "CONTRIBUTING.md",
@@ -59,18 +60,18 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "default": "./dist/index.js"
+      "import": "./src/index.ts",
+      "default": "./src/index.ts"
     },
     "./tui": {
       "types": "./dist/tui.d.ts",
-      "import": "./dist/tui.js",
-      "default": "./dist/tui.js"
+      "import": "./src/tui.tsx",
+      "default": "./src/tui.tsx"
     },
     "./rpc": {
       "types": "./dist/rpc.d.ts",
-      "import": "./dist/rpc.js",
-      "default": "./dist/rpc.js"
+      "import": "./src/rpc.ts",
+      "default": "./src/rpc.ts"
     },
     "./gui-experimental": "./dist/gui-experimental.cjs"
   },
