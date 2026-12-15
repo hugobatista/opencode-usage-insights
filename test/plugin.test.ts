@@ -1128,8 +1128,8 @@ describe("history", () => {
       // The model is named at the ends of the block, so the history reads
       // without any scroll.
       expect(text).toContain(MODEL.id)
-      // Three lines per turn: volumes with the cache hit, then the rate, TTFT
-      // and the cost. The session block adds the request rate beside the TPS.
+      // Three lines per turn: volumes with the cache hit, then both rates and
+      // the cost. The session block carries the same rates.
       expect(text).toContain("in 1.62k · out 1.06k · hit 99.6%")
       // 1,065 produced tokens over a one-second stream, on both the turn and the session.
       expect(text).toContain("1065 tps")

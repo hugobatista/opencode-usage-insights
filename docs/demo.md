@@ -78,11 +78,11 @@ turns
 09:42 anthropic · 1m14s
   claude-opus-4.6
   in 23.8k · out 3.3k · hit 80.1%
-  1500 tps · 600ms ttft · $1.42
+  1500 tps · 1179 rtps · $1.42
 09:24 opencode · 23m20s
   deepseek-v4.1-flash-free
   in 10.3k · out 1.25k · hit 99.4%
-  3094 tps · 400ms ttft · $0.2700
+  3094 tps · 2152 rtps · $0.2700
 
 /usage-insights overview
 ────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -41,7 +41,7 @@ window connected to the server. Manual config and local checkout are in
 ![Annotated Turns insights: Go forecast and renewal, request TPS/TTFT/spend and one line per turn](docs/images/desktop-turns-go-annotated.png)
 
 *Turns insights: the Go forecast and renewal, the session rates, then one line
-per turn with tokens, cache hit, TPS, TTFT and cost.*
+per turn with tokens, cache hit, TPS, RTPS, TTFT and cost.*
 
 ![The TUI overview: steps, tokens, cache hit rate, TPS, TTFT and cost](docs/images/panel-overview.png)
 

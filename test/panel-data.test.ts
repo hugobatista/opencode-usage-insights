@@ -1146,14 +1146,19 @@ describe("turnsLines", () => {
       `${formatClock(1_500).slice(0, 5)} opencode-go · 500ms`,
       "  deepseek-v4.1-flash max",
       "  in 1.62k · out 1.06k · hit 99.6%",
-      "  50 tps · 1.2s ttft · $0.0100",
+      "  50 tps · 40 rtps · $0.0100",
       `${formatClock(1_500).slice(0, 5)} opencode-go · 500ms`,
       "  deepseek-v4.1-flash max",
       "  in 1.62k · out 1.06k · hit 99.6%",
-      "  50 tps · 1.2s ttft · $0.0100",
+      "  50 tps · 40 rtps · $0.0100",
     ])
     for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(34)
     expect(sidebarLines([], {})).toEqual([{ text: "no finished turns yet", tone: "muted" }])
+  })
+
+  test("sidebarLines keeps the TTFT on the facts line when the budget allows it", () => {
+    const lines = sidebarLines([turn({ steps: 2 })], { budget: 60 })
+    expect(lines.at(-1)!.text).toBe("  50 tps · 40 rtps · 1.2s ttft · $0.0100")
   })
 
   test("sidebarLines names the model at both ends of the block", () => {
@@ -1203,7 +1208,7 @@ describe("turnsLines", () => {
   })
 
   test("sidebarLines leaves the rate out when the step never streamed", () => {
-    const lines = sidebarLines([turn({ steps: 1, tps: undefined, ttft: undefined })], { budget: 34 })
+    const lines = sidebarLines([turn({ steps: 1, tps: undefined, requestTps: undefined, ttft: undefined })], { budget: 34 })
     expect(lines[3]!.text).toBe("  $0.0100")
   })
 

@@ -122,7 +122,8 @@ difference is exactly TTFT: `rtps = P / (P / tps + ttft)` over the steps. A step
 recorded before the host exposed `firstToken` falls back to `created` for `tps`,
 as OpenCode does; the data coverage block reports that share.
 
-A turn is shown as `200 tps · 2.1s ttft`; the session block and the overview show
+A turn shows `200 tps · 167 rtps · 2.1s ttft` while the width allows it, dropping
+TTFT first on a tight line; the session block and the overview show
 `200 tps · 167 rtps` and `ttft p50`; the latency view reports p50/p90/p99 for all
 three. Tables use separate `tps p50` and `ttft p50` columns. With hidden
 reasoning, `firstToken` is the first visible token and `tps` can overstate;

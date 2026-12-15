@@ -1947,18 +1947,19 @@ export function sidebarLines(rows: readonly TurnUsage[], options?: LineFormatOpt
     // decimal, with a trailing `.0` dropped: the sidebar has no room to spare.
     const hit = formatPercent(display.prompt > 0 ? display.cached / display.prompt : undefined).replace(/\.0%$/, "%")
     const tps = turn.tps === undefined ? undefined : `${formatRateValue(turn.tps)} tps`
+    const rtps = turn.requestTps === undefined ? undefined : `${formatRateValue(turn.requestTps)} rtps`
     const ttft = turn.ttft === undefined ? undefined : `${formatMs(turn.ttft)} ttft`
-    const rate = [tps, ttft].filter((part): part is string => part !== undefined).join(" · ")
     const suffix = turn.drops.length > 0 ? " · ⚠" : ""
     // Three compact lines: when and through what, the prompt volumes with the
-    // cache hit, then the rates and the money. `rtps` is a session aggregate,
-    // not a turn fact; the turn shows `tps` and the TTFT that separates it from
-    // `rtps`. The duration is dropped before the provider when the sidebar is
-    // too narrow for both.
+    // cache hit, then the rates and the money. The turn shows both rates; the
+    // TTFT that separates them is dropped first when the budget is tight,
+    // before `rtps`, the cache hit and the money. The duration is dropped
+    // before the provider when the sidebar is too narrow for both.
     const header = `${clock} ${provider}`
     const timed = turn.durationMs === undefined ? undefined : `${header} · ${formatMs(turn.durationMs)}`
     const join = (...parts: Array<string | undefined>): string =>
       parts.filter((part): part is string => part !== undefined && part !== "").join(" · ")
+    const rates = join(tps, rtps)
     const volumes = [
       `  ${labels.input} ${input} (${prompt}) · ${labels.output} ${output} · hit ${hit}`,
       `  ${labels.input} ${input} · ${labels.output} ${output} · hit ${hit}`,
@@ -1967,11 +1968,13 @@ export function sidebarLines(rows: readonly TurnUsage[], options?: LineFormatOpt
     ]
     const volume = volumes.find((text) => text.length <= budget) ?? volumes[volumes.length - 1]!
     // When the hit did not fit on the volumes line, the facts line carries it
-    // and loses the TTFT before it loses the money.
+    // and loses the TTFT before it loses `rtps`, and `rtps` before the money.
     const hitPart = volume.includes(`hit ${hit}`) ? undefined : `hit ${hit}`
     const facts = [
-      `  ${join(hitPart, rate, `${cost}${suffix}`)}`,
+      `  ${join(hitPart, rates, ttft, `${cost}${suffix}`)}`,
+      `  ${join(hitPart, rates, `${cost}${suffix}`)}`,
       `  ${join(hitPart, tps, `${cost}${suffix}`)}`,
+      `  ${join(rates, `${cost}${suffix}`)}`,
       `  ${join(tps, `${cost}${suffix}`)}`,
       `  ${join(tps)}`,
       `  ${join(hitPart, `${cost}${suffix}`)}`,
