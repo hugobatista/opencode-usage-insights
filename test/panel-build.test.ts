@@ -432,6 +432,8 @@ describe("filters and detail", () => {
     expect(text(lines)).toContain("opencode-go")
     expect(text(lines)).toContain("by group")
     expect(text(lines)).toContain("backspace")
+    // The back hint is for the TUI; the desktop panel filters hint lines out.
+    expect(lines.find((line) => line.text.includes("backspace"))?.hint).toBe(true)
     db.close()
   })
 

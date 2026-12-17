@@ -301,7 +301,9 @@ function buildDetail(
   const db = request.db
   const width = request.width
   const head: PanelLine = { text: detailLabel(row), tone: "accent" }
-  const back: PanelLine = { text: "backspace returns · the header shows where you came from", tone: "muted" }
+  // TUI-only key hint: the desktop detail header has its own Back button and
+  // filters `hint` lines out.
+  const back: PanelLine = { text: "backspace returns · the header shows where you came from", tone: "muted", hint: true }
 
   if (row.kind === "model") {
     // The identity is the model *and* its variant: the variant is a different
