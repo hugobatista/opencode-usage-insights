@@ -3,7 +3,13 @@ set -euo pipefail
 
 repo="${OPENCODE_REPO:-sst/opencode}"
 
-tag=$(gh api "repos/$repo/releases/latest" --jq .tag_name)
+# The repo also publishes companion packages (`process-daemon-v…`,
+# `cli-rs-v…`), which can become the newest release: pick the newest stable
+# OpenCode version tag instead of whatever `releases/latest` points at.
+tag=$(gh api "repos/$repo/releases?per_page=100" --jq '
+  [.[] | select((.draft | not) and (.prerelease | not)) | .tag_name
+      | select(test("^v?[0-9]+\\.[0-9]+\\.[0-9]+$"))][0] // empty
+')
 [[ "$tag" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "invalid tag: $tag" >&2; exit 1; }
 
 pkg=$(curl -fsSL --retry 3 "https://raw.githubusercontent.com/$repo/$tag/package.json")
