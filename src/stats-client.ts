@@ -35,7 +35,6 @@ export type StatsMethod =
   | "wipe"
   | "vacuum"
   | "backfill"
-  | "recordStanding"
   | "backfillHost"
 
 type Pending = {
@@ -184,8 +183,6 @@ export class StatsClient {
         return service.compact(input as never)
       case "backfill":
         return service.backfill(input as never, this.config.priceTable?.())
-      case "recordStanding":
-        return service.recordStanding(input as never)
       case "backfillHost":
         return service.backfillHost(input as never)
     }

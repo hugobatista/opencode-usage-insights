@@ -92,7 +92,10 @@ export type PanelRow = {
     | "turn"
     | "prune"
     | "wipe"
-    | "standing"
+    | "fixedContextRow"
+    | "recommendation"
+    | "backfill"
+    | "vacuum"
     | "backfillHost"
   value: string
   variant?: string | undefined
@@ -106,8 +109,8 @@ export type PanelLine = {
   row?: PanelRow | undefined
   /** TUI-only key hint; the desktop GUI filters these lines out. */
   hint?: boolean | undefined
-  /** Client-side section placeholder (currently the live standing context). */
-  slot?: "standing" | undefined
+  /** Client-side section placeholder (currently the live fixed-context). */
+  slot?: "fixedContext" | undefined
 }
 
 /** Sorting options per view; the first is the default. */
@@ -221,8 +224,6 @@ export type PanelSettings = {
   turnsScope: TurnsScope
   /** What the models view breaks down by. */
   dimension: DimensionKey
-  /** The tokens view's local privacy switch: hide names, paths and titles. */
-  hidden: boolean
   /** Empty string means "no filter". */
   modelID: string
   /** The provider the model ran through. */
@@ -237,7 +238,6 @@ export const DEFAULT_SETTINGS: PanelSettings = {
   granularity: "day",
   turnsScope: "session",
   dimension: "model",
-  hidden: false,
   modelID: "",
   providerID: "",
 }
@@ -267,7 +267,6 @@ export function sanitizeSettings(
         : legacyProvider
           ? "provider"
           : DEFAULT_SETTINGS.dimension,
-    hidden: settings.hidden === true,
     modelID: typeof settings.modelID === "string" ? settings.modelID : "",
     providerID: typeof settings.providerID === "string" ? settings.providerID : "",
   }
@@ -620,9 +619,9 @@ export function viewBar(view: PanelView, width = 200, views: readonly PanelView[
 
 export function keysFor(of: PanelView, range?: RangeKey): string {
   if (of === QUOTA_VIEW) return "r refresh · t range · 0 view · ? help · the quotas come from OpenCode Go"
-  if (of === "db") return "↑↓ pick a retention · enter prune · the last row wipes · e backfill · i host backfill · v vacuum · r refresh · 1-9 0 view · ? help"
+  if (of === "db") return "↑↓ pick an action · enter runs it · e prices · i host backfill · v compact · r refresh · 1-9 0 view · ? help"
   if (of === "models") return "↑↓ move · enter drill · d model/provider/agent · s sort · t range · m/p filter · x clear · 1-9 0 view · ? help"
-  if (of === "tokens") return "↑↓ move · enter drill · h hide names · t range · r refresh · 1-9 0 view · ? help"
+  if (of === "tokens") return "↑↓ move · enter open detail · t range · r refresh · 1-9 0 view · ? help"
   if (of === "periods") return "↑↓ move · enter drill · b bucket · t range · m/p filter · x clear · 1-9 0 view · ? help"
   if (of === "turns") {
     return range === "session"
@@ -655,9 +654,18 @@ export function helpLines(width: number): PanelLine[] {
     { text: "  b            periods bucket: day → week → month" },
     { text: "  a            turns scope: this session ↔ all sessions (time ranges)" },
     { text: "  m p          filter by model / provider (x clears)" },
-    { text: "  h            tokens: hide titles, folder names and paths" },
     { text: "  r            re-read the database · f full screen · escape close" },
-    { text: "  e i          db: backfill list prices / historical host data (names and sizes only)" },
+    { text: "  e i v        db shortcuts: list-price backfill · host metadata backfill · compact" },
+    { text: "" },
+    { text: "tokens · fixed context and advice", tone: HEADER_TONE },
+    { text: "  fixed context  things every request carries before the conversation:" },
+    { text: "                 agent prompt, instructions, tools, skills, OpenCode guidance" },
+    { text: "  entered        context growth between steps, shared by inserted item size" },
+    { text: "  re-read        that growth carried into later steps of the same chain (≈)" },
+    { text: "  in period      per request × covered steps · fixed items are sent each request" },
+    { text: "  share          each row and item as % of the total fixed context" },
+    { text: "  start cost     median context of the first step of new sessions per agent" },
+    { text: "  row detail     enter a fixed-context or recommendation row for the full list" },
     { text: "" },
     { text: "go quota · the host's OpenCode Go allowance", tone: HEADER_TONE },
     { text: "  rolling      the 5-hour window · weekly · monthly" },
@@ -697,9 +705,8 @@ export function helpLines(width: number): PanelLine[] {
     { text: "            observable, so the provider is the identity every view shows." },
     { text: "" },
     { text: "database", tone: HEADER_TONE },
-    { text: "  the db view shows where the file lives, what it holds and how much" },
-    { text: "  of it is old: ↑↓ pick a retention or wipe, enter asks before it" },
-    { text: "  deletes, e backfills list estimates, v gives the space back" },
+    { text: "  the db view shows where the file lives and what it holds; every action" },
+    { text: "  is a row: pick it with ↑↓ and enter asks before it runs" },
     { text: "  local time · SQLite in the OpenCode state directory" },
   ]
   return lines.map((line) => ({ ...line, text: truncate(line.text, width) }))
@@ -1743,36 +1750,16 @@ export function dbLines(data: { info: DbInfo; busy?: boolean | undefined; now: n
   })
 
   lines.push({ text: "", tone: "muted" })
-  lines.push({ text: "clean up", tone: HEADER_TONE })
-  // The retention rows and the wipe row are the only selectable lines here, so
-  // the hint says how to pick one and what Enter does: a retention row is a
-  // cutoff, not a count, and the last row is everything. Only the TUI renders
-  // this line; the desktop panel has buttons instead.
+  lines.push({ text: "actions", tone: HEADER_TONE })
+  // Every action is a selectable row in the TUI and a button with the same
+  // meaning in the Desktop. Keys are shortcuts only; Enter/click always works.
   lines.push({
-    text: truncate(
-      `  ↑↓ pick a retention · enter prunes from its cutoff · the wipe row deletes everything (asks first)${
-        data.estimates === false ? "" : " · e backfills list estimates"
-      } · v gives the space back`,
-      width,
-    ),
+    text: truncate("  ↑↓ pick an action · enter runs it (asks first) · e/i/v are shortcuts", width),
     tone: "muted",
     hint: true,
   })
-  if (data.estimates !== false) {
-    lines.push({
-      text: truncate(
-        data.info.schemaVersion < 10
-          ? "  list estimates  the recorder must upgrade this database first"
-          : data.info.unpriced === 0
-            ? "  list estimates  every $0 step has a price"
-            : `  list estimates  ${formatCount(data.info.unpriced)} $0 steps without a known price`,
-        width,
-      ),
-      tone: data.info.schemaVersion < 10 || data.info.unpriced > 0 ? "base" : "muted",
-    })
-  }
   const widths = [9, 11, 10]
-  lines.push({ text: formatTableRow(["keep", "prunes", "older than"], widths, ["left", "right", "left"]), tone: "muted" })
+  lines.push({ text: formatTableRow(["prune", "removes", "older than"], widths, ["left", "right", "left"]), tone: "muted" })
   for (const option of data.info.removable) {
     const before = new Date(data.now - option.days * 24 * 60 * 60 * 1000).toLocaleDateString("en-GB")
     lines.push({
@@ -1781,22 +1768,39 @@ export function dbLines(data: { info: DbInfo; busy?: boolean | undefined; now: n
       row: { kind: "prune", value: String(option.days) },
     })
   }
+  const priceDetail =
+    data.estimates === false
+      ? "list-price estimates are off"
+      : data.info.schemaVersion < 10
+        ? "recorder must upgrade this database first"
+        : data.info.unpriced === 0
+          ? "every $0 step has a price"
+          : `${formatCount(data.info.unpriced)} $0 steps without a known price`
+  lines.push({
+    text: truncate(`  backfill list-price estimates · ${priceDetail}`, width),
+    tone: data.estimates !== false && data.info.unpriced > 0 ? "base" : "muted",
+    row: { kind: "backfill", value: "prices" },
+  })
+  lines.push({
+    text: truncate("  backfill from OpenCode database · agents, prompt and tool sizes, no content", width),
+    tone: "base",
+    row: { kind: "backfillHost", value: "host" },
+  })
+  lines.push({
+    text: truncate("  compact database · rewrite the file to reclaim deleted space", width),
+    tone: "base",
+    row: { kind: "vacuum", value: "compact" },
+  })
   const steps = data.info.tables.find((table) => table.name === "steps")?.rows ?? 0
   const sessions = data.info.tables.find((table) => table.name === "sessions")?.rows ?? 0
-  lines.push({ text: "", tone: "muted" })
   lines.push({
     text: truncate(`  wipe everything · ${formatCount(steps)} steps · ${formatCount(sessions)} sessions · cannot be undone`, width),
     tone: steps === 0 && sessions === 0 ? "muted" : "warning",
     row: { kind: "wipe", value: "all" },
   })
-  lines.push({
-    text: truncate("  i host backfill · agent, prompt and tool sizes from OpenCode DB (no content)", width),
-    tone: "base",
-    row: { kind: "backfillHost", value: "host" },
-  })
   if (data.busy === true) {
     lines.push({ text: "", tone: "muted" })
-    lines.push({ text: truncate("the recorder is writing: try the vacuum again in a moment", width), tone: "warning" })
+    lines.push({ text: truncate("the recorder is writing: try compacting again in a moment", width), tone: "warning" })
   }
   return lines
 }

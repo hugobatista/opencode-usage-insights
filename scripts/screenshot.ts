@@ -81,7 +81,7 @@ const demo = openDemoDatabase()
 // in place before any component renders.
 process.env.OPENCODE_USAGE_INSIGHTS_DB = demo.path
 
-const standingFixture = {
+const fixedContextFixture = {
   prompt: {
     source: "live",
     system: [
@@ -109,10 +109,7 @@ const skillsFixture = {
 
 const harness = createHarness({
   quota: demoQuota(),
-  // Screenshots render the seeded snapshots as-is; do not write the fixture
-  // measurement back into the throwaway demo database.
-  settings: { capture: false },
-  standing: standingFixture,
+  fixedContext: fixedContextFixture,
   skills: skillsFixture,
   sessions: [
     {

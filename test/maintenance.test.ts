@@ -68,7 +68,7 @@ describe("pruneOlderThan", () => {
   test("removes the steps, prompts and compactions older than the cutoff", () => {
     const db = seed()
     const result = pruneOlderThan(db, NOW - 30 * DAY)
-    expect(result).toEqual({ steps: 2, prompts: 1, compactions: 1, usage: 1, contextItems: 0, standingSnapshots: 0 })
+    expect(result).toEqual({ steps: 2, prompts: 1, compactions: 1, usage: 1, contextItems: 0 })
     const steps = (db.query("SELECT message_id FROM steps").all() as { message_id: string }[]).map((row) => row.message_id)
     expect(steps).toEqual(["recent"])
     const prompts = (db.query("SELECT message_id FROM prompts").all() as { message_id: string }[]).map((row) => row.message_id)
@@ -92,7 +92,7 @@ describe("pruneOlderThan", () => {
     expect(result.steps).toBe(5_200)
     expect(db.query("SELECT message_id FROM steps").all()).toEqual([{ message_id: "kept" }])
     // A second pass finds nothing: the loop stops on an empty batch.
-    expect(pruneOlderThan(db, NOW - 30 * DAY)).toEqual({ steps: 0, prompts: 0, compactions: 0, usage: 0, contextItems: 0, standingSnapshots: 0 })
+    expect(pruneOlderThan(db, NOW - 30 * DAY)).toEqual({ steps: 0, prompts: 0, compactions: 0, usage: 0, contextItems: 0 })
     db.close()
   })
 
@@ -106,7 +106,7 @@ describe("pruneOlderThan", () => {
 
   test("is a no-op when nothing is older than the cutoff", () => {
     const db = seed()
-    expect(pruneOlderThan(db, NOW - 400 * DAY)).toEqual({ steps: 0, prompts: 0, compactions: 0, usage: 0, contextItems: 0, standingSnapshots: 0 })
+    expect(pruneOlderThan(db, NOW - 400 * DAY)).toEqual({ steps: 0, prompts: 0, compactions: 0, usage: 0, contextItems: 0 })
     db.close()
   })
 })
@@ -114,7 +114,7 @@ describe("pruneOlderThan", () => {
 describe("wipeAll", () => {
   test("deletes every recorded row, including the sessions, and keeps the schema", () => {
     const db = seed()
-    expect(wipeAll(db)).toEqual({ steps: 3, prompts: 2, compactions: 2, usage: 2, contextItems: 0, standingSnapshots: 0, sessions: 1 })
+    expect(wipeAll(db)).toEqual({ steps: 3, prompts: 2, compactions: 2, usage: 2, contextItems: 0, sessions: 1 })
     for (const table of ["sessions", "prompts", "compactions", "steps", "usage"] as const) {
       expect((db.query(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n).toBe(0)
     }
@@ -130,7 +130,7 @@ describe("wipeAll", () => {
     for (let index = 0; index < 5_200; index += 1) {
       recordStep(db, { messageID: `bulk_${index}`, sessionID: "s1", input: 1, createdAt: NOW, recordedAt: NOW })
     }
-    expect(wipeAll(db)).toEqual({ steps: 5_200, prompts: 0, compactions: 0, usage: 0, contextItems: 0, standingSnapshots: 0, sessions: 1 })
+    expect(wipeAll(db)).toEqual({ steps: 5_200, prompts: 0, compactions: 0, usage: 0, contextItems: 0, sessions: 1 })
     expect(db.query("SELECT COUNT(*) AS n FROM steps").get()).toEqual({ n: 0 })
     expect(db.query("SELECT COUNT(*) AS n FROM sessions").get()).toEqual({ n: 0 })
     db.close()
@@ -139,7 +139,7 @@ describe("wipeAll", () => {
   test("degrades when an older database has no usage table", () => {
     const db = seed()
     db.exec("DROP TABLE usage")
-    expect(wipeAll(db)).toEqual({ steps: 3, prompts: 2, compactions: 2, usage: 0, contextItems: 0, standingSnapshots: 0, sessions: 1 })
+    expect(wipeAll(db)).toEqual({ steps: 3, prompts: 2, compactions: 2, usage: 0, contextItems: 0, sessions: 1 })
     expect((db.query("SELECT COUNT(*) AS n FROM steps").get() as { n: number }).n).toBe(0)
     db.close()
   })

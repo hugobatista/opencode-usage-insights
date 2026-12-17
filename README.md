@@ -32,12 +32,13 @@ window connected to the server. Manual config and local checkout are in
 - **OpenCode Go allowance.** 5-hour, weekly and monthly meters, a monthly
   forecast with the average daily pace and the exact renewal time.
 - **Ten views, five ranges.** Overview, models (by model, provider or agent),
-  tokens (context composition, standing context, start cost and advice), cache,
+  tokens (context composition, fixed context per request, start cost and advice), cache,
   periods, latency, sessions (with the largest conversations), turns, database
   and Go — with drill-downs and filters.
-- **Tokens view.** What entered the context between steps, the fixed standing
-  context every request carries (measured live by the host, with a change
-  history), the cost to start a session per agent, and up to five recommendations.
+- **Tokens view.** What entered the context between steps, the fixed context
+  every request carries (measured live by the host, with row drill-downs), the
+  cost to start a session per agent, and up to five selectable recommendations
+  with affected items in their detail.
 - **Private by design.** SQLite on your server, no prompts or responses stored,
   no third-party requests. TUI and Desktop, local or remote. An explicit
   maintenance action can copy derived agent names, tool names and sizes from
@@ -54,9 +55,9 @@ per turn with tokens, cache hit, TPS, RTPS, TTFT and cost.*
 
 *The TUI overview: cost, cache and rates at a glance.*
 
-![The tokens view in OpenCode Desktop: what entered the context, standing context, start cost and advice](docs/images/desktop-tokens.png)
+![The tokens view in OpenCode Desktop: what entered the context, fixed context, start cost and advice](docs/images/desktop-tokens.png)
 
-*The tokens view: context sources, the fixed standing prefix, start cost and advice.*
+*The tokens view: context sources, the fixed context every request carries, start cost and advice.*
 
 [More screenshots →](docs/demo.md)
 

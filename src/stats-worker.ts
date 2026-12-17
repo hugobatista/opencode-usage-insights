@@ -36,7 +36,6 @@ type WorkerRequest = {
     | "wipe"
     | "vacuum"
     | "backfill"
-    | "recordStanding"
     | "backfillHost"
   input: unknown
   /** Serialized catalog for a backfill; undefined for every other method. */
@@ -112,8 +111,6 @@ function run(request: WorkerRequest): unknown {
         return service.compact(request.input as VacuumInput)
       case "backfill":
         return service.backfill(request.input as BackfillInput, serializedPrices(request.prices))
-      case "recordStanding":
-        return service.recordStanding(request.input as import("./rpc").StandingRecordInput)
       case "backfillHost":
         return service.backfillHost(request.input as { confirm: true })
     }

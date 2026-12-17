@@ -180,7 +180,7 @@ describe("the usage RPC server", () => {
     }
   })
 
-  test("serves the tokens view with standing samples and records snapshots", async () => {
+  test("serves the tokens view with live fixed-context samples", async () => {
     seed()
     const server = await start()
     try {
@@ -190,52 +190,13 @@ describe("the usage RPC server", () => {
         width: 100,
       } satisfies PanelInput)) as {
         lines: { text: string; slot?: string }[]
-        standing?: { agent: string; directory: string; sessionID: string; steps: number }[]
-        standingSteps?: number
+        fixedContext?: { agent: string; directory: string; sessionID: string; steps: number }[]
+        fixedContextSteps?: number
       }
-      expect(panel.lines.some((line) => line.slot === "standing")).toBe(true)
-      expect(panel.standing?.some((sample) => sample.agent === "build" && sample.sessionID === "ses_server")).toBe(true)
-      expect(panel.standingSteps).toBeGreaterThan(0)
+      expect(panel.lines.some((line) => line.slot === "fixedContext")).toBe(true)
+      expect(panel.fixedContext?.some((sample) => sample.agent === "build" && sample.sessionID === "ses_server")).toBe(true)
+      expect(panel.fixedContextSteps).toBeGreaterThan(0)
 
-      const input = {
-        agent: "build",
-        directory,
-        sessionID: "ses_server",
-        fingerprint: "fp1",
-        promptSource: "live",
-        rows: { agentPrompt: 100, instructions: 200, tools: 300, skills: 0, codemode: 400, other: 0 },
-        toolsCount: 2,
-        skillsCount: 0,
-      }
-      expect(await server.handlers.recordStanding!(input)).toEqual({ changed: true })
-      expect(await server.handlers.recordStanding!(input)).toEqual({ changed: false })
-      const snapshot = (await server.handlers.panel!({
-        sessionID: "ses_server",
-        settings: { ...settings, view: "tokens" },
-        width: 100,
-      } satisfies PanelInput)) as { lines: { text: string; row?: { kind: string; value: string } }[] }
-      expect(snapshot.lines.some((line) => line.row?.kind === "standing" && line.row.value === "build")).toBe(false)
-    } finally {
-      await server.cleanup()
-    }
-  })
-
-  test("refuses to record standing snapshots when capture is off", async () => {
-    seed()
-    const server = await start({ settings: { capture: false } })
-    try {
-      const result = (await server.handlers.recordStanding!(
-        {
-          agent: "build",
-          directory,
-          fingerprint: "fp1",
-          rows: { agentPrompt: 100, instructions: 0, tools: 0, skills: 0, codemode: 0, other: 0 },
-          toolsCount: 0,
-          skillsCount: 0,
-        },
-        { error: (type, message) => ({ type, message }) },
-      )) as { type: string }
-      expect(result.type).toBe("disabled")
     } finally {
       await server.cleanup()
     }

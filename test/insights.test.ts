@@ -6,8 +6,7 @@ import {
   last5hTokens,
   recommend,
   sourceAttribution,
-  standingHistory,
-  standingSamples,
+  fixedContextSamples,
   startCost,
   type ContextStats,
 } from "../src/stats/insights"
@@ -16,11 +15,11 @@ import {
   recordCompaction,
   recordContextItem,
   recordPrompt,
-  recordStandingSnapshot,
   recordStep,
   upsertSession,
 } from "../src/stats/db"
 import { pruneOlderThan, wipeAll } from "../src/stats/maintenance"
+import { migrate } from "../src/stats/migrate"
 
 const BASE = 1_800_000_000_000
 const MIN = 60_000
@@ -189,6 +188,7 @@ describe("recommendations", () => {
     expect(withLong[0]!.percent).toBe(50)
     for (let i = 1; i < recs.length; i += 1) expect(recs[i - 1]!.percent).toBeGreaterThanOrEqual(recs[i]!.percent)
     expect(recs.find((rec) => rec.rule === "long-context")?.setting).toBe("compaction.buffer")
+    expect(recs.find((rec) => rec.rule === "long-context")?.figure).toContain("of 10 steps over 300k")
   })
 
   test("stays quiet with no data and skips source rules when attribution is truncated", () => {
@@ -204,7 +204,7 @@ describe("recommendations", () => {
   })
 })
 
-describe("standing samples, snapshots and maintenance", () => {
+describe("fixed-context samples and maintenance", () => {
   test("samples groups by agent and directory and picks the most recent session", () => {
     const db = openStatsDb(":memory:")
     upsertSession(db, { sessionID: "s1", directory: "/a", startedAt: BASE })
@@ -213,85 +213,39 @@ describe("standing samples, snapshots and maintenance", () => {
     recordStep(db, { messageID: "m1", sessionID: "s1", agent: "build", createdAt: BASE })
     recordStep(db, { messageID: "m2", sessionID: "s2", agent: "build", createdAt: BASE + 10_000 })
     recordStep(db, { messageID: "m3", sessionID: "s3", agent: "plan", createdAt: BASE + 20_000 })
-    const samples = standingSamples(db)
+    const samples = fixedContextSamples(db)
     expect(samples.find((sample) => sample.agent === "build")).toEqual({
       agent: "build",
       directory: "/a",
       sessionID: "s2",
       steps: 2,
     })
-    expect(standingSamples(db, undefined, "s1")).toEqual([{ agent: "build", directory: "/a", sessionID: "s1", steps: 1 }])
+    expect(fixedContextSamples(db, undefined, "s1")).toEqual([{ agent: "build", directory: "/a", sessionID: "s1", steps: 1 }])
     // A session opened in the panel prefers its own group sample over the newest one.
-    expect(standingSamples(db, undefined, undefined, "s1")).toEqual([
+    expect(fixedContextSamples(db, undefined, undefined, "s1")).toEqual([
       { agent: "build", directory: "/a", sessionID: "s1", steps: 2 },
       { agent: "plan", directory: "/b", sessionID: "s3", steps: 1 },
     ])
     db.close()
   })
 
-  test("records a snapshot per composition change, refreshes last_at with throttle and keeps history", () => {
-    const db = openStatsDb(":memory:")
-    const rows = { agentPrompt: 1_000, instructions: 2_000, tools: 3_000, skills: 0, codemode: 500, other: 0 }
-    expect(recordStandingSnapshot(db, { agent: "build", directory: "/a", fingerprint: "f1", rows, at: BASE })).toEqual({ changed: true })
-    expect(
-      recordStandingSnapshot(db, { agent: "build", directory: "/a", fingerprint: "f1", rows, at: BASE + 30 * MIN }),
-    ).toEqual({ changed: false })
-    let latest = db.query("SELECT last_at, total FROM standing_snapshots").get() as { last_at: number; total: number }
-    expect(latest).toEqual({ last_at: BASE, total: 6_500 })
-    expect(
-      recordStandingSnapshot(db, { agent: "build", directory: "/a", fingerprint: "f1", rows, at: BASE + 2 * 60 * MIN }),
-    ).toEqual({ changed: false })
-    latest = db.query("SELECT last_at, total FROM standing_snapshots").get() as { last_at: number; total: number }
-    expect(latest.last_at).toBe(BASE + 2 * 60 * MIN)
-    expect(
-      recordStandingSnapshot(db, {
-        agent: "build",
-        directory: "/a",
-        fingerprint: "f2",
-        rows: { ...rows, tools: 13_000 },
-        at: BASE + 3 * 60 * MIN,
-      }),
-    ).toEqual({ changed: true })
-    // Back to the first composition: a new row, not a dedupe.
-    expect(
-      recordStandingSnapshot(db, { agent: "build", directory: "/a", fingerprint: "f1", rows, at: BASE + 4 * 60 * MIN }),
-    ).toEqual({ changed: true })
-    expect((db.query("SELECT COUNT(*) AS n FROM standing_snapshots").get() as { n: number }).n).toBe(3)
-    const history = standingHistory(db)
-    expect(history).toHaveLength(1)
-    expect(history[0]!.changed).toBe(true)
-    expect(history[0]!.latest.total).toBe(6_500)
-    expect(history[0]!.snapshots).toHaveLength(3)
-    const rangeHistory = standingHistory(db, {
-      from: BASE + 2.5 * 60 * MIN,
-      to: BASE + 3.5 * 60 * MIN,
-    })
-    expect(rangeHistory[0]!.baseline?.fingerprint).toBe("f1")
-    expect(rangeHistory[0]!.latest.fingerprint).toBe("f2")
-    expect(rangeHistory[0]!.deltas.find((entry) => entry.key === "tools")?.delta).toBe(10_000)
-    db.close()
-  })
-
-  test("prune and wipe include context items and standing snapshots", () => {
+  test("prune and wipe include context items", () => {
     const db = openStatsDb(":memory:")
     recordContextItem(db, { id: "i1", sessionID: "s", at: BASE - 40 * 24 * 60 * 60 * 1000, kind: "tool", name: "shell", sizeChars: 10 })
     recordContextItem(db, { id: "i2", sessionID: "s", at: BASE, kind: "tool", name: "read", sizeChars: 5 })
-    recordStandingSnapshot(db, {
-      agent: "build", fingerprint: "f1", rows: { agentPrompt: 0, instructions: 0, tools: 1, skills: 0, codemode: 0, other: 0 },
-      at: BASE - 40 * 24 * 60 * 60 * 1000,
-    })
-    recordStandingSnapshot(db, {
-      agent: "plan", fingerprint: "f2", rows: { agentPrompt: 0, instructions: 0, tools: 2, skills: 0, codemode: 0, other: 0 },
-      at: BASE,
-    })
     const pruned = pruneOlderThan(db, BASE - 30 * 24 * 60 * 60 * 1000)
     expect(pruned.contextItems).toBe(1)
-    expect(pruned.standingSnapshots).toBe(1)
     expect((db.query("SELECT id FROM context_items").all() as { id: string }[]).map((row) => row.id)).toEqual(["i2"])
-    expect((db.query("SELECT agent FROM standing_snapshots").all() as { agent: string }[]).map((row) => row.agent)).toEqual(["plan"])
     const wiped = wipeAll(db)
     expect(wiped.contextItems).toBe(1)
-    expect(wiped.standingSnapshots).toBe(1)
     db.close()
   })
+})
+
+test("opening an old development database drops the removed fixed-context history table", () => {
+  const db = openStatsDb(":memory:")
+  db.exec("CREATE TABLE standing_snapshots (id INTEGER PRIMARY KEY)")
+  migrate(db)
+  expect(db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'standing_snapshots'").get()).toBeNull()
+  db.close()
 })

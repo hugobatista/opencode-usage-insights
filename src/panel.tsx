@@ -26,8 +26,14 @@ import { clampPanelWidth } from "./limits"
 import { QUOTA_VIEW, type QuotaResource } from "./quota"
 import { usageApi } from "./rpc-client"
 import type { FiltersOutput, PanelInput as UsagePanelInput } from "./rpc"
-import { createStandingClient } from "./standing-client"
-import { standingLines, type StandingMeasurement, type StandingSample } from "./standing"
+import { createFixedContextClient } from "./fixed-context-client"
+import {
+  fixedContextLines,
+  fixedContextRowDetailLines,
+  type FixedContextMeasurement,
+  type FixedContextRowKey,
+  type FixedContextSample,
+} from "./fixed-context"
 import type { DbInfo } from "./stats/maintenance"
 import { TuiPanelLine } from "./tui-line"
 
@@ -77,25 +83,22 @@ export function Panel(props: {
   const [database, setDatabase] = createSignal<DbInfo | undefined>(undefined)
   const [loading, setLoading] = createSignal(false)
   const [error, setError] = createSignal<string | undefined>(undefined)
-  const [standing, setStanding] = createSignal<{
-    measurements: StandingMeasurement[]
+  const [fixedContext, setFixedContext] = createSignal<{
+    measurements: FixedContextMeasurement[]
     loading: boolean
     unavailable: boolean
     error?: string | undefined
   }>({ measurements: [], loading: false, unavailable: false })
-  const [standingSteps, setStandingSteps] = createSignal(0)
-  const [standingEconomics, setStandingEconomics] = createSignal<{ promptTokens: number; cost: number } | undefined>(undefined)
-  const [standingStart, setStandingStart] = createSignal<readonly { agent: string; median: number; samples: number }[]>(
-    [],
-  )
-  const [standingRefresh, setStandingRefresh] = createSignal(0)
+  const [fixedContextSteps, setFixedContextSteps] = createSignal(0)
+  const [fixedContextRefresh, setFixedContextRefresh] = createSignal(0)
+  const [fixedContextDetailKey, setFixedContextDetailKey] = createSignal<FixedContextRowKey | undefined>(undefined)
   let generation = 0
-  let standingGeneration = 0
-  let standingAbort: AbortController | undefined
-  let lastStandingKey = ""
-  let lastStandingScope = ""
+  let fixedContextGeneration = 0
+  let fixedContextAbort: AbortController | undefined
+  let lastFixedContextKey = ""
+  let lastFixedContextScope = ""
   let scroller: Scroller | undefined
-  onCleanup(() => standingAbort?.abort())
+  onCleanup(() => fixedContextAbort?.abort())
 
   // The RPC schema rejects a width over the server's formatting budget. A
   // full-screen panel on a very wide terminal can exceed it, so clamp on the
@@ -106,46 +109,39 @@ export function Panel(props: {
   const settings = (): PanelSettings => sanitizeSettings(props.settings, props.views)
 
   const api = () => usageApi(props.ctx.client, props.ctx.location)
-  const standingClient = createStandingClient(props.ctx.client, (input, signal) => api().recordStanding(input, signal))
+  const fixedContextClient = createFixedContextClient(props.ctx.client)
 
-  function runStanding(samples: readonly StandingSample[], clear: boolean): void {
-    const current = ++standingGeneration
-    standingAbort?.abort()
+  function runFixedContext(samples: readonly FixedContextSample[], clear: boolean): void {
+    const current = ++fixedContextGeneration
+    fixedContextAbort?.abort()
     const controller = new AbortController()
-    standingAbort = controller
-    setStanding((previous) => ({
+    fixedContextAbort = controller
+    setFixedContext((previous) => ({
       measurements: clear ? [] : previous.measurements,
       loading: true,
       unavailable: false,
       error: undefined,
     }))
-    void standingClient.measure(samples, controller.signal).then((result) => {
-      if (current !== standingGeneration) return
-      setStanding({
+    void fixedContextClient.measure(samples, controller.signal).then((result) => {
+      if (current !== fixedContextGeneration) return
+      setFixedContext({
         measurements: result.measurements,
         loading: false,
         unavailable: result.unavailable,
         error: result.error,
       })
-      if (result.measurements.length === 0) return
-      void standingClient
-        .record(result.measurements, controller.signal)
-        .then((changed) => {
-          if (changed && current === standingGeneration) setTick((value) => value + 1)
-        })
-        .catch(() => {})
     })
   }
 
-  function maybeMeasureStanding(samples: readonly StandingSample[] | undefined, input: UsagePanelInput): void {
+  function maybeMeasureFixedContext(samples: readonly FixedContextSample[] | undefined, input: UsagePanelInput): void {
     if (input.settings.view !== "tokens" || input.detail !== undefined || samples === undefined) return
     const scope = `${JSON.stringify(samples)}|${input.settings.range}|${input.sessionID}`
-    const key = `${scope}|${standingRefresh()}`
-    if (key === lastStandingKey) return
-    const clear = scope !== lastStandingScope
-    lastStandingScope = scope
-    lastStandingKey = key
-    runStanding(samples, clear)
+    const key = `${scope}|${fixedContextRefresh()}`
+    if (key === lastFixedContextKey) return
+    const clear = scope !== lastFixedContextScope
+    lastFixedContextScope = scope
+    lastFixedContextKey = key
+    runFixedContext(samples, clear)
   }
 
   function errorMessage(cause: unknown): string {
@@ -192,11 +188,9 @@ export function Panel(props: {
         if (current !== generation) return
         setLines(result.lines)
         setDatabase(result.database)
-        setStandingSteps(result.standingSteps ?? 0)
-        setStandingEconomics(result.standingEconomics)
-        setStandingStart(result.standingStart ?? [])
+        setFixedContextSteps(result.fixedContextSteps ?? 0)
         setError(undefined)
-        maybeMeasureStanding(result.standing, input)
+        maybeMeasureFixedContext(result.fixedContext, input)
       })
       .catch((cause: unknown) => {
         if (current !== generation) return
@@ -206,6 +200,10 @@ export function Panel(props: {
       .finally(() => {
         if (current === generation) setLoading(false)
       })
+  })
+
+  createEffect(() => {
+    if (view() !== "tokens") setFixedContextDetailKey(undefined)
   })
 
   const content = createMemo<PanelLine[]>(() => {
@@ -224,24 +222,42 @@ export function Panel(props: {
     }
     const visible = (line: PanelLine): boolean =>
       props.maintenance !== false ||
-      (line.row?.kind !== "prune" && line.row?.kind !== "wipe" && line.row?.kind !== "backfillHost")
+      (line.row?.kind !== "prune" &&
+        line.row?.kind !== "wipe" &&
+        line.row?.kind !== "backfill" &&
+        line.row?.kind !== "vacuum" &&
+        line.row?.kind !== "backfillHost")
+    const currentFixedContext = fixedContext()
+    if (view() === "tokens" && fixedContextDetailKey() !== undefined) {
+      return [
+        ...fixedContextRowDetailLines(
+          {
+            measurements: currentFixedContext.measurements,
+            totalSteps: fixedContextSteps(),
+            loading: currentFixedContext.loading,
+            unavailable: currentFixedContext.unavailable,
+            error: currentFixedContext.error,
+          },
+          fixedContextDetailKey()!,
+          width(),
+        ),
+        { text: "", tone: "muted" },
+        { text: "backspace returns · the header shows where you came from", tone: "muted", hint: true },
+      ]
+    }
     const shown = lines().filter(visible)
-    if (!shown.some((line) => line.slot === "standing")) return shown
-    const currentStanding = standing()
-    const replacement = standingLines(
+    if (!shown.some((line) => line.slot === "fixedContext")) return shown
+    const replacement = fixedContextLines(
       {
-        measurements: currentStanding.measurements,
-        totalSteps: standingSteps(),
-        loading: currentStanding.loading,
-        unavailable: currentStanding.unavailable,
-        error: currentStanding.error,
-        economics: standingEconomics(),
-        startCost: standingStart(),
+        measurements: currentFixedContext.measurements,
+        totalSteps: fixedContextSteps(),
+        loading: currentFixedContext.loading,
+        unavailable: currentFixedContext.unavailable,
+        error: currentFixedContext.error,
       },
       width(),
-      { hidden: settings().hidden },
     )
-    return shown.flatMap((line) => (line.slot === "standing" ? replacement : [line]))
+    return shown.flatMap((line) => (line.slot === "fixedContext" ? replacement : [line]))
   })
 
   const header = createMemo<PanelLine[]>(() => {
@@ -249,7 +265,14 @@ export function Panel(props: {
     const rawFilters = filterSummary(current)
     const filters =
       current.view === "tokens" ? (rawFilters === undefined ? undefined : "filters not applied in this view") : rawFilters
-    const where = detail() !== undefined ? " · backspace returns" : current.view === QUOTA_VIEW ? "" : filters === undefined ? "" : ` · ${filters}`
+    const where =
+      detail() !== undefined || fixedContextDetailKey() !== undefined
+        ? " · backspace returns"
+        : current.view === QUOTA_VIEW
+          ? ""
+          : filters === undefined
+            ? ""
+            : ` · ${filters}`
     return [
       {
         text: `usage insights · ${current.view === QUOTA_VIEW ? `${props.quotaName} · live` : rangeLabel(current.range)}${where}`,
@@ -303,6 +326,19 @@ export function Panel(props: {
   function drill(): void {
     const entry = selectable()[cursor()]
     if (entry === undefined) return
+    if (entry.row.kind === "fixedContextRow") {
+      setFixedContextDetailKey(entry.row.value as FixedContextRowKey)
+      setAnchor(undefined)
+      return
+    }
+    if (entry.row.kind === "backfill") {
+      void backfillEstimates()
+      return
+    }
+    if (entry.row.kind === "vacuum") {
+      void compact()
+      return
+    }
     if (entry.row.kind === "prune") {
       void prune(Number.parseInt(entry.row.value, 10))
       return
@@ -354,7 +390,7 @@ export function Panel(props: {
     try {
       const result = await api().prune({ days, confirm: true })
       props.ctx.ui.toast.show({
-        message: `pruned ${result.steps} steps · ${result.prompts} prompts · ${result.compactions} compactions · ${result.usage} other usage · ${result.contextItems} context items · ${result.standingSnapshots} standing snapshots`,
+        message: `pruned ${result.steps} steps · ${result.prompts} prompts · ${result.compactions} compactions · ${result.usage} other usage · ${result.contextItems} context items`,
         variant: "success",
       })
     } catch (cause) {
@@ -389,7 +425,7 @@ export function Panel(props: {
     try {
       const result = await api().wipe({ confirm: true })
       props.ctx.ui.toast.show({
-        message: `wiped ${result.steps} steps · ${result.prompts} prompts · ${result.compactions} compactions · ${result.usage} other usage · ${result.contextItems} context items · ${result.standingSnapshots} standing snapshots · ${result.sessions} sessions`,
+        message: `wiped ${result.steps} steps · ${result.prompts} prompts · ${result.compactions} compactions · ${result.usage} other usage · ${result.contextItems} context items · ${result.sessions} sessions`,
         variant: "success",
       })
     } catch (cause) {
@@ -502,6 +538,7 @@ export function Panel(props: {
   }
 
   function back(): void {
+    if (fixedContextDetailKey() !== undefined) setFixedContextDetailKey(undefined)
     if (detail() === undefined) return
     setDetail(undefined)
     setAnchor(undefined)
@@ -580,9 +617,6 @@ export function Panel(props: {
           draft.view = "models"
           draft.dimension = nextIn(DIMENSIONS, state.dimension, 1)
         })),
-        command("usage-insights.hidden", "Hide names and paths", "h", () => props.update((draft) => {
-          draft.hidden = !sanitizeSettings(draft).hidden
-        })),
         command("usage-insights.bucket", "Next period bucket", "b", () => props.update((draft) => {
           draft.granularity = nextIn(GRANULARITIES, sanitizeSettings(draft).granularity, 1)
           draft.view = "periods"
@@ -606,7 +640,7 @@ export function Panel(props: {
         }),
         command("usage-insights.refresh", "Refresh", "r", () => {
           setTick((value) => value + 1)
-          setStandingRefresh((value) => value + 1)
+          setFixedContextRefresh((value) => value + 1)
           if (view() === QUOTA_VIEW) props.quota.refresh()
         }),
         command("usage-insights.backfill", "Backfill list-price estimates", "e", () => {

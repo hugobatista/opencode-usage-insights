@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite"
-import { formatTokens } from "./core"
+import { formatCost, formatMoney, formatTokens } from "./core"
 import { clampPanelWidth } from "./limits"
 import {
   cacheDropsOf,
@@ -33,7 +33,6 @@ import {
   last5hTokens,
   recommend,
   sourceAttribution,
-  standingHistory,
   startCost,
 } from "./stats/insights"
 import {
@@ -58,9 +57,7 @@ import {
   conversationLines,
   recommendationsLines,
   sourceLines,
-  standingDetailLines,
-  standingHistoryLines,
-  standingSlotLine,
+  fixedContextSlotLine,
   startCostLines,
   tokensSummaryLines,
 } from "./insights-lines"
@@ -68,6 +65,8 @@ import {
   cacheLines,
   dbLines,
   formatCount,
+  formatGap,
+  formatPercent,
   kvGrid,
   latencyLines,
   modelsLines,
@@ -121,8 +120,6 @@ export type PanelRequest = {
   estimates?: boolean | undefined
   /** What the models view breaks down by. */
   dimension?: DimensionKey | undefined
-  /** The tokens view's local privacy switch. */
-  hidden?: boolean | undefined
   width: number
 }
 
@@ -139,8 +136,14 @@ export function detailLabel(row: PanelRow): string {
       return `period ${row.value}`
     case "provider":
       return `provider ${row.value}`
-    case "standing":
-      return `standing ${row.value}${row.variant === undefined || row.variant === "" ? "" : ` · ${row.variant.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? ""}`}`
+    case "fixedContextRow":
+      return `fixed context · ${row.value}`
+    case "recommendation":
+      return `recommendation · ${row.value}`
+    case "backfill":
+      return "backfill list-price estimates"
+    case "vacuum":
+      return "compact database"
     case "backfillHost":
       return "backfill from the OpenCode database (metadata and sizes only)"
     case "prune":
@@ -239,7 +242,7 @@ function build(request: PanelRequest): PanelLine[] {
       )
     }
     case "tokens": {
-      // The tokens view ignores model/provider filters: standing context and
+      // The tokens view ignores model/provider filters: fixed-context and
       // snapshots are properties of an agent and its project, not of a model.
       const tokensFilters: Filters | undefined =
         scoped && request.sessionID !== "" ? { sessionID: request.sessionID } : undefined
@@ -257,7 +260,6 @@ function build(request: PanelRequest): PanelLine[] {
         conversations: convs,
         totalTokens,
       })
-      const history = standingHistory(db, range)
       const subagents = convs.reduce((sum, row) => sum + row.subagents, 0)
       return [
         ...tokensSummaryLines({
@@ -273,8 +275,7 @@ function build(request: PanelRequest): PanelLine[] {
         { text: "", tone: "muted" },
         ...sourceLines(sources, width),
         { text: "", tone: "muted" },
-        standingSlotLine(),
-        ...standingHistoryLines(history, width, request.hidden === true),
+        fixedContextSlotLine(),
         { text: "", tone: "muted" },
         ...startCostLines(start, width),
         { text: "", tone: "muted" },
@@ -331,7 +332,6 @@ function build(request: PanelRequest): PanelLine[] {
         }),
         { text: "", tone: "muted" },
         ...conversationLines(convs, width, {
-          hidden: request.hidden === true,
           estimates,
           totalTokens,
         }),
@@ -466,18 +466,8 @@ function buildDetail(
       back,
     ]
   }
-  if (row.kind === "standing") {
-    const directory = row.variant ?? ""
-    const group = standingHistory(db).find((entry) => entry.agent === row.value && entry.directory === directory)
-    if (group === undefined) return [head, { text: "no standing snapshots recorded for this group", tone: "muted" }, back]
-    return [
-      { text: `standing ${row.value}${directory === "" ? "" : request.hidden === true ? " · [hidden]" : ` · ${directory.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? ""}`}`, tone: "accent" },
-      { text: "measured by OpenCode; snapshots keep only token counts and an opaque composition fingerprint", tone: "muted" },
-      { text: "", tone: "muted" },
-      ...standingDetailLines(group, width, request.hidden === true).slice(1),
-      { text: "", tone: "muted" },
-      back,
-    ]
+  if (row.kind === "recommendation") {
+    return recommendationDetail(request, range, filters, estimates, row.value, head, back)
   }
   if (row.kind === "period") {
     // The bucket is one row of the period report: the providers must be the
@@ -505,6 +495,162 @@ function buildDetail(
 
 function percent(value: number | undefined): string {
   return value === undefined ? "–" : `${(value * 100).toFixed(1)}%`
+}
+
+const RULE_DETAIL: Record<string, { why: string; action: string; setting?: string | undefined }> = {
+  "long-context": {
+    why: "the context sits above 300k tokens on a meaningful share of steps, so every request re-sends a large prompt and compaction is happening late.",
+    action: "Set compaction.buffer lower so compaction triggers earlier.",
+    setting: "compaction.buffer",
+  },
+  "shell-output": {
+    why: "shell output is imported into the context and then re-read by later steps; trimming it reduces every subsequent prompt.",
+    action: "Trim the output of tools with tool_output.max_bytes or tool_output.max_lines.",
+    setting: "tool_output.max_bytes or tool_output.max_lines",
+  },
+  "subagent-reports": {
+    why: "sub-agent final reports enter the parent context and are re-read by the steps that follow.",
+    action: "Ask sub-agents for shorter final reports.",
+  },
+  "unused-skill": {
+    why: "a skill catalog entry or activation is loaded repeatedly but accounts for very little of the re-read cost; the catalog itself is part of every request.",
+    action: "Remove unused skills from the catalog or disable their auto-invocation.",
+  },
+  "heavy-start": {
+    why: "new sessions of an agent start with a large fixed prompt because of the tools, instructions and skills it inherits.",
+    action: "Review the tools and instructions that the agent inherits.",
+  },
+  "long-conversation": {
+    why: "conversations kept open for more than 24 hours accumulate turns and re-read older context; a fresh conversation per task keeps each context smaller and the cache healthier.",
+    action: "Start a new conversation for each task.",
+  },
+}
+
+function wrapTone(text: string, width: number, tone: PanelLine["tone"] = "muted"): PanelLine[] {
+  const words = text.split(/\s+/).filter((word) => word !== "")
+  const lines: PanelLine[] = []
+  let line = ""
+  for (const word of words) {
+    const next = line === "" ? word : `${line} ${word}`
+    if (next.length > width && line !== "") {
+      lines.push({ text: line, tone })
+      line = word
+    } else {
+      line = next
+    }
+  }
+  if (line !== "") lines.push({ text: truncate(line, width), tone })
+  return lines
+}
+
+function recommendationDetail(
+  request: PanelRequest,
+  range: { from?: number | undefined; to?: number | undefined } | undefined,
+  filters: Filters,
+  estimates: boolean,
+  rule: string,
+  head: PanelLine,
+  back: PanelLine,
+): PanelLine[] {
+  const db = request.db
+  const width = request.width
+  const info = RULE_DETAIL[rule]
+  const lines: PanelLine[] = [head]
+  if (info === undefined) return [...lines, { text: "no detail is available for this rule", tone: "muted" }, { text: "", tone: "muted" }, back]
+  lines.push(...wrapTone(info.why, width))
+  lines.push(...wrapTone(info.action, width, "base"))
+  if (info.setting !== undefined) lines.push({ text: truncate(`setting: ${info.setting}`, width), tone: "muted" })
+  lines.push({ text: "", tone: "muted" })
+  // The tokens view ignores model/provider filters; the detail must match it.
+  const scoped: Filters | undefined = filters.sessionID !== undefined && filters.sessionID !== "" ? { sessionID: filters.sessionID } : undefined
+  const money = (cost: number, listCost: number): string =>
+    (estimates ? formatMoney(cost, listCost) : undefined) ?? formatCost(cost)
+
+  if (rule === "long-context") {
+    const stats = contextStats(db, range, scoped)
+    lines.push({ text: truncate(`mean context ${formatTokens(stats.meanContext)} · max ${formatTokens(stats.maxContext)} · ${formatCount(stats.stepsOver300k)} of ${formatCount(stats.steps)} steps over 300k`, width), tone: "base" })
+    lines.push({ text: truncate("threshold: max context > 300k and mean context at least ~300k (2 × 150k)", width), tone: "muted" })
+  } else if (rule === "shell-output" || rule === "subagent-reports" || rule === "unused-skill") {
+    const sources = sourceAttribution(db, range, scoped)
+    if (sources.truncated) {
+      lines.push({ text: "the period is too large to attribute sources without truncation", tone: "warning" })
+    } else {
+      const totalDown = sources.rows.reduce((sum, row) => sum + row.downstream, 0)
+      const shareOf = (row: { downstream: number }) => (totalDown > 0 ? row.downstream / totalDown : 0)
+      if (rule === "shell-output") {
+        const row = sources.rows.find((entry) => entry.key === "shell")
+        if (row !== undefined) {
+          lines.push({
+            text: truncate(`shell · ${formatCount(row.count)} items · entered ≈${formatTokens(row.growth)} · re-read ≈${formatTokens(row.downstream)} · ${formatPercent(shareOf(row), 0)} of re-read cost`, width),
+            tone: "base",
+          })
+        } else {
+          lines.push({ text: "no shell output attributed in this range", tone: "muted" })
+        }
+        lines.push({ text: truncate("threshold: shell accounts for more than 25% of re-read cost", width), tone: "muted" })
+      } else if (rule === "subagent-reports") {
+        const row = sources.rows.find((entry) => entry.key === "subagent result")
+        if (row !== undefined) {
+          lines.push({
+            text: truncate(`sub-agent results · ${formatCount(row.count)} items · entered ≈${formatTokens(row.growth)} · re-read ≈${formatTokens(row.downstream)} · ${formatPercent(shareOf(row), 0)} of re-read cost`, width),
+            tone: "base",
+          })
+        } else {
+          lines.push({ text: "no sub-agent results attributed in this range", tone: "muted" })
+        }
+        lines.push({ text: truncate("threshold: sub-agent results account for more than 20% of re-read cost", width), tone: "muted" })
+      } else {
+        const skills = sources.rows
+          .filter((entry) => entry.key === "skill" || entry.key.startsWith("skill:"))
+          .sort((a, b) => b.count - a.count || a.downstream - b.downstream)
+        if (skills.length === 0) {
+          lines.push({ text: "no skill loads were attributed in this range", tone: "muted" })
+        }
+        for (const entry of skills.slice(0, 20)) {
+          const name = entry.key.startsWith("skill:") ? entry.key.slice(6) : "unnamed skill"
+          lines.push({
+            text: truncate(`  ${name} · loaded ${formatCount(entry.count)}× · entered ≈${formatTokens(entry.growth)} · re-read ≈${formatTokens(entry.downstream)} · ${formatPercent(shareOf(entry), 1)} of re-read cost`, width),
+            tone: "base",
+          })
+        }
+        lines.push({ text: truncate("threshold: loaded at least 3 times and under 1% of re-read cost", width), tone: "muted" })
+        if (skills.some((entry) => entry.key === "skill")) {
+          lines.push(...wrapTone("Historical host data exposes only the generic skill tool, so those loads cannot be attributed to a specific skill; live skill activations record the skill name.", width))
+        }
+      }
+    }
+  } else if (rule === "heavy-start") {
+    const rows = startCost(db, range, scoped?.sessionID !== undefined ? { sessionID: scoped.sessionID } : undefined)
+    for (const entry of rows.slice(0, 20)) {
+      const heavy = entry.median > 40_000 ? " · above 40k" : ""
+      lines.push({
+        text: truncate(`  ${entry.agent} · first request median ${formatTokens(entry.median)} tokens · ${formatCount(entry.samples)} new sessions${heavy}`, width),
+        tone: entry.median > 40_000 ? "base" : "muted",
+      })
+    }
+    if (rows.length === 0) lines.push({ text: "no new sessions started in this range", tone: "muted" })
+    lines.push({ text: truncate("threshold: median first request above 40k tokens", width), tone: "muted" })
+  } else if (rule === "long-conversation") {
+    const convs = conversations(db, range, scoped)
+    const total = convs.reduce((sum, entry) => sum + billedTokens(entry.usage), 0)
+    const long = convs.filter((entry) => entry.spanMs > 86_400_000).sort((a, b) => billedTokens(b.usage) - billedTokens(a.usage))
+    if (long.length === 0) {
+      lines.push({ text: "no conversation over 24 hours in this range", tone: "muted" })
+    }
+    for (const entry of long.slice(0, 15)) {
+      const tokens = billedTokens(entry.usage)
+      const share = total > 0 ? tokens / total : undefined
+      lines.push({
+        text: truncate(`  ${entry.title.trim() || "Untitled"} · ${formatGap(entry.spanMs)} · ${formatTokens(tokens)} tokens (${formatPercent(share, 0)}) · ${money(entry.usage.cost, entry.usage.listCost)}${entry.agents.length > 0 ? ` · ${entry.agents.join(", ")}` : ""}`, width),
+        tone: "base",
+      })
+    }
+    if (long.length > 15) lines.push({ text: truncate(`  … ${formatCount(long.length - 15)} more conversations`, width), tone: "muted" })
+    lines.push({ text: truncate("threshold: span between the first and last step above 24 h", width), tone: "muted" })
+  }
+  lines.push({ text: "", tone: "muted" })
+  lines.push(back)
+  return lines
 }
 
 // ---------------------------------------------------------------------------

@@ -115,11 +115,11 @@ export type HarnessConfig = {
   /** Make the host's usage-limits endpoint reject. */
   quotaError?: Error
   /** Fixture returned by the host's experimental context-usage endpoint. */
-  standing?: unknown
+  fixedContext?: unknown
   /** Fixture returned by the host's skill catalog. */
   skills?: unknown
   /** Make the context-usage endpoint reject; a string omits the method. */
-  standingError?: Error | "missing"
+  fixedContextError?: Error | "missing"
   hostDbPath?: string
 }
 
@@ -133,9 +133,8 @@ export function createHarness(config: HarnessConfig = {}) {
   const dialogs: Array<{ title: string; message: string }> = []
   let listReads = 0
   const quotaCalls: unknown[] = []
-  const standingCalls: unknown[] = []
+  const fixedContextCalls: unknown[] = []
   const skillCalls: unknown[] = []
-  const standingRecords: unknown[] = []
   const events: Array<{ type: string; handler: (payload: unknown) => void; live: boolean }> = []
   const sessions = new Map<string, SessionSeed>()
   // The panel keeps its view, range, sort and filters in the host's durable
@@ -198,7 +197,6 @@ export function createHarness(config: HarnessConfig = {}) {
       pricing: settingsEnvelope.settings.pricing,
       maintenance: settingsEnvelope.policy.maintenance,
       exposePaths: settingsEnvelope.policy.exposePaths,
-      capture: settingsEnvelope.settings.enabled && settingsEnvelope.settings.capture,
       format: {
         labels: settingsEnvelope.settings.labels,
         fields: settingsEnvelope.settings.fields,
@@ -230,11 +228,6 @@ export function createHarness(config: HarnessConfig = {}) {
     vacuum: (input: unknown) => Promise.resolve().then(() => currentService().compact(input as never)),
     backfill: (input: unknown) => Promise.resolve().then(() => currentService().backfill(input as never)),
     backfillHost: (input: unknown) => Promise.resolve().then(() => currentService().backfillHost(input as never)),
-    recordStanding: (input: unknown) =>
-      Promise.resolve().then(() => {
-        standingRecords.push(input)
-        return currentService().recordStanding(input as never)
-      }),
     events: { on: () => () => {} },
   }
   const settingsRpc = {
@@ -273,14 +266,14 @@ export function createHarness(config: HarnessConfig = {}) {
         },
       },
       session:
-        config.standingError === "missing"
+        config.fixedContextError === "missing"
           ? {}
           : {
               contextUsage: (input: unknown) => {
-                standingCalls.push(input)
-                if (config.standingError instanceof Error) return Promise.reject(config.standingError)
-                if (config.standing === undefined) return Promise.reject(new Error("no standing fixture"))
-                return Promise.resolve(config.standing)
+                fixedContextCalls.push(input)
+                if (config.fixedContextError instanceof Error) return Promise.reject(config.fixedContextError)
+                if (config.fixedContext === undefined) return Promise.reject(new Error("no fixed-context fixture"))
+                return Promise.resolve(config.fixedContext)
               },
             },
     },
@@ -401,9 +394,8 @@ export function createHarness(config: HarnessConfig = {}) {
     dialogs,
     listReads: () => listReads,
     quotaCalls: () => quotaCalls,
-    standingCalls: () => standingCalls,
+    fixedContextCalls: () => fixedContextCalls,
     skillCalls: () => skillCalls,
-    standingRecords: () => standingRecords,
     events,
     sessions,
     cleanup,

@@ -38,7 +38,6 @@ import {
   last5hTokens,
   recommend,
   sourceAttribution,
-  standingHistory,
   startCost,
 } from "../src/stats/insights"
 import { dbInfo, pruneOlderThan, vacuum } from "../src/stats/maintenance"
@@ -52,7 +51,6 @@ type Args = {
   width: number
   granularity: Granularity
   dimension: DimensionKey
-  hidden: boolean
   model?: string | undefined
   provider?: string | undefined
   sort?: string | undefined
@@ -73,7 +71,6 @@ flags  --db <path>          database override (default: ${defaultDbPath()})
        --width <n>          column budget (default: 100)
        --granularity <g>    periods bucket: ${GRANULARITIES.join(", ")} (default: day)
        --dimension <d>      models breakdown: ${DIMENSIONS.join(", ")} (default: model)
-       --hidden             mask titles, folders and paths in the tokens view
        --model <id>         only steps of this model
        --provider <name>    only steps that ran through this provider
        --sort <key>         sort key of the view (models: steps cached out cost, …)
@@ -92,7 +89,6 @@ function parse(argv: readonly string[]): Args {
     width: 100,
     granularity: "day",
     dimension: "model",
-    hidden: false,
     sortDesc: true,
     estimates: true,
     json: false,
@@ -112,7 +108,6 @@ function parse(argv: readonly string[]): Args {
     else if (token === "--width") parsed.width = Number(argv[++index] ?? 100)
     else if (token === "--granularity") parsed.granularity = (argv[++index] ?? "day") as Granularity
     else if (token === "--dimension") parsed.dimension = (argv[++index] ?? "model") as DimensionKey
-    else if (token === "--hidden") parsed.hidden = true
     else if (token === "--model") parsed.model = argv[++index]
     else if (token === "--provider") parsed.provider = argv[++index]
     else if (token === "--sort") parsed.sort = argv[++index]
@@ -190,7 +185,7 @@ if (args.prune !== undefined) {
   }
   const result = pruneOlderThan(db, now - args.prune * 24 * 60 * 60 * 1000)
   console.log(
-    `pruned ${count(result.steps, "step")} · ${count(result.prompts, "prompt")} · ${count(result.compactions, "compaction")} · ${count(result.usage, "other usage record")} · ${count(result.contextItems, "context item")} · ${count(result.standingSnapshots, "standing snapshot")}`,
+    `pruned ${count(result.steps, "step")} · ${count(result.prompts, "prompt")} · ${count(result.compactions, "compaction")} · ${count(result.usage, "other usage record")} · ${count(result.contextItems, "context item")}`,
   )
 }
 if (args.vacuum) {
@@ -253,7 +248,6 @@ if (args.json) {
         conversations: convs,
         totalTokens: billedTokens(usage),
       }),
-      standingHistory: standingHistory(db, range),
     },
   }
   console.log(JSON.stringify(data, null, 2))
@@ -273,7 +267,6 @@ for (const view of views) {
     granularity: args.granularity,
     turnsScope: "all",
     dimension: args.dimension,
-    hidden: args.hidden,
     sort: args.sort ?? "",
     sortDesc: args.sortDesc,
     estimates: args.estimates,

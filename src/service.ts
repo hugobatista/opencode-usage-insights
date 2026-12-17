@@ -11,9 +11,9 @@ import {
   type PanelSettings,
 } from "./panel-data"
 import { costOf, type PriceTable } from "./pricing"
-import { openStatsDbWrite, recordStandingSnapshot } from "./stats/db"
+import { openStatsDbWrite } from "./stats/db"
 import { backfillFromHost, resolveHostDbPath } from "./stats/host-backfill"
-import { standingSamples, startCost } from "./stats/insights"
+import { fixedContextSamples } from "./stats/insights"
 import {
   backfillListCost,
   dbInfo,
@@ -36,8 +36,6 @@ import type {
   PruneInput,
   SessionTotalsInput,
   SessionTotalsOutput,
-  StandingRecordInput,
-  StandingRecordOutput,
   TurnsInput,
   TurnsOutput,
   VacuumInput,
@@ -80,8 +78,6 @@ export type ServiceOptions = {
   format: LineFormatOptions
   /** Server-side catalog for the historical backfill. */
   priceTable?: (() => PriceTable | undefined) | undefined
-  /** False disables recording new standing snapshots. */
-  capture?: boolean | undefined
   /** Environment used to locate OpenCode's database for the host backfill. */
   env?: Record<string, string | undefined> | undefined
   /** Explicit host database path (tests or non-standard installs). */
@@ -161,7 +157,6 @@ export function createService(db: () => Database, options: ServiceOptions) {
       format: { ...options.format, estimates: options.pricing },
       estimates: options.pricing,
       dimension: settings.dimension,
-      hidden: settings.hidden,
       ...(input.detail !== undefined ? { detail: input.detail } : {}),
       ...(database !== undefined ? { database } : {}),
       busy: input.busy === true,
@@ -170,30 +165,17 @@ export function createService(db: () => Database, options: ServiceOptions) {
     const tokensRange = rangeFor(settings.range, now, sessionStartAt)
     const tokensSession = settings.range === "session" && input.sessionID !== "" ? input.sessionID : undefined
     const tokensFilter = tokensSession === undefined ? undefined : { sessionID: tokensSession }
-    const tokensUsage = settings.view === "tokens" ? overview(db(), tokensRange, tokensFilter) : undefined
-    const standing =
+    const fixedContextSteps =
+      settings.view === "tokens" ? overview(db(), tokensRange, tokensFilter).steps : undefined
+    const fixedContext =
       settings.view === "tokens"
-        ? standingSamples(db(), tokensRange, tokensSession, tokensSession === undefined ? input.sessionID : undefined)
-        : undefined
-    const standingSteps = tokensUsage?.steps
-    const standingEconomics =
-      tokensUsage === undefined
-        ? undefined
-        : {
-            promptTokens: tokensUsage.input + tokensUsage.cached + tokensUsage.cacheWrite,
-            cost: tokensUsage.cost + (options.pricing ? tokensUsage.listCost : 0),
-          }
-    const standingStart =
-      settings.view === "tokens"
-        ? startCost(db(), tokensRange, tokensFilter)
+        ? fixedContextSamples(db(), tokensRange, tokensSession, tokensSession === undefined ? input.sessionID : undefined)
         : undefined
     return {
       lines: buildPanel(request),
       ...(database !== undefined ? { database } : {}),
-      ...(standing !== undefined ? { standing } : {}),
-      ...(standingSteps !== undefined ? { standingSteps } : {}),
-      ...(standingEconomics !== undefined ? { standingEconomics } : {}),
-      ...(standingStart !== undefined ? { standingStart } : {}),
+      ...(fixedContext !== undefined ? { fixedContext } : {}),
+      ...(fixedContextSteps !== undefined ? { fixedContextSteps } : {}),
     }
   }
 
@@ -254,11 +236,6 @@ export function createService(db: () => Database, options: ServiceOptions) {
     return writeDb(options.path, (handle) => backfillListCost(handle, (ref, tokens) => costOf(prices, ref, tokens)))
   }
 
-  function recordStanding(input: StandingRecordInput): StandingRecordOutput {
-    if (options.capture === false) throw new ServiceError("disabled", "recording is turned off")
-    return writeDb(options.path, (handle) => recordStandingSnapshot(handle, input))
-  }
-
   function backfillHost(input: { confirm: true }): HostBackfillOutput {
     requireMaintenance()
     requireConfirm(input.confirm)
@@ -286,7 +263,6 @@ export function createService(db: () => Database, options: ServiceOptions) {
     wipe,
     compact,
     backfill,
-    recordStanding,
     backfillHost,
   }
 }

@@ -38,6 +38,9 @@ function dropUnused(db: Database): void {
   const indexes = new Set(objects.filter((row) => row.type === "index").map((row) => row.name))
 
   if (hasTable(db, "http_responses")) db.exec("DROP TABLE http_responses")
+  // Former fixed-context history table from an unreleased branch schema: the
+  // old table name is only kept here so existing development databases drop it.
+  if (hasTable(db, "standing_snapshots")) db.exec("DROP TABLE standing_snapshots")
   // These indexes read a column that is about to go: SQLite refuses to drop an
   // indexed column, so the index goes first.
   if (indexes.has("steps_upstream")) db.exec("DROP INDEX steps_upstream")

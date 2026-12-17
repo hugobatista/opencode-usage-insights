@@ -23,16 +23,14 @@ Every write is an upsert keyed by message id, which makes recording idempotent:
 replayed events, restarts and re-imports never duplicate rows.
 
 Tables: `sessions`, `prompts`, `steps`, `compactions`, `usage`,
-`context_items`, `standing_snapshots` and `meta` (the schema version). The `steps` table is the interesting one: `message_id` (primary key),
+`context_items` and `meta` (the schema version). The `steps` table is the interesting one: `message_id` (primary key),
 `session_id`, provider/model/variant, input/output/reasoning and
 cache-read/cache-write tokens, charged `cost`, list-price `list_cost`,
 `created_at`, `first_token_at`, `streamed_at`, `completed_at`, `finish`,
 `agent` and `recorded_at`. `prompts` carries `size_chars` and a `kind`
 (`prompt`, `notice`, `subagent`, `tool:<name>` for background results);
 `context_items` holds tool and skill names with their character sizes; neither
-stores content. `standing_snapshots` holds only six token totals per row, tool
-and skill counts, a non-cryptographic fingerprint of the in-memory composition,
-and the agent/directory keys. `compactions` is only the compaction timeline
+stores content. `compactions` is only the compaction timeline
 (session, host event ID and time); the cost and tokens of non-step usage live
 in `usage`.
 `list_cost` is nullable on purpose: `NULL` means the step was charged or its
@@ -147,13 +145,13 @@ Two consequences are load-bearing in the analysis layer:
   its provider and agent dimensions lead with the configured provider or the
   step's agent. The `tokens` view reads the local database only: source
   attribution walks each session's steps and items in linear time with a
-  two-pointer window and a precomputed next-compaction boundary, the standing
-  table is measured live by the client through OpenCode's experimental
-  context-usage endpoint and represented in the panel by one `slot: "standing"`
-  line that both clients replace with the shared pure formatter. Snapshots are
-  appended only when the fingerprint changes; the same composition refreshes
-  `last_at` at most once an hour. Host backfill is an explicit maintenance read
-  of OpenCode's SQLite tables and writes only agent names, sizes and tool names.
+  two-pointer window and a precomputed next-compaction boundary, the
+  fixed-context table is measured live by the client through OpenCode's experimental
+  context-usage endpoint and represented in the panel by one `slot: "fixedContext"`
+  line that both clients replace with the shared pure formatter. The measurement
+  stays in client memory and is not stored. Host backfill is an explicit
+  maintenance read of OpenCode's SQLite tables and writes only agent names, sizes
+  and tool names.
 
 ## What the line counts
 

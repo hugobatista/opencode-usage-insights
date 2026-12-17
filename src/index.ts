@@ -57,10 +57,6 @@ const RECORDED_EVENTS = new Set([
   "session.step.failed",
   "session.usage.recorded",
   "session.compaction.ended",
-  "session.synthetic",
-  "session.tool.success",
-  "session.tool.failed",
-  "session.skill.activated",
 ])
 
 /**
@@ -131,7 +127,6 @@ function serviceOptionsFor(settings: UsageSettings, policy: ServerPolicy): Omit<
     pricing: settings.pricing,
     maintenance: policy.maintenance,
     exposePaths: policy.exposePaths,
-    capture: settings.enabled && settings.capture,
     format: {
       labels: settings.labels,
       fields: settings.fields,
@@ -237,8 +232,6 @@ export default Plugin.define({
       const serverChanged =
         previous.pricing !== next.pricing ||
         previous.turnTotals !== next.turnTotals ||
-        previous.capture !== next.capture ||
-        previous.enabled !== next.enabled ||
         JSON.stringify(previous.fields) !== JSON.stringify(next.fields) ||
         JSON.stringify(previous.labels) !== JSON.stringify(next.labels)
       if (!serverChanged) return
@@ -314,7 +307,6 @@ export default Plugin.define({
         wipe: (input, context) => request("wipe", input as WipeInput, context),
         vacuum: (input, context) => request("vacuum", input as VacuumInput, context),
         backfill: (input, context) => request("backfill", input as BackfillInput, context),
-        recordStanding: (input, context) => request("recordStanding", input, context),
         backfillHost: (input, context) => request("backfillHost", input, context),
       })
       .catch(async (error: unknown) => {

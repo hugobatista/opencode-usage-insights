@@ -11,7 +11,6 @@ export {
   recordCompaction,
   recordContextItem,
   recordPrompt,
-  recordStandingSnapshot,
   recordStep,
   recordUsage,
   upsertSession,
@@ -19,9 +18,6 @@ export {
   type ContextItemRecord,
   type PromptRecord,
   type SessionRecord,
-  type StandingRows,
-  type StandingSnapshotRecord,
-  type StandingSnapshotResult,
   type StepRecord,
   type UsageRecord,
 } from "./records"

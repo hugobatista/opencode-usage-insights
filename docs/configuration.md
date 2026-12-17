@@ -66,7 +66,7 @@ Both editors show the installed plugin version in their **About** entry. When th
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `true` | Master switch. Off hides the views and stops the recorder; settings stay available. |
-| `capture` | `true` | Record new turns and session events, and new standing-context snapshots. Off keeps the existing history and views available and stops snapshot writes. |
+| `capture` | `true` | Record new turns and session events. Off keeps the existing history and views available. |
 | `pricing` | `true` | Price steps the host reports as free, and show the `≈` estimates. Off hides them everywhere and disables the historical backfill without deleting data. |
 | `turnTotals` | `"latest"` | `latest` shows the prompt size the turn ended with; `sum` adds every step of the turn. |
 | `fields` | all on except `reasoning` | Which segments the telemetry line shows. The `session` field also controls the Desktop badge: on shows the session total, off shows the finished turn (and hides the badge while a turn runs). |

@@ -5,7 +5,6 @@ import {
   openStatsDb,
   recordContextItem,
   recordPrompt,
-  recordStandingSnapshot,
   recordStep,
   upsertSession,
 } from "../src/stats/db"
@@ -51,57 +50,21 @@ function seed(): Database {
   recordContextItem(db, {
     id: "t1", sessionID: "s1", at: BASE + 40_000, kind: "tool", name: "shell", sizeChars: 8_000,
   })
-  recordStandingSnapshot(db, {
-    agent: "build",
-    directory: "/code/app",
-    fingerprint: "f1",
-    rows: { agentPrompt: 1_000, instructions: 2_000, tools: 3_000, skills: 0, codemode: 500, other: 0 },
-    toolsCount: 4,
-    skillsCount: 0,
-    at: BASE,
-  })
-  recordStandingSnapshot(db, {
-    agent: "build",
-    directory: "/code/app",
-    fingerprint: "f2",
-    rows: { agentPrompt: 1_000, instructions: 1_000, tools: 13_000, skills: 0, codemode: 500, other: 0 },
-    toolsCount: 4,
-    skillsCount: 0,
-    at: BASE + 5 * MIN,
-  })
   return db
 }
 
 describe("tokens view assembly", () => {
-  test("contains every diagnostic section and leaves a slot for live standing", () => {
+  test("contains every diagnostic section and leaves a slot for live fixed-context", () => {
     const db = seed()
     const lines = buildPanel(request(db))
     const text = lines.map((line) => line.text).join("\n")
     expect(text).toContain("what entered the context")
     expect(text).toContain("shell")
     expect(text).toContain("prompt")
-    expect(lines.filter((line) => line.slot === "standing")).toHaveLength(1)
+    expect(lines.filter((line) => line.slot === "fixedContext")).toHaveLength(1)
     expect(text).toContain("cost to start a session")
     expect(text).toContain("what to do")
-    expect(text).toContain("standing history")
-    expect(text).toContain("since ")
-    expect(text).toContain("total 6.5k → 15.5k")
-    expect(text).toContain("tools +10k")
     for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(110)
-    db.close()
-  })
-
-  test("hides folders and history labels with the hidden switch", () => {
-    const db = seed()
-    const shown = buildPanel(request(db, { hidden: false }))
-      .map((line) => line.text)
-      .join("\n")
-    const hidden = buildPanel(request(db, { hidden: true }))
-      .map((line) => line.text)
-      .join("\n")
-    expect(shown).toContain("app")
-    expect(hidden).toContain("[hidden]")
-    expect(hidden).not.toContain("· app")
     db.close()
   })
 
@@ -112,18 +75,6 @@ describe("tokens view assembly", () => {
       (line) => line.text,
     )
     expect(filtered).toEqual(base)
-    db.close()
-  })
-
-  test("drills into a standing history row and shows every snapshot", () => {
-    const db = seed()
-    const lines = buildPanel(
-      request(db, { detail: { kind: "standing", value: "build", variant: "/code/app" } }),
-    )
-    const text = lines.map((line) => line.text).join("\n")
-    expect(text).toContain("standing build · app")
-    expect(text).toContain("13k")
-    expect(text).toContain("counts at latest: tools 4")
     db.close()
   })
 
@@ -138,7 +89,7 @@ describe("tokens view assembly", () => {
     db.close()
   })
 
-  test("the db view offers the host backfill row and keeps maintenance rows selectable", () => {
+  test("the db view lists every maintenance action as a selectable row in the same order", () => {
     const db = seed()
     const lines = buildPanel(
       request(db, {
@@ -151,12 +102,73 @@ describe("tokens view assembly", () => {
           tables: [],
           firstAt: undefined,
           lastAt: undefined,
-          removable: [],
-          unpriced: 0,
+          removable: [
+            { days: 30, steps: 1 },
+            { days: 90, steps: 2 },
+            { days: 365, steps: 3 },
+          ],
+          unpriced: 4,
         },
       }),
     )
-    expect(lines.some((line) => line.row?.kind === "backfillHost")).toBe(true)
+    const kinds = lines.map((line) => line.row?.kind).filter((kind) => kind !== undefined)
+    expect(kinds).toEqual(["prune", "prune", "prune", "backfill", "backfillHost", "vacuum", "wipe"])
+    db.close()
+  })
+})
+
+
+describe("recommendation rows and details", () => {
+  function seed(): Database {
+    const db = openStatsDb(":memory:")
+    const hour = 60 * MIN
+    upsertSession(db, { sessionID: "s_long", title: "Long refactor", directory: "/code/app", startedAt: BASE })
+    recordStep(db, {
+      messageID: "m1", sessionID: "s_long", providerID: "opencode", modelID: "m", agent: "build",
+      input: 1_000, output: 0, cost: 0.01, createdAt: BASE, completedAt: BASE + 1_000, finish: "stop",
+    })
+    recordStep(db, {
+      messageID: "m2", sessionID: "s_long", providerID: "opencode", modelID: "m", agent: "build",
+      input: 1_000_000, output: 0, cost: 0.5, createdAt: BASE + hour, completedAt: BASE + hour + 1_000, finish: "stop",
+    })
+    recordStep(db, {
+      messageID: "m3", sessionID: "s_long", providerID: "opencode", modelID: "m", agent: "build",
+      input: 1_000_000, output: 0, cost: 0.5, createdAt: BASE + 25 * hour, completedAt: BASE + 25 * hour + 1_000, finish: "stop",
+    })
+    recordPrompt(db, { sessionID: "s_long", messageID: "p1", createdAt: BASE + 30 * MIN, sizeChars: 1_000, kind: "prompt" })
+    for (let index = 0; index < 3; index += 1) {
+      recordContextItem(db, {
+        id: `skill_${index}`,
+        sessionID: "s_long",
+        at: BASE + 35 * MIN + index,
+        kind: "skill",
+        name: "frontend",
+        sizeChars: 1,
+      })
+    }
+    recordContextItem(db, { id: "tool_1", sessionID: "s_long", at: BASE + 40 * MIN, kind: "tool", name: "shell", sizeChars: 500 })
+    return db
+  }
+
+  test("recommendation lines are selectable and the detail names the skill and affected conversations", () => {
+    const db = seed()
+    const lines = buildPanel(request(db))
+    const recRows = lines.filter((line) => line.row?.kind === "recommendation")
+    expect(recRows.length).toBeGreaterThan(0)
+    expect(recRows.some((line) => line.row?.value === "unused-skill" && line.text.includes('skill "frontend"'))).toBe(true)
+    expect(recRows.some((line) => line.row?.value === "long-conversation" && line.text.includes("longer than 24 h"))).toBe(true)
+    const skillDetail = buildPanel(
+      request(db, { detail: { kind: "recommendation", value: "unused-skill" } }),
+    ).map((line) => line.text).join("\n")
+    expect(skillDetail).toContain("recommendation · unused-skill")
+    expect(skillDetail).toContain("frontend · loaded 3×")
+    expect(skillDetail).toContain("threshold: loaded at least 3 times")
+    const longDetail = buildPanel(
+      request(db, { detail: { kind: "recommendation", value: "long-conversation" } }),
+    ).map((line) => line.text).join("\n")
+    expect(longDetail).toContain("recommendation · long-conversation")
+    expect(longDetail).toContain("Long refactor")
+    expect(longDetail).toContain("threshold: span between the first and last step above 24 h")
     db.close()
   })
 })

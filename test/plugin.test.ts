@@ -891,7 +891,7 @@ describe("rendering", () => {
 })
 
 describe("the tokens view and its clients", () => {
-  const standingFixture = {
+  const fixedContextFixture = {
     prompt: {
       source: "live",
       system: [
@@ -926,11 +926,11 @@ describe("the tokens view and its clients", () => {
     db.close()
   }
 
-  test("measures standing live, records a snapshot and toggles privacy with h", async () => {
+  test("measures fixed context live and opens row details", async () => {
     seedTokensSession()
     const harness = init({
       sessions: [session({ id: "ses_tokens" })],
-      standing: standingFixture,
+      fixedContext: fixedContextFixture,
       skills: skillsFixture,
     })
     harness.command("usage-insights.stats")!.run("tokens")
@@ -949,25 +949,31 @@ describe("the tokens view and its clients", () => {
       expect(text).toContain("cost to start a session")
       expect(text).toContain("AGENTS.md")
       expect(
-        harness.standingCalls().some((call) => (call as { sessionID?: string }).sessionID === "ses_tokens"),
+        harness.fixedContextCalls().some((call) => (call as { sessionID?: string }).sessionID === "ses_tokens"),
       ).toBe(true)
-      expect(harness.standingCalls()).toContainEqual({ sessionID: "ses_tokens", topItems: 1 })
+      expect(harness.fixedContextCalls()).toContainEqual({ sessionID: "ses_tokens", topItems: 1 })
       expect(harness.skillCalls()).toContainEqual({ location: { directory: "/code/app" } })
-      expect(harness.standingRecords().length).toBeGreaterThan(0)
-      const db = openStatsDb(resolveDbPath())
-      const snapshots = db
-        .query("SELECT COUNT(*) AS n FROM standing_snapshots WHERE agent = 'build' AND directory = '/code/app'")
-        .get() as { n: number }
-      expect(snapshots.n).toBe(1)
-      db.close()
+      expect(harness.command("usage-insights.hidden")).toBeUndefined()
 
-      harness.command("usage-insights.hidden")!.run()
+      harness.command("usage-insights.first")!.run()
+      harness.command("usage-insights.drill")!.run()
       await setup.renderOnce()
       await harness.settle()
       await setup.renderOnce()
-      const hidden = treeText(setup)
-      expect(hidden).toContain("•••")
-      expect(hidden).not.toContain("AGENTS.md")
+      expect(treeText(setup)).toContain("fixed context · Tools")
+      expect(treeText(setup)).toContain("shell")
+      const callsBeforeRange = harness.fixedContextCalls().length
+      harness.command("usage-insights.range.next")!.run()
+      await setup.renderOnce()
+      await harness.settle()
+      await setup.renderOnce()
+      await harness.settle()
+      await setup.renderOnce()
+      expect(treeText(setup)).toContain("fixed context · Tools")
+      expect(harness.fixedContextCalls().length).toBeGreaterThan(callsBeforeRange)
+      harness.command("usage-insights.back")!.run()
+      await setup.renderOnce()
+      expect(treeText(setup)).toContain("what every request carries")
     } finally {
       await setup.dispose()
     }
@@ -1042,7 +1048,6 @@ describe("the db view's maintenance", () => {
       expect(harness.dialogs[0]!.message).toContain("would be deleted")
       expect(harness.toasts[0]?.message).toContain("pruned 1 steps")
       expect(harness.toasts[0]?.message).toContain("context items")
-      expect(harness.toasts[0]?.message).toContain("standing snapshots")
       expect(stepIDs()).toEqual(["msg_new"])
     } finally {
       await setup.dispose()
@@ -1053,8 +1058,8 @@ describe("the db view's maintenance", () => {
     seedOldAndNew()
     const { harness, setup } = await openDbView("ses_panel_prune")
     try {
-      // The wipe row follows the three retention rows.
-      for (let index = 0; index < 3; index += 1) harness.command("usage-insights.cursor.down")!.run()
+      // The wipe row is last after the three retention rows and the three actions.
+      for (let index = 0; index < 6; index += 1) harness.command("usage-insights.cursor.down")!.run()
       harness.command("usage-insights.drill")!.run()
       await Bun.sleep(1)
       expect(harness.dialogs).toHaveLength(1)
@@ -1064,7 +1069,6 @@ describe("the db view's maintenance", () => {
       // the picker offered, not just this fixture's two steps.
       expect(harness.toasts[0]?.message).toContain("wiped")
       expect(harness.toasts[0]?.message).toContain("context items")
-      expect(harness.toasts[0]?.message).toContain("standing snapshots")
       expect(harness.toasts[0]?.message).toContain("sessions")
       expect(stepIDs()).toEqual([])
 

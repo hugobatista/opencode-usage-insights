@@ -4,7 +4,7 @@ import { buildWhere, STEP_TIME, type Filters, type Range, type Usage } from "./q
 
 /**
  * Diagnostic reads for the tokens view: who spends, where context grows,
- * how much it costs to start, standing-context history and the advice rules.
+ * how much it costs to start, fixed-context handling and the advice rules.
  * Everything is derived from the local stats database; no OpenCode table is
  * ever read here.
  */
@@ -340,7 +340,7 @@ function keyOfPrompt(kind: string): string {
 
 function sourceKeyOfItem(kind: string, name: string): string {
   if (kind === "tool") return name || "?"
-  if (kind === "skill") return "skill"
+  if (kind === "skill") return `skill:${name || "unknown"}`
   if (kind === "notice") return "notice"
   return kind || "?"
 }
@@ -508,8 +508,8 @@ export function recommend(input: {
       out.push({
         rule: "long-context",
         percent: (100 * context.stepsOver300k) / context.steps,
-        figure: `context reaches ${formatTokens(context.maxContext)} tokens`,
-        advice: `Compact earlier: the mean context is about ${q} times 150k`,
+        figure: `context reaches ${formatTokens(context.maxContext)} tokens (${context.stepsOver300k} of ${context.steps} steps over 300k)`,
+        advice: `Compact earlier: set compaction.buffer lower (mean context is about ${q}× 150k)`,
         setting: "compaction.buffer",
       })
     }
@@ -524,7 +524,7 @@ export function recommend(input: {
           rule: "shell-output",
           percent: shell * 100,
           figure: `${(shell * 100).toFixed(1)}% of the re-read cost of new content comes from shell output`,
-          advice: "Trim the output of tools",
+          advice: "Trim shell output with tool_output.max_bytes or tool_output.max_lines",
           setting: "tool_output.max_bytes or tool_output.max_lines",
         })
       }
@@ -534,17 +534,24 @@ export function recommend(input: {
           rule: "subagent-reports",
           percent: subagent * 100,
           figure: `${(subagent * 100).toFixed(1)}% of the re-read cost of new content comes from sub-agent results`,
-          advice: "Ask the sub-agents for shorter reports",
+          advice: "Ask sub-agents for shorter final reports",
         })
       }
-      const skill = sources.rows.find((row) => row.key === "skill")
-      const skillShare = shareOf("skill")
-      if (skill !== undefined && skill.count >= 3 && skillShare < 0.01) {
+      const skillRows = sources.rows.filter((row) => row.key === "skill" || row.key.startsWith("skill:"))
+      const candidates = skillRows.filter((row) => row.count >= 3 && (row.downstream / downstreamTotal) < 0.01)
+      if (candidates.length > 0) {
+        const chosen = [...candidates].sort((a, b) => b.count - a.count || a.downstream - b.downstream)[0]!
+        const share = chosen.downstream / downstreamTotal
+        const name = chosen.key.startsWith("skill:") ? chosen.key.slice("skill:".length) : ""
+        const label = name !== "" && name !== "unknown" ? `skill "${name}"` : "a skill (name unavailable in host history)"
         out.push({
           rule: "unused-skill",
-          percent: skillShare * 100,
-          figure: `a skill loaded ${skill.count} times for ${(skillShare * 100).toFixed(1)}% of the cost`,
-          advice: "Take it out of the list",
+          percent: share * 100,
+          figure: `${label} loaded ${chosen.count} times for ${(share * 100).toFixed(1)}% of the re-read cost`,
+          advice:
+            name !== "" && name !== "unknown"
+              ? `Remove "${name}" from the skills catalog if it is not needed`
+              : "Remove unused skills from the catalog or disable their auto-invocation",
         })
       }
     }
@@ -552,12 +559,13 @@ export function recommend(input: {
   const heavy = startCost.filter((row) => row.median > 40_000)
   const samples = startCost.reduce((sum, row) => sum + row.samples, 0)
   if (heavy.length > 0 && samples > 0) {
-    const first = [...heavy].sort((a, b) => b.median - a.median)[0]!
+    const first = [...heavy].sort((a, b) => b.median - a.median || b.samples - a.samples)[0]!
+    const heavySamples = heavy.reduce((sum, row) => sum + row.samples, 0)
     out.push({
       rule: "heavy-start",
-      percent: (100 * heavy.reduce((sum, row) => sum + row.samples, 0)) / samples,
-      figure: `${first.agent}: ${formatTokens(first.median)} tokens to start a session`,
-      advice: "Review the tools and the instructions that agent inherits",
+      percent: (100 * heavySamples) / samples,
+      figure: `${first.agent}: median first request is ${formatTokens(first.median)} tokens across ${first.samples} new sessions`,
+      advice: `Review the tools and instructions that ${first.agent} inherits`,
     })
   }
   const long = conversations.filter((row) => row.spanMs > 86_400_000)
@@ -566,30 +574,30 @@ export function recommend(input: {
     out.push({
       rule: "long-conversation",
       percent: (100 * longTokens) / input.totalTokens,
-      figure: `${long.length} conversations over 24 hours`,
-      advice: "One conversation per task",
+      figure: `${long.length} conversations ran longer than 24 h (${((100 * longTokens) / input.totalTokens).toFixed(0)}% of tokens)`,
+      advice: "Start a new conversation for each task: long sessions re-send context and lose cache",
     })
   }
   return out.sort((a, b) => b.percent - a.percent).slice(0, 5)
 }
 
 // ---------------------------------------------------------------------------
-// Standing context samples and history
+// Fixed-context samples
 // ---------------------------------------------------------------------------
 
-export type StandingSample = { agent: string; directory: string; sessionID: string; steps: number }
+export type FixedContextSample = { agent: string; directory: string; sessionID: string; steps: number }
 
 /**
  * Up to six agent+directory groups with the most steps, each with a recent
  * sample session. A `preferSessionID` (the session the panel was opened in) is
  * used for its own group when it belongs to it.
  */
-export function standingSamples(
+export function fixedContextSamples(
   db: Database,
   range?: Range,
   sessionID?: string,
   preferSessionID?: string,
-): StandingSample[] {
+): FixedContextSample[] {
   const clauses: string[] = []
   const params: (number | string)[] = []
   if (range?.from !== undefined) {
@@ -617,7 +625,7 @@ export function standingSamples(
         LIMIT 6`,
     )
     .all(...params) as Array<{ agent: string; directory: string; steps: number }>
-  const samples: StandingSample[] = []
+  const samples: FixedContextSample[] = []
   for (const group of groups) {
     const clauses2 = [...clauses, "COALESCE(NULLIF(st.agent, ''), '(unknown)') = ?", "COALESCE(s.directory, '') = ?"]
     const params2 = [...params, group.agent, group.directory]
@@ -638,143 +646,3 @@ export function standingSamples(
   return samples
 }
 
-export type StandingSnapshot = {
-  id: number
-  agent: string
-  directory: string
-  sessionID: string | null
-  firstAt: number
-  lastAt: number
-  fingerprint: string
-  promptSource: string | null
-  rows: { agentPrompt: number; instructions: number; tools: number; skills: number; codemode: number; other: number }
-  total: number
-  toolsCount: number
-  skillsCount: number
-}
-
-export type StandingGroupHistory = {
-  agent: string
-  directory: string
-  baseline: StandingSnapshot | undefined
-  latest: StandingSnapshot
-  snapshots: StandingSnapshot[]
-  changed: boolean
-  deltas: Array<{ key: keyof StandingSnapshot["rows"]; from: number; to: number; delta: number }>
-  totalDelta: number
-}
-
-type SnapshotDbRow = {
-  id: number
-  agent: string
-  directory: string
-  session_id: string | null
-  first_at: number
-  last_at: number
-  fingerprint: string
-  prompt_source: string | null
-  agent_prompt: number
-  instructions: number
-  tools: number
-  skills: number
-  codemode: number
-  other: number
-  total: number
-  tools_count: number
-  skills_count: number
-}
-
-function snapshotOf(row: SnapshotDbRow): StandingSnapshot {
-  return {
-    id: row.id,
-    agent: row.agent,
-    directory: row.directory,
-    sessionID: row.session_id,
-    firstAt: row.first_at,
-    lastAt: row.last_at,
-    fingerprint: row.fingerprint,
-    promptSource: row.prompt_source,
-    rows: {
-      agentPrompt: row.agent_prompt,
-      instructions: row.instructions,
-      tools: row.tools,
-      skills: row.skills,
-      codemode: row.codemode,
-      other: row.other,
-    },
-    total: row.total,
-    toolsCount: row.tools_count,
-    skillsCount: row.skills_count,
-  }
-}
-
-/** Standing-context history per agent+directory within a range, with the baseline before it. */
-export function standingHistory(db: Database, range?: Range): StandingGroupHistory[] {
-  const rows = db
-    .query(
-      `SELECT id, agent, directory, session_id, first_at, last_at, fingerprint, prompt_source,
-              agent_prompt, instructions, tools, skills, codemode, other, total, tools_count, skills_count
-         FROM standing_snapshots ORDER BY agent, directory, first_at, id`,
-    )
-    .all() as SnapshotDbRow[]
-  const groups = new Map<string, StandingSnapshot[]>()
-  for (const row of rows) {
-    const snapshot = snapshotOf(row)
-    const key = `${snapshot.agent}\u0000${snapshot.directory}`
-    const list = groups.get(key) ?? []
-    list.push(snapshot)
-    groups.set(key, list)
-  }
-  const to = range?.to
-  const from = range?.from
-  const result: StandingGroupHistory[] = []
-  for (const list of groups.values()) {
-    const visible = to === undefined ? list : list.filter((snapshot) => snapshot.firstAt < to)
-    if (visible.length === 0) continue
-    const latest = visible[visible.length - 1]!
-    let baselineIndex = -1
-    if (from === undefined) {
-      baselineIndex = visible.length > 1 ? 0 : -1
-    } else {
-      for (let i = visible.length - 1; i >= 0; i -= 1) {
-        if (visible[i]!.firstAt < from) {
-          baselineIndex = i
-          break
-        }
-      }
-    }
-    const inRange = from === undefined ? visible : visible.filter((snapshot) => snapshot.firstAt >= from)
-    let baseline = baselineIndex >= 0 ? visible[baselineIndex] : undefined
-    if (baseline === undefined && inRange.length > 1) baseline = inRange[0]
-    const snapshots =
-      baseline !== undefined && inRange.length > 0 && inRange[0]!.id !== baseline.id
-        ? [baseline, ...inRange]
-        : inRange.length > 0
-          ? inRange
-          : baseline !== undefined
-            ? [baseline]
-            : [...visible]
-    const changed =
-      (baseline !== undefined && baseline.fingerprint !== latest.fingerprint) ||
-      snapshots.some((snapshot) => snapshot.fingerprint !== latest.fingerprint)
-    const deltas: StandingGroupHistory["deltas"] = []
-    if (baseline !== undefined) {
-      for (const key of ["agentPrompt", "instructions", "tools", "skills", "codemode", "other"] as const) {
-        const before = baseline.rows[key]
-        const after = latest.rows[key]
-        if (before !== after) deltas.push({ key, from: before, to: after, delta: after - before })
-      }
-    }
-    result.push({
-      agent: latest.agent,
-      directory: latest.directory,
-      baseline,
-      latest,
-      snapshots,
-      changed,
-      deltas,
-      totalDelta: baseline === undefined ? 0 : latest.total - baseline.total,
-    })
-  }
-  return result.sort((left, right) => Math.abs(right.totalDelta) - Math.abs(left.totalDelta) || left.agent.localeCompare(right.agent))
-}

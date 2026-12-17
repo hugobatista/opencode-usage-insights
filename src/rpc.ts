@@ -2,7 +2,7 @@ import { Rpc } from "@opencode/plugin/rpc"
 import { MAX_HISTORY_WIDTH, MAX_PANEL_WIDTH, MAX_TURNS } from "./limits"
 import type { LineFormatOptions, PanelLine, PanelRow, PanelSettings } from "./panel-data"
 import type { DbInfo } from "./stats/maintenance"
-import type { StandingSample, StartCostRow } from "./stats/insights"
+import type { FixedContextSample } from "./stats/insights"
 import type { FilterOption } from "./stats/queries"
 
 /**
@@ -27,35 +27,12 @@ export type PanelInput = {
 export type PanelOutput = {
   lines: PanelLine[]
   database?: DbInfo | undefined
-  /** Agent+directory samples for the client-side standing measurement. */
-  standing?: StandingSample[] | undefined
+  /** Agent+directory samples for the client-side fixed-context measurement. */
+  fixedContext?: FixedContextSample[] | undefined
   /** Total steps in the period the samples cover. */
-  standingSteps?: number | undefined
-  /** Period prompt tokens and spend for the standing cost estimate. */
-  standingEconomics?: { promptTokens: number; cost: number } | undefined
-  /** Observed first-step medians to flag drift against the live standing measurement. */
-  standingStart?: StartCostRow[] | undefined
+  fixedContextSteps?: number | undefined
 }
 
-export type StandingRecordInput = {
-  agent: string
-  directory: string
-  sessionID?: string | undefined
-  fingerprint: string
-  promptSource?: string | undefined
-  rows: {
-    agentPrompt: number
-    instructions: number
-    tools: number
-    skills: number
-    codemode: number
-    other: number
-  }
-  toolsCount: number
-  skillsCount: number
-}
-
-export type StandingRecordOutput = { changed: boolean }
 
 export type HostBackfillOutput = {
   agentSteps: number
@@ -129,7 +106,24 @@ const Tone = { type: "string", enum: ["base", "muted", "warning", "danger", "acc
 const PanelRowSchema = {
   type: "object",
   properties: {
-    kind: { type: "string", enum: ["model", "session", "conversation", "period", "provider", "turn", "prune", "wipe", "standing", "backfillHost"] },
+    kind: {
+      type: "string",
+      enum: [
+        "model",
+        "session",
+        "conversation",
+        "period",
+        "provider",
+        "turn",
+        "prune",
+        "wipe",
+        "fixedContextRow",
+        "recommendation",
+        "backfill",
+        "vacuum",
+        "backfillHost",
+      ],
+    },
     value: { type: "string", maxLength: 500 },
     variant: { type: "string", maxLength: 2048 },
   },
@@ -144,7 +138,7 @@ const PanelLineSchema = {
     tone: Tone,
     hint: { type: "boolean" },
     row: PanelRowSchema,
-    slot: { type: "string", enum: ["standing"] },
+    slot: { type: "string", enum: ["fixedContext"] },
   },
   required: ["text"],
   additionalProperties: false,
@@ -160,15 +154,14 @@ const PanelSettingsSchema = {
     granularity: { type: "string", enum: ["day", "week", "month"] },
     turnsScope: { type: "string", enum: ["session", "all"] },
     dimension: { type: "string", enum: ["model", "provider", "agent"] },
-    hidden: { type: "boolean" },
     modelID: { type: "string", maxLength: 300 },
     providerID: { type: "string", maxLength: 300 },
   },
-  required: ["view", "range", "sort", "sortDesc", "granularity", "turnsScope", "dimension", "hidden", "modelID", "providerID"],
+  required: ["view", "range", "sort", "sortDesc", "granularity", "turnsScope", "dimension", "modelID", "providerID"],
   additionalProperties: false,
 } as const
 
-const StandingSampleSchema = {
+const FixedContextSampleSchema = {
   type: "object",
   properties: {
     agent: { type: "string" },
@@ -177,45 +170,6 @@ const StandingSampleSchema = {
     steps: { type: "number" },
   },
   required: ["agent", "directory", "sessionID", "steps"],
-  additionalProperties: false,
-} as const
-
-const StartCostRowSchema = {
-  type: "object",
-  properties: {
-    agent: { type: "string" },
-    median: { type: "number" },
-    samples: { type: "number" },
-  },
-  required: ["agent", "median", "samples"],
-  additionalProperties: false,
-} as const
-
-const StandingRecordSchema = {
-  type: "object",
-  properties: {
-    agent: { type: "string", minLength: 1, maxLength: 128 },
-    directory: { type: "string", maxLength: 2048 },
-    sessionID: { type: "string", maxLength: 200 },
-    fingerprint: { type: "string", minLength: 1, maxLength: 128 },
-    promptSource: { type: "string", maxLength: 32 },
-    rows: {
-      type: "object",
-      properties: {
-        agentPrompt: { type: "number", minimum: 0 },
-        instructions: { type: "number", minimum: 0 },
-        tools: { type: "number", minimum: 0 },
-        skills: { type: "number", minimum: 0 },
-        codemode: { type: "number", minimum: 0 },
-        other: { type: "number", minimum: 0 },
-      },
-      required: ["agentPrompt", "instructions", "tools", "skills", "codemode", "other"],
-      additionalProperties: false,
-    },
-    toolsCount: { type: "number", minimum: 0 },
-    skillsCount: { type: "number", minimum: 0 },
-  },
-  required: ["agent", "directory", "fingerprint", "rows", "toolsCount", "skillsCount"],
   additionalProperties: false,
 } as const
 
@@ -269,9 +223,8 @@ const PruneResultSchema = {
     compactions: { type: "number" },
     usage: { type: "number" },
     contextItems: { type: "number" },
-    standingSnapshots: { type: "number" },
   },
-  required: ["steps", "prompts", "compactions", "usage", "contextItems", "standingSnapshots"],
+  required: ["steps", "prompts", "compactions", "usage", "contextItems"],
   additionalProperties: false,
 } as const
 
@@ -283,10 +236,9 @@ const WipeResultSchema = {
     compactions: { type: "number" },
     usage: { type: "number" },
     contextItems: { type: "number" },
-    standingSnapshots: { type: "number" },
     sessions: { type: "number" },
   },
-  required: ["steps", "prompts", "compactions", "usage", "contextItems", "standingSnapshots", "sessions"],
+  required: ["steps", "prompts", "compactions", "usage", "contextItems", "sessions"],
   additionalProperties: false,
 } as const
 
@@ -358,27 +310,10 @@ export const UsageInsights = Rpc.define({
         properties: {
           lines: { type: "array", items: PanelLineSchema },
           database: DbInfoSchema,
-          standing: { type: "array", items: StandingSampleSchema },
-          standingSteps: { type: "number" },
-          standingEconomics: {
-            type: "object",
-            properties: { promptTokens: { type: "number" }, cost: { type: "number" } },
-            required: ["promptTokens", "cost"],
-            additionalProperties: false,
-          },
-          standingStart: { type: "array", items: StartCostRowSchema },
+          fixedContext: { type: "array", items: FixedContextSampleSchema },
+          fixedContextSteps: { type: "number" },
         },
         required: ["lines"],
-        additionalProperties: false,
-      },
-      errors,
-    },
-    recordStanding: {
-      input: StandingRecordSchema,
-      output: {
-        type: "object",
-        properties: { changed: { type: "boolean" } },
-        required: ["changed"],
         additionalProperties: false,
       },
       errors,

@@ -111,35 +111,10 @@ CREATE TABLE IF NOT EXISTS context_items (
 );
 CREATE INDEX IF NOT EXISTS context_items_session_at ON context_items(session_id, at);
 CREATE INDEX IF NOT EXISTS context_items_at ON context_items(at);
-
--- Normalised standing-context snapshots: only token counts per row, counts
--- and an opaque composition fingerprint. Never labels, paths or content.
-CREATE TABLE IF NOT EXISTS standing_snapshots (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  agent TEXT NOT NULL,
-  directory TEXT NOT NULL DEFAULT '',
-  session_id TEXT,
-  first_at INTEGER NOT NULL,
-  last_at INTEGER NOT NULL,
-  fingerprint TEXT NOT NULL,
-  prompt_source TEXT,
-  agent_prompt INTEGER NOT NULL DEFAULT 0,
-  instructions INTEGER NOT NULL DEFAULT 0,
-  tools INTEGER NOT NULL DEFAULT 0,
-  skills INTEGER NOT NULL DEFAULT 0,
-  codemode INTEGER NOT NULL DEFAULT 0,
-  other INTEGER NOT NULL DEFAULT 0,
-  total INTEGER NOT NULL DEFAULT 0,
-  tools_count INTEGER NOT NULL DEFAULT 0,
-  skills_count INTEGER NOT NULL DEFAULT 0,
-  recorded_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS standing_snapshots_key ON standing_snapshots(agent, directory, first_at DESC);
-CREATE INDEX IF NOT EXISTS standing_snapshots_time ON standing_snapshots(last_at);
 `
 
 /** Tables carried by `exportNdjson` / `importNdjson`, in import-safe order. */
-export const TABLES = ["sessions", "prompts", "compactions", "steps", "usage", "context_items", "standing_snapshots"] as const
+export const TABLES = ["sessions", "prompts", "compactions", "steps", "usage", "context_items"] as const
 
 export type TableName = (typeof TABLES)[number]
 

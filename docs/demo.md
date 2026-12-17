@@ -25,7 +25,7 @@ mockups of the same demo dataset (including the tokens view in
 
 ![The /usage-insights models view with the provider breakdown](images/panel-models-provider.png)
 
-![The /usage-insights tokens view: context sources, standing context, start cost and advice](images/panel-tokens.png)
+![The /usage-insights tokens view: context sources, fixed context per request, start cost and advice](images/panel-tokens.png)
 
 ![The /usage-insights cache view](images/panel-cache.png)
 
@@ -47,7 +47,6 @@ annotated.
 ## Full output
 
 ```text
-
 turn · prompt cache survived (the provider and model that ran the turn)
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 09:29:00 · Δ 24m00s · opencode/deepseek-v4.1-flash-free · in 9.4k (1.62M), cached 1.61M, out 1.25k, cost $0.0600 · sess in 107.1k (3M), cached 2.89M, out 7k, cost $0.2700
@@ -141,21 +140,18 @@ source                            count    entered    re-read  share
 prompt                                1     ≈1.64k         ≈0      –
 read                                  1     ≈66.2k         ≈0      –
 
-standing context is measured live by the TUI and Desktop client
-
-standing history
-build · opencode-usage-insights
-  since 12 Oct: total 20.3k → 24.7k (+4.4k) · tools +4.4k
+fixed context is measured live by the TUI and Desktop client
 
 cost to start a session
 agent                            median tokens new sessions
 build                                     669k            3
 
 what to do
-1. build: 669k tokens to start a session
-   Review the tools and the instructions that agent inherits
-2. context reaches 1.63M tokens
-   Compact earlier: the mean context is about 5 times 150k · setting compaction.buffer
+open a recommendation to see the affected items and the exact threshold
+1. build: median first request is 669k tokens across 3 new sessions
+   Review the tools and instructions that build inherits
+2. context reaches 1.63M tokens (5 of 7 steps over 300k)
+   Compact earlier: set compaction.buffer lower (mean context is about 5× 150k) · setting compactio…
 
 /usage-insights cache
 ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -244,29 +240,28 @@ Refactor the reco…  09:24:20 opencode/deepseek-v4.1-flash-free · in 10.3k (1.
 
 /usage-insights db
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-/tmp/usage-insights-demo-oZKZSV/usage.db
-0.0 MB + 0.7 MB wal · schema v15
+/tmp/usage-insights-demo-70Q03y/usage.db
+0.0 MB + 0.6 MB wal · schema v15
 
 what it holds
-  sessions           3 rows
-  prompts            6 rows
-  compactions        0 rows
-  steps              7 rows
-  usage              0 rows
-  context_items      5 rows
-  standing_snapshots 3 rows
+  sessions      3 rows
+  prompts       6 rows
+  compactions   0 rows
+  steps         7 rows
+  usage         0 rows
+  context_items 5 rows
   window      12/10/2026 → 15/10/2026
 
-clean up
-  ↑↓ pick a retention · enter prunes from its cutoff · the wipe row deletes everything (asks first)…
-  list estimates  every $0 step has a price
-keep           prunes older than
+actions
+  ↑↓ pick an action · enter runs it (asks first) · e/i/v are shortcuts
+prune         removes older than
 30 days       0 steps 16/09/2026
 90 days       0 steps 18/07/2026
 365 days      0 steps 16/10/2025
-
+  backfill list-price estimates · every $0 step has a price
+  backfill from OpenCode database · agents, prompt and tool sizes, no content
+  compact database · rewrite the file to reclaim deleted space
   wipe everything · 7 steps · 3 sessions · cannot be undone
-  i host backfill · agent, prompt and tool sizes from OpenCode DB (no content)
 ```
 
 The `go` view is not part of this database demo: it is live OpenCode Go

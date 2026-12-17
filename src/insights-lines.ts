@@ -17,8 +17,6 @@ import {
   type Recommendation,
   type SourceAttribution,
   type SourceRow,
-  type StandingGroupHistory,
-  type StandingSnapshot,
   type StartCostRow,
 } from "./stats/insights"
 
@@ -106,20 +104,14 @@ function basename(path: string): string {
   return parts[parts.length - 1] || path
 }
 
-function maskDirectory(directory: string, hidden: boolean): string {
-  if (directory === "") return ""
-  return hidden ? "[hidden]" : basename(directory)
-}
-
-function maskTitle(title: string, hidden: boolean): string {
-  if (hidden) return "[hidden]"
+function titleOf(title: string): string {
   return title.trim() || "Untitled"
 }
 
 export function conversationLines(
   rows: readonly ConversationUsage[],
   width: number,
-  options: { hidden: boolean; limit?: number | undefined; estimates?: boolean | undefined; totalTokens: number },
+  options: { limit?: number | undefined; estimates?: boolean | undefined; totalTokens: number },
 ): PanelLine[] {
   const limit = options.limit ?? 5
   const estimates = options.estimates !== false
@@ -164,8 +156,8 @@ export function conversationLines(
   for (const row of rows.slice(0, limit)) {
     const tokens = billedTokens(row.usage)
     const view: View = {
-      title: maskTitle(row.title, options.hidden),
-      dir: maskDirectory(row.directory, options.hidden),
+      title: titleOf(row.title),
+      dir: basename(row.directory),
       sessions: row.subagents > 0 ? `${row.sessions} (${row.subagents} sub)` : formatCount(row.sessions),
       agents: row.agents.join(", "),
       tokens: formatTokens(tokens),
@@ -223,7 +215,7 @@ export function sourceLines(attribution: SourceAttribution, width: number): Pane
   const rows = [...attribution.rows].sort((a, b) => b.downstream - a.downstream || a.key.localeCompare(b.key)).slice(0, 20)
   for (const row of rows) {
     const view: View = {
-      source: row.key,
+      source: row.key.startsWith("skill:") ? `skill: ${row.key.slice(6)}` : row.key === "skill" ? "skill (unnamed)" : row.key,
       count: formatCount(row.count),
       entered: `≈${formatTokens(row.growth)}`,
       reread: `≈${formatTokens(row.downstream)}`,
@@ -244,126 +236,15 @@ export function sourceLines(attribution: SourceAttribution, width: number): Pane
   return lines
 }
 
-/** Placeholder replaced by the TUI/Desktop with the live standing table. */
-export function standingSlotLine(): PanelLine {
+/** Placeholder replaced by the TUI/Desktop with the live fixed-context table. */
+export function fixedContextSlotLine(): PanelLine {
   return {
-    text: "standing context is measured live by the TUI and Desktop client",
+    text: "fixed context is measured live by the TUI and Desktop client",
     tone: "muted",
-    slot: "standing",
+    slot: "fixedContext",
   }
 }
 
-const ROW_LABEL: Record<keyof StandingSnapshot["rows"], string> = {
-  agentPrompt: "agent prompt",
-  instructions: "instructions",
-  tools: "tools",
-  skills: "skills",
-  codemode: "OpenCode instructions",
-  other: "other",
-}
-
-function dayLabel(ms: number): string {
-  const date = new Date(ms)
-  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-  return `${String(date.getUTCDate()).padStart(2, "0")} ${months[date.getUTCMonth()]}`
-}
-
-export function standingHistoryLines(groups: readonly StandingGroupHistory[], width: number, hidden: boolean): PanelLine[] {
-  const visible = groups.filter((group) => group.changed)
-  if (visible.length === 0) return []
-  const lines: PanelLine[] = [{ text: "", tone: "muted" }, { text: "standing history", tone: HEADER }]
-  for (const group of visible) {
-    const label = [group.agent, group.directory === "" ? "" : maskDirectory(group.directory, hidden)].filter((part) => part !== "").join(" · ")
-    lines.push({ text: truncate(label, width), tone: "base", row: { kind: "standing", value: group.agent, ...(group.directory !== "" ? { variant: group.directory } : {}) } })
-    const when = group.baseline === undefined ? "first measurement" : `since ${dayLabel(group.baseline.firstAt)}`
-    const delta = group.deltas
-      .slice()
-      .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
-      .slice(0, 4)
-      .map((entry) => `${ROW_LABEL[entry.key]} ${entry.delta > 0 ? "+" : "−"}${formatTokens(Math.abs(entry.delta))}`)
-      .join(" · ")
-    const line =
-      delta === "" && group.baseline !== undefined && group.baseline.fingerprint === group.latest.fingerprint
-        ? `  ${when}: total ${formatTokens(group.latest.total)} · composition changed and returned`
-        : `  ${when}: total ${formatTokens(group.baseline?.total ?? 0)} → ${formatTokens(group.latest.total)} (${
-            group.totalDelta >= 0 ? "+" : "−"
-          }${formatTokens(Math.abs(group.totalDelta))})${delta === "" ? "" : ` · ${delta}`}`
-    lines.push({ text: truncate(line, width), tone: "muted" })
-  }
-  return lines
-}
-
-export function standingDetailLines(group: StandingGroupHistory, width: number, hidden: boolean): PanelLine[] {
-  const lines: PanelLine[] = []
-  const label = [group.agent, group.directory === "" ? "" : maskDirectory(group.directory, hidden)].filter((part) => part !== "").join(" · ")
-  lines.push({ text: `standing ${label}`, tone: "accent" })
-  type View = {
-    when: string
-    total: string
-    delta: string
-    agent: string
-    instr: string
-    tools: string
-    skills: string
-    opencode: string
-    other: string
-  }
-  const columns = fitTable<View>(
-    [
-      { header: "when", width: 7, cell: (row) => row.when },
-      { header: "total", width: 7, max: 10, align: "right", cell: (row) => row.total },
-      { header: "delta", width: 7, max: 9, align: "right", priority: 5, cell: (row) => row.delta },
-      { header: "agent", width: 6, max: 9, align: "right", priority: 2, cell: (row) => row.agent },
-      { header: "instr", width: 6, max: 9, align: "right", priority: 3, cell: (row) => row.instr },
-      { header: "tools", width: 6, max: 9, align: "right", cell: (row) => row.tools },
-      { header: "skills", width: 6, max: 9, align: "right", priority: 4, cell: (row) => row.skills },
-      { header: "opencode", width: 8, max: 10, align: "right", priority: 6, cell: (row) => row.opencode },
-      { header: "other", width: 6, max: 9, align: "right", priority: 7, cell: (row) => row.other },
-    ],
-    width,
-  )
-  if (columns.length === 0) return [...lines, { text: truncate("no room for a table at this width", width), tone: "muted" }]
-  lines.push({
-    text: formatTableRow(
-      columns.map((column) => column.header),
-      columns.map((column) => column.width),
-      columns.map((column) => column.align),
-    ),
-    tone: HEADER,
-  })
-  const list = group.snapshots
-  let previous: StandingSnapshot | undefined
-  for (const snapshot of list) {
-    const delta = previous === undefined ? "" : `${snapshot.total - previous.total >= 0 ? "+" : "−"}${formatTokens(Math.abs(snapshot.total - previous.total))}`
-    const view: View = {
-      when: dayLabel(snapshot.firstAt),
-      total: formatTokens(snapshot.total),
-      delta,
-      agent: formatTokens(snapshot.rows.agentPrompt),
-      instr: formatTokens(snapshot.rows.instructions),
-      tools: formatTokens(snapshot.rows.tools),
-      skills: formatTokens(snapshot.rows.skills),
-      opencode: formatTokens(snapshot.rows.codemode),
-      other: formatTokens(snapshot.rows.other),
-    }
-    lines.push({
-      text: formatTableRow(
-        columns.map((column) => column.cell(view)),
-        columns.map((column) => column.width),
-        columns.map((column) => column.align),
-      ),
-      tone: "base",
-    })
-    previous = snapshot
-  }
-  if (group.latest.toolsCount > 0 || group.latest.skillsCount > 0) {
-    lines.push({
-      text: truncate(`counts at latest: tools ${group.latest.toolsCount} · skills ${group.latest.skillsCount}`, width),
-      tone: "muted",
-    })
-  }
-  return lines
-}
 
 export function startCostLines(rows: readonly StartCostRow[], width: number): PanelLine[] {
   const lines: PanelLine[] = [{ text: "cost to start a session", tone: HEADER }]
@@ -413,8 +294,13 @@ export function recommendationsLines(rows: readonly Recommendation[], width: num
     lines.push({ text: truncate("nothing stands out in this range", width), tone: "muted" })
     return lines
   }
+  lines.push({ text: truncate("open a recommendation to see the affected items and the exact threshold", width), tone: "muted" })
   rows.forEach((row, index) => {
-    lines.push({ text: truncate(`${index + 1}. ${row.figure}`, width), tone: "base" })
+    lines.push({
+      text: truncate(`${index + 1}. ${row.figure}`, width),
+      tone: "base",
+      row: { kind: "recommendation", value: row.rule },
+    })
     const setting = row.setting === undefined ? "" : ` · setting ${row.setting}`
     lines.push({ text: truncate(`   ${row.advice}${setting}`, width), tone: "muted" })
   })

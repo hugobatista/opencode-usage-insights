@@ -1062,10 +1062,9 @@ describe("panel chrome", () => {
     const migrated = sanitizeSettings({ view: "providers" } as never)
     expect(migrated.view).toBe("models")
     expect(migrated.dimension).toBe("provider")
-    expect(sanitizeSettings({ view: "models", dimension: "agent", hidden: true })).toMatchObject({
+    expect(sanitizeSettings({ view: "models", dimension: "agent" })).toMatchObject({
       view: "models",
       dimension: "agent",
-      hidden: true,
     })
     expect(sanitizeSettings({ dimension: "nope" } as never).dimension).toBe("model")
   })

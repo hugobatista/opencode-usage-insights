@@ -21,13 +21,12 @@ are not stored**, and the plugin sends nothing to a third party. The Go view
 reads the usage limits the host already fetched from the OpenCode Console; the
 plugin never sees the API key.
 
-Standing context is measured client-side through OpenCode's experimental
+Fixed context is measured client-side through OpenCode's experimental
 context-usage endpoint without `includeText`; the skill catalog is reduced to
-id, name, description length/signature and autoinvoke before it leaves memory.
-Only normalised token counts per row, counts, a non-cryptographic composition
-fingerprint, the agent name and the project directory are sent to the server
-and stored as snapshots when the composition changes. Those snapshots follow
-the same retention and wipe actions as the rest of the database.
+id, name, description and autoinvoke before it leaves memory. The measurement —
+rows, counts and names — stays in client memory for display and row details; it
+is never sent to the server or stored in the database. Only the agent/directory
+samples used to choose sessions are returned by the RPC.
 
 The **host backfill** (`i` in the `db` view, or the button in the Desktop) is an
 explicit maintenance action. It opens OpenCode's own SQLite database read-only
@@ -51,14 +50,13 @@ and the RPC handler has no caller identity.
 
 - **Read-only by default for queries.** `panel`, `turns`, `sessionTotals`, `filters`
   and `dbInfo` run on the worker's read-only SQLite connection. The only writes
-  are `recordStanding` (normalised counts/fingerprint only, refuses when
-  `capture` is off), `prune`, `wipe`, `vacuum`, `backfill` and `backfillHost`,
-  the last four gated by the maintenance policy and an explicit confirmation.
+  are `prune`, `wipe`, `vacuum`, `backfill` and `backfillHost`, gated by the
+  maintenance policy and an explicit confirmation.
 - **No free-form access.** There is no SQL, path, import or export method.
   Inputs are validated by JSON Schema with closed objects, enums, length limits
   and numeric clamps; the service validates them again. SQL is parameterized.
 - **Minimal output.** The RPC returns usage metadata — session titles,
-  directories, models, providers, agents, tokens, costs, standing counts, a
+  directories, models, providers, agents, tokens, costs, fixed-context sample counts, a
   bounded list of agent/directory samples and the database shape — never prompts
   or responses. Database paths are returned as a file name unless
   `OPENCODE_USAGE_INSIGHTS_EXPOSE_PATHS=1`.

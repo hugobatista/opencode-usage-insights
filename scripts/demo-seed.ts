@@ -15,7 +15,6 @@ import {
   openStatsDb,
   recordContextItem,
   recordPrompt,
-  recordStandingSnapshot,
   recordStep,
   upsertSession,
 } from "../src/stats/db"
@@ -105,38 +104,6 @@ export function openDemoDatabase(): DemoDatabase {
       sizeChars: name === "shell" ? 9_600 : name === "edit" ? 6_200 : 4_800,
     })
   }
-
-  const rows = { agentPrompt: 1_240, instructions: 2_460, tools: 9_800, skills: 1_180, codemode: 5_200, other: 380 }
-  recordStandingSnapshot(db, {
-    agent: "build",
-    directory: "/code/opencode-usage-insights",
-    fingerprint: "demo-1",
-    promptSource: "live",
-    rows,
-    toolsCount: 12,
-    skillsCount: 4,
-    at: at(0),
-  })
-  recordStandingSnapshot(db, {
-    agent: "build",
-    directory: "/code/opencode-usage-insights",
-    fingerprint: "demo-2",
-    promptSource: "live",
-    rows: { ...rows, tools: 14_200 },
-    toolsCount: 14,
-    skillsCount: 4,
-    at: at(48),
-  })
-  recordStandingSnapshot(db, {
-    agent: "plan",
-    directory: "/code/opencode-usage-insights",
-    fingerprint: "demo-plan",
-    promptSource: "live",
-    rows: { ...rows, agentPrompt: 2_100, tools: 8_600 },
-    toolsCount: 11,
-    skillsCount: 4,
-    at: at(5),
-  })
 
   return { db, root, path, now: at(90) }
 }

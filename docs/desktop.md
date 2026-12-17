@@ -31,11 +31,12 @@ runs).
 region. It has the same ten views, five ranges, drill-downs, sorting and filters
 as the TUI, plus the database view's maintenance buttons. The `models` view has
 a breakdown selector (model / provider / agent); the `tokens` view runs the same
-live standing measurement against the session's server, shows the same standing
-history and recommendations, and offers a Hide names / Show names button in
-place of the TUI's `h`. Live standing is client-side in both clients; the CLI
-report shows every database-backed section and the history but cannot measure
-standing live. The view menu lists
+live fixed-context measurement against the session's server, shows the same
+recommendations, and makes fixed-context rows and recommendations clickable for
+the same details as the TUI. Live fixed context is client-side in both clients;
+the CLI report shows every database-backed section but cannot measure it live.
+The database view offers the same maintenance actions as the TUI, as buttons in
+the same order. The view menu lists
 **OpenCode Go** immediately after **Overview**. In the `go` view each meter's
 value and fill use the same warning/danger band as the forecast: accent
 normally, warning from 90%, danger at 100% or when the host marks the meter
@@ -44,7 +45,7 @@ the limit (`~113% at reset`), the cycle's average pace (`Averaging 3.5% a day`)
 and, when the allowance runs out early, the exhaustion instant. The compact Go
 block in Turns insights colours each of the three meter values independently.
 
-![The tokens view in OpenCode Desktop: context sources, standing context, start cost and advice](images/desktop-tokens.png)
+![The tokens view in OpenCode Desktop: context sources, fixed context per request, start cost and advice](images/desktop-tokens.png)
 
 **Turns insights** shows the current session's history; its session block reads
 the same totals as the header badge. `/usage-insights turns` opens the same

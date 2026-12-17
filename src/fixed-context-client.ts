@@ -1,24 +1,22 @@
 import type { OpenCodeClient } from "@opencode/client"
-import type { StandingRecordInput, StandingRecordOutput } from "./rpc"
 import {
   normalizeSkills,
-  standingOfSample,
-  standingRecordOf,
-  standingUsageOf,
-  type StandingMeasurement,
-  type StandingSample,
-  type StandingSkillEntry,
-  type StandingUsage,
-} from "./standing"
+  fixedContextOfSample,
+  fixedContextUsageOf,
+  type FixedContextMeasurement,
+  type FixedContextSample,
+  type FixedContextSkillEntry,
+  type FixedContextUsage,
+} from "./fixed-context"
 
 /**
  * Client-side bridge to OpenCode's experimental context measurement and skill
- * catalog. Shared by the TUI and the Desktop. It sends no text back to the
- * server, only normalised token counts, counts and an opaque fingerprint.
+ * catalog. Shared by the TUI and the Desktop. The measurement stays in client
+ * memory and never sends labels, paths or content to the server.
  */
 
-export type StandingResult = {
-  measurements: StandingMeasurement[]
+export type FixedContextResult = {
+  measurements: FixedContextMeasurement[]
   unavailable: boolean
   error?: string | undefined
 }
@@ -28,7 +26,6 @@ type SkillListCall = (input?: { location?: { directory?: string } }, options?: {
 
 const CALL_TIMEOUT_MS = 15_000
 const SKILLS_TTL_MS = 5 * 60 * 1000
-const RECORD_TOUCH_MS = 60 * 60 * 1000
 
 function messageOf(error: unknown): string {
   if (error instanceof Error && error.message !== "") return error.message
@@ -52,17 +49,12 @@ async function withTimeout<T>(run: (signal: AbortSignal) => Promise<T>, signal: 
   }
 }
 
-export type StandingClient = {
-  measure(samples: readonly StandingSample[], signal?: AbortSignal): Promise<StandingResult>
-  record(measurements: readonly StandingMeasurement[], signal?: AbortSignal): Promise<boolean>
+export type FixedContextClient = {
+  measure(samples: readonly FixedContextSample[], signal?: AbortSignal): Promise<FixedContextResult>
 }
 
-export function createStandingClient(
-  client: OpenCodeClient,
-  record?: (input: StandingRecordInput, signal?: AbortSignal) => Promise<StandingRecordOutput>,
-): StandingClient {
-  const skillsCache = new Map<string, { at: number; list: StandingSkillEntry[] }>()
-  const sent = new Map<string, { at: number; fingerprint: string }>()
+export function createFixedContextClient(client: OpenCodeClient): FixedContextClient {
+  const skillsCache = new Map<string, { at: number; list: FixedContextSkillEntry[] }>()
 
   function contextUsage(): { owner: object; call: ContextUsageCall } | undefined {
     const session = (
@@ -80,7 +72,7 @@ export function createStandingClient(
     return { owner: skill, call: skill.list }
   }
 
-  async function skillsFor(directory: string, signal?: AbortSignal): Promise<StandingSkillEntry[]> {
+  async function skillsFor(directory: string, signal?: AbortSignal): Promise<FixedContextSkillEntry[]> {
     const cached = skillsCache.get(directory)
     if (cached !== undefined && Date.now() - cached.at < SKILLS_TTL_MS) return cached.list
     const listing = skillList()
@@ -104,7 +96,7 @@ export function createStandingClient(
     }
   }
 
-  async function measure(samples: readonly StandingSample[], signal?: AbortSignal): Promise<StandingResult> {
+  async function measure(samples: readonly FixedContextSample[], signal?: AbortSignal): Promise<FixedContextResult> {
     const usageCall = contextUsage()
     if (usageCall === undefined) return { measurements: [], unavailable: true }
     if (samples.length === 0) return { measurements: [], unavailable: false }
@@ -121,16 +113,16 @@ export function createStandingClient(
             signal,
             CALL_TIMEOUT_MS,
           )
-          const usage: StandingUsage | undefined = standingUsageOf(raw)
+          const usage: FixedContextUsage | undefined = fixedContextUsageOf(raw)
           if (usage === undefined) return { error: "unexpected context response" as const }
           const skills = await skillsFor(sample.directory, signal)
-          return { measurement: standingOfSample(sample, usage, skills) }
+          return { measurement: fixedContextOfSample(sample, usage, skills) }
         } catch (error) {
           return { error: messageOf(error) }
         }
       }),
     )
-    const measurements: StandingMeasurement[] = []
+    const measurements: FixedContextMeasurement[] = []
     let error: string | undefined
     for (const result of results) {
       if (result.measurement !== undefined) measurements.push(result.measurement)
@@ -144,30 +136,5 @@ export function createStandingClient(
     }
   }
 
-  async function recordMeasurements(measurements: readonly StandingMeasurement[], signal?: AbortSignal): Promise<boolean> {
-    if (record === undefined) return false
-    let changed = false
-    for (const measurement of measurements) {
-      const key = `${measurement.agent}\u0000${measurement.directory}`
-      const previous = sent.get(key)
-      const now = Date.now()
-      if (
-        previous !== undefined &&
-        previous.fingerprint === measurement.fingerprint &&
-        now - previous.at < RECORD_TOUCH_MS
-      ) {
-        continue
-      }
-      try {
-        const result = await record(standingRecordOf(measurement), signal)
-        sent.set(key, { at: now, fingerprint: measurement.fingerprint })
-        if (result.changed) changed = true
-      } catch {
-        // Recording history is best-effort; the live table still stands.
-      }
-    }
-    return changed
-  }
-
-  return { measure, record: recordMeasurements }
+  return { measure }
 }
