@@ -94,6 +94,11 @@ with the host.
   keep `bun run check:platform` green. CI runs the suite on Linux, so run that
   check on macOS or Windows when you touch those.
 
+## Issue reports
+
+- Feature requests: describe the question a new statistics view should answer — the plugin aims to answer questions the host cannot, not to duplicate what OpenCode already shows.
+- Bugs about the numbers (tokens, cache, the provider that ran a request): include the output of `bun run report --json` from a checkout, or the relevant rows from the `steps` table. Redact anything private.
+
 ## Pre-release checklist
 
 ```sh

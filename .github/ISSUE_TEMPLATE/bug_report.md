@@ -28,11 +28,6 @@ What did you expect to happen?
 
 If applicable, add screenshots, logs, or files to help explain your problem.
 
-If the problem is about the numbers (tokens, cache, the provider that ran a
-request), please include the output of `bun run report --json` from a checkout,
-or the relevant rows from the database (`steps` table). Redact anything private.
-
 ## Additional Context
 
-Add any other context about the problem here (OS, OpenCode version, provider and
-model, plugin options, etc.).
+Add any other context about the problem here (OS, runtime version, etc.).

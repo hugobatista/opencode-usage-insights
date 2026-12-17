@@ -24,6 +24,4 @@ Have you considered any alternatives?
 
 ## Additional Context
 
-Add screenshots, mockups, or examples if relevant. If the idea is about a new
-statistics view, describe the question it should answer — the plugin aims to
-answer questions the host cannot, not to duplicate what OpenCode already shows.
+Add screenshots, mockups, or examples if relevant.
