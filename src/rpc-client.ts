@@ -3,12 +3,15 @@ import {
   UsageInsights,
   type BackfillInput,
   type FiltersOutput,
+  type HostBackfillOutput,
   type PanelInput,
   type PanelOutput,
   type PruneInput,
   type RecordedEvent,
   type SessionTotalsInput,
   type SessionTotalsOutput,
+  type StandingRecordInput,
+  type StandingRecordOutput,
   type TurnsInput,
   type TurnsOutput,
   type VacuumInput,
@@ -53,6 +56,10 @@ export function usageApi(client: OpenCodeClient, location?: UsageLocation | unde
       rpc.vacuum(input, options(signal)) as Promise<VacuumOutput>,
     backfill: (input: BackfillInput, signal?: AbortSignal) =>
       rpc.backfill(input, options(signal)) as Promise<BackfillResult>,
+    backfillHost: (input: { confirm: true }, signal?: AbortSignal) =>
+      rpc.backfillHost(input, options(signal)) as Promise<HostBackfillOutput>,
+    recordStanding: (input: StandingRecordInput, signal?: AbortSignal) =>
+      rpc.recordStanding(input, options(signal)) as Promise<StandingRecordOutput>,
     onRecorded: (handler: (event: RecordedEvent) => void, signal?: AbortSignal) =>
       rpc.events.on("recorded", (event) => handler(event.data as RecordedEvent), signal === undefined ? undefined : { signal }),
   }

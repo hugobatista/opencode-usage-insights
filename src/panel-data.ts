@@ -55,7 +55,7 @@ import {
 
 export const PANEL_NAME = "usage-insights"
 
-export const PANEL_VIEWS = ["overview", "models", "providers", "cache", "periods", "latency", "sessions", "turns", "db"] as const
+export const PANEL_VIEWS = ["overview", "models", "tokens", "cache", "periods", "latency", "sessions", "turns", "db"] as const
 /**
  * The panel catalogue seen by the TUI and the Desktop. `go` is client-side
  * because the server part cannot reach the host's usage-limits endpoint; the
@@ -70,6 +70,9 @@ export type RangeKey = (typeof RANGE_KEYS)[number]
 export const GRANULARITIES = ["day", "week", "month"] as const
 export type Granularity = (typeof GRANULARITIES)[number]
 
+export const DIMENSIONS = ["model", "provider", "agent"] as const
+export type DimensionKey = (typeof DIMENSIONS)[number]
+
 export type PanelTone = "base" | "muted" | "warning" | "danger" | "accent"
 
 /** One coloured run of a line. Used when values in one line need their own tone. */
@@ -80,7 +83,17 @@ export type PanelPart = {
 
 /** What a selectable line stands for; Enter drills into it. */
 export type PanelRow = {
-  kind: "model" | "session" | "period" | "provider" | "turn" | "prune" | "wipe"
+  kind:
+    | "model"
+    | "session"
+    | "conversation"
+    | "period"
+    | "provider"
+    | "turn"
+    | "prune"
+    | "wipe"
+    | "standing"
+    | "backfillHost"
   value: string
   variant?: string | undefined
 }
@@ -93,12 +106,13 @@ export type PanelLine = {
   row?: PanelRow | undefined
   /** TUI-only key hint; the desktop GUI filters these lines out. */
   hint?: boolean | undefined
+  /** Client-side section placeholder (currently the live standing context). */
+  slot?: "standing" | undefined
 }
 
 /** Sorting options per view; the first is the default. */
 export const SORT_KEYS: Partial<Record<PanelView, readonly string[]>> = {
-  models: ["steps", "cached", "hit", "out", "cost"],
-  providers: ["steps", "cached", "hit", "cost", "share", "tps", "ttft"],
+  models: ["steps", "cached", "hit", "out", "cost", "share", "tps", "ttft"],
   latency: ["n", "tps", "ttft", "wall"],
   sessions: ["last", "steps", "cached", "cost"],
   turns: ["time", "cost", "tokens"],
@@ -135,12 +149,18 @@ export function nextSort(view: PanelView, current: string, step: number): string
 }
 
 /** The views and ranges, as the command and the panel header understand them. */
-export function parseArgs(input: string | undefined, views: readonly PanelView[] = CLIENT_VIEWS): { view?: PanelView; range?: RangeKey } {
-  const parsed: { view?: PanelView; range?: RangeKey } = {}
+export function parseArgs(
+  input: string | undefined,
+  views: readonly PanelView[] = CLIENT_VIEWS,
+): { view?: PanelView; range?: RangeKey; dimension?: DimensionKey } {
+  const parsed: { view?: PanelView; range?: RangeKey; dimension?: DimensionKey } = {}
   for (const token of (input ?? "").split(/\s+/)) {
     const value = token.trim().toLowerCase()
     if (value === "") continue
-    if ((views as readonly string[]).includes(value)) parsed.view = value as PanelView
+    if (value === "providers" && (views as readonly string[]).includes("models")) {
+      parsed.view = "models"
+      parsed.dimension = "provider"
+    } else if ((views as readonly string[]).includes(value)) parsed.view = value as PanelView
     else if ((RANGE_KEYS as readonly string[]).includes(value)) parsed.range = value as RangeKey
   }
   return parsed
@@ -199,6 +219,10 @@ export type PanelSettings = {
   sortDesc: boolean
   granularity: Granularity
   turnsScope: TurnsScope
+  /** What the models view breaks down by. */
+  dimension: DimensionKey
+  /** The tokens view's local privacy switch: hide names, paths and titles. */
+  hidden: boolean
   /** Empty string means "no filter". */
   modelID: string
   /** The provider the model ran through. */
@@ -212,6 +236,8 @@ export const DEFAULT_SETTINGS: PanelSettings = {
   sortDesc: true,
   granularity: "day",
   turnsScope: "session",
+  dimension: "model",
+  hidden: false,
   modelID: "",
   providerID: "",
 }
@@ -222,13 +248,26 @@ export function sanitizeSettings(
   views: readonly PanelView[] = CLIENT_VIEWS,
 ): PanelSettings {
   const settings = { ...DEFAULT_SETTINGS, ...(raw ?? {}) }
+  // The providers view used to be its own tab; persisted state from before
+  // the merge lands on the models view with the provider dimension.
+  const legacyProvider = (settings.view as string) === "providers"
+  const viewValue = legacyProvider ? "models" : settings.view
+  const view = (views as readonly string[]).includes(viewValue) ? (viewValue as PanelView) : DEFAULT_SETTINGS.view
+  const explicitDimension = (raw as { dimension?: unknown } | undefined)?.dimension
   return {
-    view: (views as readonly string[]).includes(settings.view) ? settings.view : DEFAULT_SETTINGS.view,
+    view,
     range: (RANGE_KEYS as readonly string[]).includes(settings.range) ? settings.range : DEFAULT_SETTINGS.range,
     sort: typeof settings.sort === "string" ? settings.sort : DEFAULT_SETTINGS.sort,
     sortDesc: settings.sortDesc === true,
     granularity: (GRANULARITIES as readonly string[]).includes(settings.granularity) ? settings.granularity : DEFAULT_SETTINGS.granularity,
     turnsScope: settings.turnsScope === "all" ? "all" : "session",
+    dimension:
+      typeof explicitDimension === "string" && (DIMENSIONS as readonly string[]).includes(explicitDimension)
+        ? (explicitDimension as DimensionKey)
+        : legacyProvider
+          ? "provider"
+          : DEFAULT_SETTINGS.dimension,
+    hidden: settings.hidden === true,
     modelID: typeof settings.modelID === "string" ? settings.modelID : "",
     providerID: typeof settings.providerID === "string" ? settings.providerID : "",
   }
@@ -581,7 +620,9 @@ export function viewBar(view: PanelView, width = 200, views: readonly PanelView[
 
 export function keysFor(of: PanelView, range?: RangeKey): string {
   if (of === QUOTA_VIEW) return "r refresh · t range · 0 view · ? help · the quotas come from OpenCode Go"
-  if (of === "db") return "↑↓ pick a retention · enter prune · the last row wipes · e backfill · v vacuum · r refresh · 1-9 0 view · ? help"
+  if (of === "db") return "↑↓ pick a retention · enter prune · the last row wipes · e backfill · i host backfill · v vacuum · r refresh · 1-9 0 view · ? help"
+  if (of === "models") return "↑↓ move · enter drill · d model/provider/agent · s sort · t range · m/p filter · x clear · 1-9 0 view · ? help"
+  if (of === "tokens") return "↑↓ move · enter drill · h hide names · t range · r refresh · 1-9 0 view · ? help"
   if (of === "periods") return "↑↓ move · enter drill · b bucket · t range · m/p filter · x clear · 1-9 0 view · ? help"
   if (of === "turns") {
     return range === "session"
@@ -607,14 +648,16 @@ export function helpLines(width: number): PanelLine[] {
   const lines: PanelLine[] = [
     { text: "keys", tone: HEADER_TONE },
     { text: "  ↑ ↓ j k      move the cursor · enter drills in · backspace goes back" },
-    { text: "  1-9 0 [ ]    choose a view · cycle views (9 is db, 0 is go)" },
+    { text: "  1-9 0 [ ]    choose a view · cycle views (1 overview 2 models 3 tokens 9 db 0 go)" },
     { text: "  t shift+t    previous / next range" },
     { text: "  s shift+s    cycle sort column · reverse" },
+    { text: "  d            models: dimension model → provider → agent" },
     { text: "  b            periods bucket: day → week → month" },
     { text: "  a            turns scope: this session ↔ all sessions (time ranges)" },
     { text: "  m p          filter by model / provider (x clears)" },
+    { text: "  h            tokens: hide titles, folder names and paths" },
     { text: "  r            re-read the database · f full screen · escape close" },
-    { text: "  e            db: backfill list-price estimates for the $0 steps" },
+    { text: "  e i          db: backfill list prices / historical host data (names and sizes only)" },
     { text: "" },
     { text: "go quota · the host's OpenCode Go allowance", tone: HEADER_TONE },
     { text: "  rolling      the 5-hour window · weekly · monthly" },
@@ -1682,8 +1725,12 @@ export function dbLines(data: { info: DbInfo; busy?: boolean | undefined; now: n
   })
   lines.push({ text: "", tone: "muted" })
   lines.push({ text: "what it holds", tone: HEADER_TONE })
+  const tableWidth = Math.max(12, ...data.info.tables.map((table) => table.name.length + 1))
   for (const table of data.info.tables) {
-    lines.push({ text: truncate(`  ${padCell(table.name, 12)}${formatCount(table.rows)} rows`, width), tone: table.rows === 0 ? "muted" : "base" })
+    lines.push({
+      text: truncate(`  ${padCell(table.name, tableWidth)}${formatCount(table.rows)} rows`, width),
+      tone: table.rows === 0 ? "muted" : "base",
+    })
   }
   lines.push({
     text: truncate(
@@ -1741,6 +1788,11 @@ export function dbLines(data: { info: DbInfo; busy?: boolean | undefined; now: n
     text: truncate(`  wipe everything · ${formatCount(steps)} steps · ${formatCount(sessions)} sessions · cannot be undone`, width),
     tone: steps === 0 && sessions === 0 ? "muted" : "warning",
     row: { kind: "wipe", value: "all" },
+  })
+  lines.push({
+    text: truncate("  i host backfill · agent, prompt and tool sizes from OpenCode DB (no content)", width),
+    tone: "base",
+    row: { kind: "backfillHost", value: "host" },
   })
   if (data.busy === true) {
     lines.push({ text: "", tone: "muted" })

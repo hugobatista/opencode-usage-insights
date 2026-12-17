@@ -114,6 +114,13 @@ export type HarnessConfig = {
   quota?: unknown
   /** Make the host's usage-limits endpoint reject. */
   quotaError?: Error
+  /** Fixture returned by the host's experimental context-usage endpoint. */
+  standing?: unknown
+  /** Fixture returned by the host's skill catalog. */
+  skills?: unknown
+  /** Make the context-usage endpoint reject; a string omits the method. */
+  standingError?: Error | "missing"
+  hostDbPath?: string
 }
 
 export function createHarness(config: HarnessConfig = {}) {
@@ -126,6 +133,9 @@ export function createHarness(config: HarnessConfig = {}) {
   const dialogs: Array<{ title: string; message: string }> = []
   let listReads = 0
   const quotaCalls: unknown[] = []
+  const standingCalls: unknown[] = []
+  const skillCalls: unknown[] = []
+  const standingRecords: unknown[] = []
   const events: Array<{ type: string; handler: (payload: unknown) => void; live: boolean }> = []
   const sessions = new Map<string, SessionSeed>()
   // The panel keeps its view, range, sort and filters in the host's durable
@@ -188,6 +198,7 @@ export function createHarness(config: HarnessConfig = {}) {
       pricing: settingsEnvelope.settings.pricing,
       maintenance: settingsEnvelope.policy.maintenance,
       exposePaths: settingsEnvelope.policy.exposePaths,
+      capture: settingsEnvelope.settings.enabled && settingsEnvelope.settings.capture,
       format: {
         labels: settingsEnvelope.settings.labels,
         fields: settingsEnvelope.settings.fields,
@@ -195,6 +206,7 @@ export function createHarness(config: HarnessConfig = {}) {
         estimates: settingsEnvelope.settings.pricing,
       },
       priceTable: () => priceTable(config.models),
+      ...(config.hostDbPath !== undefined ? { hostDbPath: config.hostDbPath } : {}),
     })
   }
   let service = createHarnessService()
@@ -217,6 +229,12 @@ export function createHarness(config: HarnessConfig = {}) {
     wipe: (input: unknown) => Promise.resolve().then(() => currentService().wipe(input as never)),
     vacuum: (input: unknown) => Promise.resolve().then(() => currentService().compact(input as never)),
     backfill: (input: unknown) => Promise.resolve().then(() => currentService().backfill(input as never)),
+    backfillHost: (input: unknown) => Promise.resolve().then(() => currentService().backfillHost(input as never)),
+    recordStanding: (input: unknown) =>
+      Promise.resolve().then(() => {
+        standingRecords.push(input)
+        return currentService().recordStanding(input as never)
+      }),
     events: { on: () => () => {} },
   }
   const settingsRpc = {
@@ -253,6 +271,23 @@ export function createHarness(config: HarnessConfig = {}) {
           if (config.quotaError !== undefined) return Promise.reject(config.quotaError)
           return Promise.resolve(config.quota ?? { location: { directory: "/project" }, data: null })
         },
+      },
+      session:
+        config.standingError === "missing"
+          ? {}
+          : {
+              contextUsage: (input: unknown) => {
+                standingCalls.push(input)
+                if (config.standingError instanceof Error) return Promise.reject(config.standingError)
+                if (config.standing === undefined) return Promise.reject(new Error("no standing fixture"))
+                return Promise.resolve(config.standing)
+              },
+            },
+    },
+    skill: {
+      list: (input?: unknown) => {
+        skillCalls.push(input)
+        return Promise.resolve(config.skills ?? { location: { directory: "/project" }, data: [] })
       },
     },
   }
@@ -366,6 +401,9 @@ export function createHarness(config: HarnessConfig = {}) {
     dialogs,
     listReads: () => listReads,
     quotaCalls: () => quotaCalls,
+    standingCalls: () => standingCalls,
+    skillCalls: () => skillCalls,
+    standingRecords: () => standingRecords,
     events,
     sessions,
     cleanup,

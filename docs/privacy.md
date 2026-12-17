@@ -12,11 +12,28 @@ The recorder writes to the per-user state directory:
 is created `0700` and the file `0600` (POSIX), re-applied on every open.
 
 Per step the database holds tokens, charged cost, the list-price estimate when
-the host reported `$0`, timings, finish reason, the configured provider and the
-model it ran through, and the session title and working directory. **Prompts and
-responses are not stored**, and the plugin sends nothing to a third party. The
-Go view reads the usage limits the host already fetched from the OpenCode
-Console; the plugin never sees the API key.
+the host reported `$0`, timings, finish reason, the configured provider, the
+model it ran through and the agent name, plus the session title and working
+directory. For the tokens view the recorder also stores metadata only: prompt
+and notice sizes in characters, tool names and output sizes, skill activation
+ids and sizes. **Prompts, responses, tool outputs, skill content and file paths
+are not stored**, and the plugin sends nothing to a third party. The Go view
+reads the usage limits the host already fetched from the OpenCode Console; the
+plugin never sees the API key.
+
+Standing context is measured client-side through OpenCode's experimental
+context-usage endpoint without `includeText`; the skill catalog is reduced to
+id, name, description length/signature and autoinvoke before it leaves memory.
+Only normalised token counts per row, counts, a non-cryptographic composition
+fingerprint, the agent name and the project directory are sent to the server
+and stored as snapshots when the composition changes. Those snapshots follow
+the same retention and wipe actions as the rest of the database.
+
+The **host backfill** (`i` in the `db` view, or the button in the Desktop) is an
+explicit maintenance action. It opens OpenCode's own SQLite database read-only
+and imports only derived metadata into the plugin database: the agent of known
+steps, prompt/notice sizes and tool names/output sizes. It never copies prompt,
+response or tool content, nor skill content or file paths.
 
 The TUI and the Desktop GUI never open the file. They call the usage RPC; the
 server's worker holds a read-only connection for the panel and the history, so a
@@ -34,14 +51,16 @@ and the RPC handler has no caller identity.
 
 - **Read-only by default for queries.** `panel`, `turns`, `sessionTotals`, `filters`
   and `dbInfo` run on the worker's read-only SQLite connection. The only writes
-  are `prune`, `wipe`, `vacuum` and `backfill`, gated by the maintenance policy
-  and an explicit confirmation.
+  are `recordStanding` (normalised counts/fingerprint only, refuses when
+  `capture` is off), `prune`, `wipe`, `vacuum`, `backfill` and `backfillHost`,
+  the last four gated by the maintenance policy and an explicit confirmation.
 - **No free-form access.** There is no SQL, path, import or export method.
   Inputs are validated by JSON Schema with closed objects, enums, length limits
   and numeric clamps; the service validates them again. SQL is parameterized.
 - **Minimal output.** The RPC returns usage metadata — session titles,
-  directories, models, providers, tokens, costs and the database shape — never
-  prompts or responses. Database paths are returned as a file name unless
+  directories, models, providers, agents, tokens, costs, standing counts, a
+  bounded list of agent/directory samples and the database shape — never prompts
+  or responses. Database paths are returned as a file name unless
   `OPENCODE_USAGE_INSIGHTS_EXPOSE_PATHS=1`.
 - **Availability.** The worker keeps panel queries off the server's event loop;
   the client queue is bounded while the worker is in use. Reads have a 10 s

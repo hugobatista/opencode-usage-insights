@@ -66,7 +66,7 @@ Both editors show the installed plugin version in their **About** entry. When th
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `true` | Master switch. Off hides the views and stops the recorder; settings stay available. |
-| `capture` | `true` | Record new turns and session events. Off keeps the existing history and views available. |
+| `capture` | `true` | Record new turns and session events, and new standing-context snapshots. Off keeps the existing history and views available and stops snapshot writes. |
 | `pricing` | `true` | Price steps the host reports as free, and show the `≈` estimates. Off hides them everywhere and disables the historical backfill without deleting data. |
 | `turnTotals` | `"latest"` | `latest` shows the prompt size the turn ended with; `sum` adds every step of the turn. |
 | `fields` | all on except `reasoning` | Which segments the telemetry line shows. The `session` field also controls the Desktop badge: on shows the session total, off shows the finished turn (and hides the badge while a turn runs). |
@@ -116,6 +116,13 @@ when the server part starts:
 | `OPENCODE_USAGE_INSIGHTS_DB` | per-OS state path | SQLite path override, resolved by the server. |
 | `OPENCODE_USAGE_INSIGHTS_MAINTENANCE` | `true` | `0`/`false` disables `prune`, `wipe`, `vacuum` and `backfill`. |
 | `OPENCODE_USAGE_INSIGHTS_EXPOSE_PATHS` | `false` | `1`/`true` returns the absolute database path in the `db` view. |
+
+The explicit host backfill reads OpenCode's own database at `OPENCODE_DB` when
+set (relative paths resolve inside OpenCode's data directory), otherwise the
+per-OS data directory (`$XDG_DATA_HOME/opencode` or `~/.local/share/opencode`
+on Linux, `~/Library/Application Support/opencode` on macOS,
+`%LOCALAPPDATA%\opencode` on Windows). It copies only agent names, prompt
+sizes, tool names and tool-output sizes into the plugin database.
 
 The settings editors show the active policy read-only. Set maintenance off on a
 server reachable from other machines unless you need the destructive buttons

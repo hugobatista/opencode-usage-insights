@@ -138,6 +138,7 @@ describe("parseArgs", () => {
     expect(parseArgs("models bogus 30d")).toEqual({ view: "models", range: "30d" })
     expect(parseArgs("overview latency")).toEqual({ view: "latency" })
     expect(parseArgs("all")).toEqual({ range: "all" })
+    expect(parseArgs("providers 7d")).toEqual({ view: "models", range: "7d", dimension: "provider" })
   })
 
   test("exposes the view and range catalogue", () => {
@@ -762,8 +763,8 @@ describe("sessionSummaryLines", () => {
 
 describe("panel chrome", () => {
   test("the view bar brackets the active view and numbers every view", () => {
-    const bar = viewBar("providers")
-    expect(bar.text).toContain("[3 providers]")
+    const bar = viewBar("tokens")
+    expect(bar.text).toContain("[3 tokens]")
     expect(bar.text).toContain("1 overview")
     expect(bar.text).toContain("8 turns")
     expect(bar.text).toContain("9 db")
@@ -1055,6 +1056,18 @@ describe("panel chrome", () => {
     expect(nextIn(RANGE_KEYS, "all", 1)).toBe("session")
     expect(nextIn(RANGE_KEYS, "session", -1)).toBe("all")
     expect(nextIn(PANEL_VIEWS, "not-a-view" as never, 1)).toBe("overview")
+  })
+
+  test("sanitizeSettings migrates the old providers view to the provider dimension", () => {
+    const migrated = sanitizeSettings({ view: "providers" } as never)
+    expect(migrated.view).toBe("models")
+    expect(migrated.dimension).toBe("provider")
+    expect(sanitizeSettings({ view: "models", dimension: "agent", hidden: true })).toMatchObject({
+      view: "models",
+      dimension: "agent",
+      hidden: true,
+    })
+    expect(sanitizeSettings({ dimension: "nope" } as never).dimension).toBe("model")
   })
 
   test("sanitizeSettings keeps what it understands and defaults the rest", () => {

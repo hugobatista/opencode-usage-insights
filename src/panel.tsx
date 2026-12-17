@@ -1,8 +1,9 @@
 /** @jsxImportSource @opentui/solid */
 import { TextAttributes, type RGBA } from "@opentui/core"
 import type { Context, PanelInput } from "@opencode/plugin/tui/context"
-import { For, Show, createEffect, createMemo, createRenderEffect, createSignal } from "solid-js"
+import { For, Show, createEffect, createMemo, createRenderEffect, createSignal, onCleanup } from "solid-js"
 import {
+  DIMENSIONS,
   GRANULARITIES,
   RANGE_KEYS,
   defaultSort,
@@ -25,6 +26,8 @@ import { clampPanelWidth } from "./limits"
 import { QUOTA_VIEW, type QuotaResource } from "./quota"
 import { usageApi } from "./rpc-client"
 import type { FiltersOutput, PanelInput as UsagePanelInput } from "./rpc"
+import { createStandingClient } from "./standing-client"
+import { standingLines, type StandingMeasurement, type StandingSample } from "./standing"
 import type { DbInfo } from "./stats/maintenance"
 import { TuiPanelLine } from "./tui-line"
 
@@ -74,8 +77,25 @@ export function Panel(props: {
   const [database, setDatabase] = createSignal<DbInfo | undefined>(undefined)
   const [loading, setLoading] = createSignal(false)
   const [error, setError] = createSignal<string | undefined>(undefined)
+  const [standing, setStanding] = createSignal<{
+    measurements: StandingMeasurement[]
+    loading: boolean
+    unavailable: boolean
+    error?: string | undefined
+  }>({ measurements: [], loading: false, unavailable: false })
+  const [standingSteps, setStandingSteps] = createSignal(0)
+  const [standingEconomics, setStandingEconomics] = createSignal<{ promptTokens: number; cost: number } | undefined>(undefined)
+  const [standingStart, setStandingStart] = createSignal<readonly { agent: string; median: number; samples: number }[]>(
+    [],
+  )
+  const [standingRefresh, setStandingRefresh] = createSignal(0)
   let generation = 0
+  let standingGeneration = 0
+  let standingAbort: AbortController | undefined
+  let lastStandingKey = ""
+  let lastStandingScope = ""
   let scroller: Scroller | undefined
+  onCleanup(() => standingAbort?.abort())
 
   // The RPC schema rejects a width over the server's formatting budget. A
   // full-screen panel on a very wide terminal can exceed it, so clamp on the
@@ -86,6 +106,47 @@ export function Panel(props: {
   const settings = (): PanelSettings => sanitizeSettings(props.settings, props.views)
 
   const api = () => usageApi(props.ctx.client, props.ctx.location)
+  const standingClient = createStandingClient(props.ctx.client, (input, signal) => api().recordStanding(input, signal))
+
+  function runStanding(samples: readonly StandingSample[], clear: boolean): void {
+    const current = ++standingGeneration
+    standingAbort?.abort()
+    const controller = new AbortController()
+    standingAbort = controller
+    setStanding((previous) => ({
+      measurements: clear ? [] : previous.measurements,
+      loading: true,
+      unavailable: false,
+      error: undefined,
+    }))
+    void standingClient.measure(samples, controller.signal).then((result) => {
+      if (current !== standingGeneration) return
+      setStanding({
+        measurements: result.measurements,
+        loading: false,
+        unavailable: result.unavailable,
+        error: result.error,
+      })
+      if (result.measurements.length === 0) return
+      void standingClient
+        .record(result.measurements, controller.signal)
+        .then((changed) => {
+          if (changed && current === standingGeneration) setTick((value) => value + 1)
+        })
+        .catch(() => {})
+    })
+  }
+
+  function maybeMeasureStanding(samples: readonly StandingSample[] | undefined, input: UsagePanelInput): void {
+    if (input.settings.view !== "tokens" || input.detail !== undefined || samples === undefined) return
+    const scope = `${JSON.stringify(samples)}|${input.settings.range}|${input.sessionID}`
+    const key = `${scope}|${standingRefresh()}`
+    if (key === lastStandingKey) return
+    const clear = scope !== lastStandingScope
+    lastStandingScope = scope
+    lastStandingKey = key
+    runStanding(samples, clear)
+  }
 
   function errorMessage(cause: unknown): string {
     if (cause instanceof Error) return cause.message
@@ -131,7 +192,11 @@ export function Panel(props: {
         if (current !== generation) return
         setLines(result.lines)
         setDatabase(result.database)
+        setStandingSteps(result.standingSteps ?? 0)
+        setStandingEconomics(result.standingEconomics)
+        setStandingStart(result.standingStart ?? [])
         setError(undefined)
+        maybeMeasureStanding(result.standing, input)
       })
       .catch((cause: unknown) => {
         if (current !== generation) return
@@ -158,13 +223,32 @@ export function Panel(props: {
       return [{ text: `usage service unavailable: ${error()}`, tone: "warning" }]
     }
     const visible = (line: PanelLine): boolean =>
-      props.maintenance !== false || (line.row?.kind !== "prune" && line.row?.kind !== "wipe")
-    return lines().filter(visible)
+      props.maintenance !== false ||
+      (line.row?.kind !== "prune" && line.row?.kind !== "wipe" && line.row?.kind !== "backfillHost")
+    const shown = lines().filter(visible)
+    if (!shown.some((line) => line.slot === "standing")) return shown
+    const currentStanding = standing()
+    const replacement = standingLines(
+      {
+        measurements: currentStanding.measurements,
+        totalSteps: standingSteps(),
+        loading: currentStanding.loading,
+        unavailable: currentStanding.unavailable,
+        error: currentStanding.error,
+        economics: standingEconomics(),
+        startCost: standingStart(),
+      },
+      width(),
+      { hidden: settings().hidden },
+    )
+    return shown.flatMap((line) => (line.slot === "standing" ? replacement : [line]))
   })
 
   const header = createMemo<PanelLine[]>(() => {
     const current = settings()
-    const filters = filterSummary(current)
+    const rawFilters = filterSummary(current)
+    const filters =
+      current.view === "tokens" ? (rawFilters === undefined ? undefined : "filters not applied in this view") : rawFilters
     const where = detail() !== undefined ? " · backspace returns" : current.view === QUOTA_VIEW ? "" : filters === undefined ? "" : ` · ${filters}`
     return [
       {
@@ -227,6 +311,10 @@ export function Panel(props: {
       void wipe()
       return
     }
+    if (entry.row.kind === "backfillHost") {
+      void backfillHost()
+      return
+    }
     setDetail(entry.row)
     setAnchor(undefined)
   }
@@ -266,7 +354,7 @@ export function Panel(props: {
     try {
       const result = await api().prune({ days, confirm: true })
       props.ctx.ui.toast.show({
-        message: `pruned ${result.steps} steps · ${result.prompts} prompts · ${result.compactions} compactions · ${result.usage} other usage`,
+        message: `pruned ${result.steps} steps · ${result.prompts} prompts · ${result.compactions} compactions · ${result.usage} other usage · ${result.contextItems} context items · ${result.standingSnapshots} standing snapshots`,
         variant: "success",
       })
     } catch (cause) {
@@ -301,7 +389,7 @@ export function Panel(props: {
     try {
       const result = await api().wipe({ confirm: true })
       props.ctx.ui.toast.show({
-        message: `wiped ${result.steps} steps · ${result.prompts} prompts · ${result.compactions} compactions · ${result.usage} other usage · ${result.sessions} sessions`,
+        message: `wiped ${result.steps} steps · ${result.prompts} prompts · ${result.compactions} compactions · ${result.usage} other usage · ${result.contextItems} context items · ${result.standingSnapshots} standing snapshots · ${result.sessions} sessions`,
         variant: "success",
       })
     } catch (cause) {
@@ -351,6 +439,35 @@ export function Panel(props: {
     setTick((value) => value + 1)
     // A backfill can have committed some batches before failing; re-read even
     // when the final result is unknown.
+    props.deps.bump?.()
+  }
+
+  /** Import derived metadata and sizes from OpenCode's own database. */
+  async function backfillHost(): Promise<void> {
+    if (props.maintenance === false) {
+      props.ctx.ui.toast.show({ message: "database maintenance is disabled", variant: "warning" })
+      return
+    }
+    if (sessionRunning()) {
+      props.ctx.ui.toast.show({ message: "the session is running: backfill again when it is idle", variant: "warning" })
+      return
+    }
+    const confirmed = await props.ctx.ui.dialog.confirm({
+      title: "Backfill from the OpenCode database",
+      message: "Import the agent of known steps, prompt/notice sizes and tool-output sizes from OpenCode's database into this one. Only names, sizes and counts are copied; no prompts, responses or file paths are stored.",
+      label: { confirm: "Backfill", cancel: "Cancel" },
+    })
+    if (confirmed !== true) return
+    try {
+      const result = await api().backfillHost({ confirm: true })
+      props.ctx.ui.toast.show({
+        message: `host backfill: ${result.agentSteps} step agents · ${result.prompts} prompts · ${result.contextItems} context items`,
+        variant: "success",
+      })
+    } catch (cause) {
+      props.ctx.ui.toast.show({ message: errorMessage(cause), variant: "warning" })
+    }
+    setTick((value) => value + 1)
     props.deps.bump?.()
   }
 
@@ -458,6 +575,14 @@ export function Panel(props: {
         command("usage-insights.sort.reverse", "Reverse sort", "shift+s", () => props.update((draft) => {
           draft.sortDesc = !sanitizeSettings(draft).sortDesc
         })),
+        command("usage-insights.dimension", "Next breakdown dimension", "d", () => props.update((draft) => {
+          const state = sanitizeSettings(draft)
+          draft.view = "models"
+          draft.dimension = nextIn(DIMENSIONS, state.dimension, 1)
+        })),
+        command("usage-insights.hidden", "Hide names and paths", "h", () => props.update((draft) => {
+          draft.hidden = !sanitizeSettings(draft).hidden
+        })),
         command("usage-insights.bucket", "Next period bucket", "b", () => props.update((draft) => {
           draft.granularity = nextIn(GRANULARITIES, sanitizeSettings(draft).granularity, 1)
           draft.view = "periods"
@@ -481,10 +606,14 @@ export function Panel(props: {
         }),
         command("usage-insights.refresh", "Refresh", "r", () => {
           setTick((value) => value + 1)
+          setStandingRefresh((value) => value + 1)
           if (view() === QUOTA_VIEW) props.quota.refresh()
         }),
         command("usage-insights.backfill", "Backfill list-price estimates", "e", () => {
           if (view() === "db") void backfillEstimates()
+        }),
+        command("usage-insights.backfillHost", "Backfill metadata from OpenCode database", "i", () => {
+          if (view() === "db") void backfillHost()
         }),
         command("usage-insights.vacuum", "Compact the database", "v", () => void compact()),
         command("usage-insights.help", "Help", "?", () => setHelp((open) => !open)),

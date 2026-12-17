@@ -9,13 +9,19 @@ export { SCHEMA_VERSION, TABLES, hasTable, type TableName } from "./schema"
 export { openStatsDb, openStatsDbReadOnly, openStatsDbWrite } from "./open"
 export {
   recordCompaction,
+  recordContextItem,
   recordPrompt,
+  recordStandingSnapshot,
   recordStep,
   recordUsage,
   upsertSession,
   type CompactionRecord,
+  type ContextItemRecord,
   type PromptRecord,
   type SessionRecord,
+  type StandingRows,
+  type StandingSnapshotRecord,
+  type StandingSnapshotResult,
   type StepRecord,
   type UsageRecord,
 } from "./records"

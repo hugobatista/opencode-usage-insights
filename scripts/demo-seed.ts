@@ -11,7 +11,14 @@ import { join } from "node:path"
 import type { Database } from "bun:sqlite"
 import type { Totals } from "../src/core"
 import type { RuntimeMessage, RuntimeModelRef, RuntimeTokenUsage } from "../src/line"
-import { openStatsDb, recordPrompt, recordStep, upsertSession } from "../src/stats/db"
+import {
+  openStatsDb,
+  recordContextItem,
+  recordPrompt,
+  recordStandingSnapshot,
+  recordStep,
+  upsertSession,
+} from "../src/stats/db"
 
 /** Monday 12 October 2026, 08:00 UTC — the clock the demo data is built on. */
 const BASE = Date.UTC(2026, 9, 12, 8, 0, 0)
@@ -40,20 +47,29 @@ export function openDemoDatabase(): DemoDatabase {
   upsertSession(db, { sessionID: "ses_docs", directory: "/code/opencode-usage-insights", title: "Docs pass", startedAt: at(70) })
 
   const steps = [
-    { sessionID: "ses_recorder", messageID: "msg_r1", promptID: "prt_r1", providerID: "opencode", modelID: "deepseek-v4.1-flash-free", input: 84_200, cacheRead: 1_530_000, cacheWrite: 12_000, output: 3_700, cost: 0.21, started: at(0, 1), firstToken: at(0, 1) + 400, streamed: at(0, 1) + 1_400, completed: at(0, 1) + 52_000, finish: "tool-calls" },
-    { sessionID: "ses_recorder", messageID: "msg_r2", promptID: "prt_r2", providerID: "opencode", modelID: "deepseek-v4.1-flash-free", input: 9_400, cacheRead: 1_614_000, cacheWrite: 900, output: 1_250, cost: 0.06, started: at(0, 24), firstToken: at(0, 24) + 300, streamed: at(0, 24) + 900, completed: at(0, 24) + 20_000, samePrompt: true },
-    { sessionID: "ses_recorder", messageID: "msg_r3", promptID: "prt_r3", providerID: "anthropic", modelID: "claude-opus-4.6", input: 12_800, cacheRead: 96_000, cacheWrite: 11_000, output: 2_400, reasoning: 900, cost: 1.42, started: at(0, 41), firstToken: at(0, 41) + 600, streamed: at(0, 41) + 2_800, completed: at(0, 41) + 74_000 },
-    { sessionID: "ses_cache", messageID: "msg_c1", promptID: "prt_c1", providerID: "opencode", modelID: "glm-5.3-flash", input: 41_000, cacheRead: 620_000, cacheWrite: 8_000, output: 5_100, cost: 0.32, started: at(30, 2), firstToken: at(30, 2) + 350, streamed: at(30, 2) + 1_100, completed: at(30, 2) + 61_000 },
-    { sessionID: "ses_cache", messageID: "msg_c2", promptID: "prt_c2", providerID: "opencode", modelID: "glm-5.3-flash", input: 63_700, cacheRead: 12_400, cacheWrite: 9_000, output: 4_800, cost: 0.44, started: at(54, 0), firstToken: at(54, 0) + 500, streamed: at(54, 0) + 1_600, completed: at(54, 0) + 58_000 },
-    { sessionID: "ses_docs", messageID: "msg_d1", promptID: "prt_d1", providerID: "opencode", modelID: "deepseek-v4.1-flash-free", input: 22_500, cacheRead: 310_000, cacheWrite: 4_000, output: 6_300, cost: 0.18, started: at(70, 0), firstToken: at(70, 0) + 400, streamed: at(70, 0) + 1_200, completed: at(70, 0) + 88_000 },
-    { sessionID: "ses_docs", messageID: "msg_d2", promptID: "prt_d2", providerID: "opencode-go", modelID: "deepseek-v4.1-flash", input: 7_900, cacheRead: 402_000, cacheWrite: 700, output: 2_100, cost: 0.07, started: at(70, 20), firstToken: at(70, 20) + 250, streamed: at(70, 20) + 800, completed: at(70, 20) + 31_000 },
+    { sessionID: "ses_recorder", messageID: "msg_r1", promptID: "prt_r1", agent: "build", providerID: "opencode", modelID: "deepseek-v4.1-flash-free", input: 84_200, cacheRead: 1_530_000, cacheWrite: 12_000, output: 3_700, cost: 0.21, started: at(0, 1), firstToken: at(0, 1) + 400, streamed: at(0, 1) + 1_400, completed: at(0, 1) + 52_000, finish: "tool-calls", promptSize: 184 },
+    { sessionID: "ses_recorder", messageID: "msg_r2", promptID: "prt_r2", agent: "build", providerID: "opencode", modelID: "deepseek-v4.1-flash-free", input: 9_400, cacheRead: 1_614_000, cacheWrite: 900, output: 1_250, cost: 0.06, started: at(0, 24), firstToken: at(0, 24) + 300, streamed: at(0, 24) + 900, completed: at(0, 24) + 20_000, samePrompt: true, promptSize: 142 },
+    { sessionID: "ses_recorder", messageID: "msg_r3", promptID: "prt_r3", agent: "plan", providerID: "anthropic", modelID: "claude-opus-4.6", input: 12_800, cacheRead: 96_000, cacheWrite: 11_000, output: 2_400, reasoning: 900, cost: 1.42, started: at(0, 41), firstToken: at(0, 41) + 600, streamed: at(0, 41) + 2_800, completed: at(0, 41) + 74_000, promptSize: 226 },
+    { sessionID: "ses_cache", messageID: "msg_c1", promptID: "prt_c1", agent: "build", providerID: "opencode", modelID: "glm-5.3-flash", input: 41_000, cacheRead: 620_000, cacheWrite: 8_000, output: 5_100, cost: 0.32, started: at(30, 2), firstToken: at(30, 2) + 350, streamed: at(30, 2) + 1_100, completed: at(30, 2) + 61_000, promptSize: 168 },
+    { sessionID: "ses_cache", messageID: "msg_c2", promptID: "prt_c2", agent: "build", providerID: "opencode", modelID: "glm-5.3-flash", input: 63_700, cacheRead: 12_400, cacheWrite: 9_000, output: 4_800, cost: 0.44, started: at(54, 0), firstToken: at(54, 0) + 500, streamed: at(54, 0) + 1_600, completed: at(54, 0) + 58_000, promptSize: 151 },
+    { sessionID: "ses_docs", messageID: "msg_d1", promptID: "prt_d1", agent: "build", providerID: "opencode", modelID: "deepseek-v4.1-flash-free", input: 22_500, cacheRead: 310_000, cacheWrite: 4_000, output: 6_300, cost: 0.18, started: at(70, 0), firstToken: at(70, 0) + 400, streamed: at(70, 0) + 1_200, completed: at(70, 0) + 88_000, promptSize: 133 },
+    { sessionID: "ses_docs", messageID: "msg_d2", promptID: "prt_d2", agent: "plan", providerID: "opencode-go", modelID: "deepseek-v4.1-flash", input: 7_900, cacheRead: 402_000, cacheWrite: 700, output: 2_100, cost: 0.07, started: at(70, 20), firstToken: at(70, 20) + 250, streamed: at(70, 20) + 800, completed: at(70, 20) + 31_000, promptSize: 119 },
   ]
 
   for (const step of steps) {
-    if (step.samePrompt !== true) recordPrompt(db, { sessionID: step.sessionID, messageID: step.promptID, createdAt: step.started - 20_000 })
+    if (step.samePrompt !== true) {
+      recordPrompt(db, {
+        sessionID: step.sessionID,
+        messageID: step.promptID,
+        createdAt: step.started - 20_000,
+        sizeChars: step.promptSize,
+        kind: "prompt",
+      })
+    }
     recordStep(db, {
       messageID: step.messageID,
       sessionID: step.sessionID,
+      agent: step.agent,
       providerID: step.providerID,
       modelID: step.modelID,
       input: step.input,
@@ -70,6 +86,57 @@ export function openDemoDatabase(): DemoDatabase {
       recordedAt: step.completed,
     })
   }
+
+  // Tool output sizes between steps give the tokens view a source breakdown.
+  const tools: Array<[string, string, string, number]> = [
+    ["ses_recorder", "tool_r1", "read", at(0, 10)],
+    ["ses_recorder", "tool_r2", "edit", at(0, 15)],
+    ["ses_recorder", "tool_r3", "shell", at(0, 30)],
+    ["ses_cache", "tool_c1", "shell", at(30, 30)],
+    ["ses_docs", "tool_d1", "read", at(70, 10)],
+  ]
+  for (const [sessionID, id, name, time] of tools) {
+    recordContextItem(db, {
+      id: `demo:${id}`,
+      sessionID,
+      at: time,
+      kind: "tool",
+      name,
+      sizeChars: name === "shell" ? 9_600 : name === "edit" ? 6_200 : 4_800,
+    })
+  }
+
+  const rows = { agentPrompt: 1_240, instructions: 2_460, tools: 9_800, skills: 1_180, codemode: 5_200, other: 380 }
+  recordStandingSnapshot(db, {
+    agent: "build",
+    directory: "/code/opencode-usage-insights",
+    fingerprint: "demo-1",
+    promptSource: "live",
+    rows,
+    toolsCount: 12,
+    skillsCount: 4,
+    at: at(0),
+  })
+  recordStandingSnapshot(db, {
+    agent: "build",
+    directory: "/code/opencode-usage-insights",
+    fingerprint: "demo-2",
+    promptSource: "live",
+    rows: { ...rows, tools: 14_200 },
+    toolsCount: 14,
+    skillsCount: 4,
+    at: at(48),
+  })
+  recordStandingSnapshot(db, {
+    agent: "plan",
+    directory: "/code/opencode-usage-insights",
+    fingerprint: "demo-plan",
+    promptSource: "live",
+    rows: { ...rows, agentPrompt: 2_100, tools: 8_600 },
+    toolsCount: 11,
+    skillsCount: 4,
+    at: at(5),
+  })
 
   return { db, root, path, now: at(90) }
 }

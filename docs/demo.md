@@ -6,7 +6,8 @@ screenshots from the same database, through the same components the TUI
 renders. The annotated images are produced by `bun run docs:annotate` (needs
 Pillow). The sidebar and Turns captures use a demo OpenCode Go subscription so
 the forecast and renewal are visible. The Desktop images are illustrative
-mockups of the same demo dataset; see [desktop.md](desktop.md).
+mockups of the same demo dataset (including the tokens view in
+`desktop-tokens.png`); see [desktop.md](desktop.md).
 
 ## The line
 
@@ -22,7 +23,9 @@ mockups of the same demo dataset; see [desktop.md](desktop.md).
 
 ![The /usage-insights latency view: wall, stream, TTFT, TPS and request TPS](images/panel-latency.png)
 
-![The /usage-insights providers view](images/panel-providers.png)
+![The /usage-insights models view with the provider breakdown](images/panel-models-provider.png)
+
+![The /usage-insights tokens view: context sources, standing context, start cost and advice](images/panel-tokens.png)
 
 ![The /usage-insights cache view](images/panel-cache.png)
 
@@ -37,11 +40,14 @@ annotated.
 
 ![Annotated Turns insights in OpenCode Desktop](images/desktop-turns-go-annotated.png)
 
+![Usage insights in OpenCode Desktop: the tokens view](images/desktop-tokens.png)
+
 ![Settings · Usage insights in OpenCode Desktop](images/desktop-settings.png)
 
 ## Full output
 
 ```text
+
 turn · prompt cache survived (the provider and model that ran the turn)
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 09:29:00 · Δ 24m00s · opencode/deepseek-v4.1-flash-free · in 9.4k (1.62M), cached 1.61M, out 1.25k, cost $0.0600 · sess in 107.1k (3M), cached 2.89M, out 7k, cost $0.2700
@@ -122,12 +128,34 @@ deepseek-v4.1-flash                       1     410.6k       402k   97.9%      2
 claude-opus-4.6                           1     119.8k        96k   80.1%      3.3k     $1.42
                                      p50 hit 80.1% · 1 switch (1 provider)
 
-/usage-insights providers
+/usage-insights tokens
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-provider              models  steps  share  prompt  cached    hit  tps p50 ttft p50    wall     cost
-opencode                   2      5    71%   4.34M   4.09M  94.1% 4363.6/s    400ms   58.0s    $1.21
-anthropic                  1      1    14%  119.8k     96k  80.1% 1500.0/s    600ms   1m14s    $1.42
-opencode-go                1      1    14%  410.6k    402k  97.9% 3818.2/s    250ms   31.0s  $0.0700
+tokens
+4.9M tokens · 7 steps · 3 conversations · 0 sub-agents · cache 94%
+last 5h 0 tokens · 0/hour
+context mean 695.9k · max 1.63M · 5 steps over 300k
+
+what entered the context
+growth between steps, shared by item size and carried to later re-reads (≈ estimate)
+source                            count    entered    re-read  share
+prompt                                1     ≈1.64k         ≈0      –
+read                                  1     ≈66.2k         ≈0      –
+
+standing context is measured live by the TUI and Desktop client
+
+standing history
+build · opencode-usage-insights
+  since 12 Oct: total 20.3k → 24.7k (+4.4k) · tools +4.4k
+
+cost to start a session
+agent                            median tokens new sessions
+build                                     669k            3
+
+what to do
+1. build: 669k tokens to start a session
+   Review the tools and the instructions that agent inherits
+2. context reaches 1.63M tokens
+   Compact earlier: the mean context is about 5 times 150k · setting compaction.buffer
 
 /usage-insights cache
 ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -148,12 +176,12 @@ gap           pairs    kept   drops     lost
 
 observed cache TTL bounds
 model                                        hits up to drops from samples
-opencode/deepseek-v4.1-flash-free                   22m          –       1
-opencode/glm-5.3-flash                                –      23.9h       1
+opencode/deepseek-v4.1-flash-free                   23m          –       1
+opencode/glm-5.3-flash                                –      24.0h       1
 
 recent losses
 when     provider/model                            tokens idle
-15:00:00 opencode/glm-5.3-flash                   −607.6k 23.9h idle · expired
+15:00:00 opencode/glm-5.3-flash                   −607.6k 24.0h idle · expired
 
 /usage-insights periods
 ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -198,27 +226,35 @@ Fix the cache regression                              2     754.1k    632.4k    
 Refactor the recorder                                 3      3.37M     3.24M    96%   8.25k    $1.69
   /code/opencode-usage-insights · 2 models
 
+largest conversations
+title                                folder                sess agents        tokens  share     cost
+Refactor the recorder                opencode-usage-insi…     1 build, plan    3.38M    69%    $1.69
+Fix the cache regression             opencode-usage-insi…     1 build           764k    16%  $0.7600
+Docs pass                            opencode-usage-insi…     1 build, plan   755.5k    15%  $0.2500
+
 /usage-insights turns
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-6 turns · newest first
+6 turns · newest first · 1 turn with a cache loss
 Docs pass  07:20:31 opencode-go/deepseek-v4.1-flash · in 8.6k (410.6k), cached 402k · cost $0.0700
 Docs pass  07:01:28 opencode/deepseek-v4.1-flash-free · in 26.5k (336.5k) · cost $0.1800
-Fix the cache reg…  15:00:58 opencode/glm-5.3-flash · in 72.7k (85.1k), cached 12.4k · cost $0.4400
+Fix the cache reg…  15:00:58 opencode/glm-5.3-flash · ⚠ cache expired (−607.6k) · cost $0.4400
 Fix the cache reg…  15:03:01 opencode/glm-5.3-flash · in 49k (669k), cached 620k · cost $0.3200
 Refactor the reco…  09:42:14 anthropic/claude-opus-4.6 · in 23.8k (119.8k), cached 96k · cost $1.42
 Refactor the reco…  09:24:20 opencode/deepseek-v4.1-flash-free · in 10.3k (1.62M) · cost $0.2700
 
 /usage-insights db
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-/tmp/usage-insights-demo-ccgvVs/usage.db
-0.0 MB + 0.5 MB wal · schema v14
+/tmp/usage-insights-demo-oZKZSV/usage.db
+0.0 MB + 0.7 MB wal · schema v15
 
 what it holds
-  sessions    3 rows
-  prompts     6 rows
-  compactions 0 rows
-  steps       7 rows
-  usage       0 rows
+  sessions           3 rows
+  prompts            6 rows
+  compactions        0 rows
+  steps              7 rows
+  usage              0 rows
+  context_items      5 rows
+  standing_snapshots 3 rows
   window      12/10/2026 → 15/10/2026
 
 clean up
@@ -230,6 +266,7 @@ keep           prunes older than
 365 days      0 steps 16/10/2025
 
   wipe everything · 7 steps · 3 sessions · cannot be undone
+  i host backfill · agent, prompt and tool sizes from OpenCode DB (no content)
 ```
 
 The `go` view is not part of this database demo: it is live OpenCode Go

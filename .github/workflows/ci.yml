@@ -149,3 +149,45 @@ jobs:
 
       - name: Bench the read paths
         run: bun run bench --budget
+
+  test-min:
+    name: test (minimum host 2.5.0)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      OPENCODE_VERSION: "2.5.0"
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Resolve host toolchain
+        id: host
+        run: bash scripts/host-bun.sh
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ steps.host.outputs.bun }}
+
+      - name: Record toolchain
+        env:
+          HOST_VERSION: ${{ steps.host.outputs.opencode }}
+        run: |
+          echo "OpenCode $HOST_VERSION / Bun $(bun --version)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install host SDK
+        env:
+          HOST_VERSION: ${{ steps.host.outputs.opencode }}
+        run: bash scripts/host-sdk.sh "$HOST_VERSION"
+
+      - name: Type check
+        run: bun run typecheck
+
+      - name: Run tests
+        run: bun test

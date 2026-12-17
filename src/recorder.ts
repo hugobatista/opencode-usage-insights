@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite"
-import { recordCompaction, recordPrompt, recordStep, recordUsage, upsertSession } from "./stats/db"
+import { recordCompaction, recordContextItem, recordPrompt, recordStep, recordUsage, upsertSession } from "./stats/db"
 import type { PriceFn } from "./pricing"
 
 /**
@@ -33,7 +33,14 @@ export type RecorderEventData = {
   /** Host usage source: `generate`, `compaction` or `title`. */
   source?: string | undefined
   inboxID?: string | undefined
-  item?: { type?: string | undefined } | undefined
+  item?: { type?: string | undefined; payload?: { text?: string | undefined } | undefined } | undefined
+  /** Tool-call ID and name on the tool events; skill ID on skill activation. */
+  id?: string | undefined
+  name?: string | undefined
+  text?: string | undefined
+  content?: unknown
+  /** Agent a step or a session runs as. */
+  agent?: string | undefined
   started?: number | undefined
   model?: SessionModelRef | undefined
   previous?: SessionModelRef | undefined
@@ -62,6 +69,34 @@ export type PendingStep = {
   firstToken: number | undefined
   streamed: number | undefined
   model: SessionModelRef | undefined
+  agent?: string | undefined
+}
+
+type PendingTool = {
+  sessionID: string
+  name: string
+  messageID: string | undefined
+}
+
+/** Classify a message that carries a `<background-result>` tag without keeping its text. */
+function backgroundKind(text: string): string | undefined {
+  if (!text.includes("<background-result")) return undefined
+  const match = /<background-result\s[^>]*?kind="([^"]*)"/.exec(text)?.[1]
+  if (match === undefined) return "tool:background"
+  return match === "subagent" ? "subagent" : `tool:${match}`
+}
+
+/** Characters of text carried by a tool result payload. */
+function contentSize(content: unknown): number {
+  if (!Array.isArray(content)) return 0
+  let total = 0
+  for (const block of content) {
+    if (block !== null && typeof block === "object") {
+      const entry = block as { type?: unknown; text?: unknown }
+      if (entry.type === "text" && typeof entry.text === "string") total += entry.text.length
+    }
+  }
+  return total
 }
 
 export type RecorderOptions = {
@@ -94,6 +129,10 @@ export function createRecorder(db: Database, options?: RecorderOptions): Recorde
   const pending = new Map<string, PendingStep>()
   /** Last model selected per session, used when a step starts unobserved. */
   const lastModel = new Map<string, SessionModelRef>()
+  /** Last agent selected per session, used when a step starts unobserved. */
+  const lastAgent = new Map<string, string>()
+  /** Tool calls in flight: tool-call ID to name, session and message. */
+  const pendingTools = new Map<string, PendingTool>()
   const now = options?.now ?? (() => Date.now())
 
   /**
@@ -166,8 +205,12 @@ export function createRecorder(db: Database, options?: RecorderOptions): Recorde
   /** Drop everything remembered about a session that is gone. */
   function forget(sessionID: string): void {
     lastModel.delete(sessionID)
+    lastAgent.delete(sessionID)
     for (const [messageID, step] of pending) {
       if (step.sessionID === sessionID) pending.delete(messageID)
+    }
+    for (const [toolKey, tool] of pendingTools) {
+      if (tool.sessionID === sessionID) pendingTools.delete(toolKey)
     }
   }
 
@@ -177,6 +220,7 @@ export function createRecorder(db: Database, options?: RecorderOptions): Recorde
     const info = pending.get(messageID)
     pending.delete(messageID)
     const model = info?.model ?? lastModel.get(sessionID)
+    const agent = info?.agent ?? lastAgent.get(sessionID)
     // The host's reported cost wins when it charged something. A reported zero
     // (Go's subscription) or a missing value gets the catalog estimate.
     const charged = data.cost
@@ -200,6 +244,7 @@ export function createRecorder(db: Database, options?: RecorderOptions): Recorde
         providerID: model?.providerID,
         modelID: model?.id,
         variant: model?.variant,
+        agent,
         input: data.tokens?.input,
         output: data.tokens?.output,
         reasoning: data.tokens?.reasoning,
@@ -238,6 +283,13 @@ export function createRecorder(db: Database, options?: RecorderOptions): Recorde
           }),
         )
         if (data.model !== undefined) remember(lastModel, sessionID, data.model, MAX_TRACKED_SESSIONS)
+        if (typeof data.agent === "string" && data.agent !== "") remember(lastAgent, sessionID, data.agent, MAX_TRACKED_SESSIONS)
+        return
+      }
+      case "session.agent.selected": {
+        if (sessionID !== undefined && typeof data.agent === "string" && data.agent !== "") {
+          remember(lastAgent, sessionID, data.agent, MAX_TRACKED_SESSIONS)
+        }
         return
       }
       case "session.deleted": {
@@ -262,7 +314,78 @@ export function createRecorder(db: Database, options?: RecorderOptions): Recorde
         // Narrowed into a local: a closure does not keep a property's narrowing.
         const inboxID = data.inboxID
         if (typeof inboxID !== "string") return
-        write(() => recordPrompt(db, { sessionID, messageID: inboxID, createdAt: at }))
+        const text = typeof data.item.payload?.text === "string" ? data.item.payload.text : ""
+        const background = backgroundKind(text)
+        const kind = background ?? (data.item.type === "synthetic" ? "notice" : "prompt")
+        write(() => recordPrompt(db, { sessionID, messageID: inboxID, createdAt: at, sizeChars: text.length, kind }))
+        return
+      }
+      case "session.synthetic": {
+        if (sessionID === undefined || typeof data.text !== "string") return
+        const text = data.text
+        const id = typeof event.id === "string" && event.id !== "" ? event.id : `synthetic:${sessionID}:${at}`
+        write(() =>
+          recordContextItem(db, {
+            id,
+            sessionID,
+            at,
+            kind: "notice",
+            name: "",
+            sizeChars: text.length,
+          }),
+        )
+        return
+      }
+      case "session.tool.input.started": {
+        if (sessionID === undefined || typeof data.id !== "string") return
+        const name = typeof data.name === "string" && data.name !== "" ? data.name : "?"
+        remember(
+          pendingTools,
+          `${sessionID}:${data.id}`,
+          { sessionID, name, messageID: typeof data.assistantMessageID === "string" ? data.assistantMessageID : undefined },
+          MAX_PENDING,
+        )
+        return
+      }
+      case "session.tool.success":
+      case "session.tool.failed": {
+        if (sessionID === undefined || typeof data.id !== "string") return
+        const key = `${sessionID}:${data.id}`
+        const tool = pendingTools.get(key)
+        pendingTools.delete(key)
+        const size = contentSize(data.content)
+        // Key by session + tool-call ID so the historical backfill from the
+        // host database lands on the same row instead of duplicating it.
+        const itemID = `tool:${sessionID}:${data.id}`
+        write(() =>
+          recordContextItem(db, {
+            id: itemID,
+            sessionID,
+            at,
+            kind: "tool",
+            name: tool?.name ?? "?",
+            sizeChars: size,
+            messageID: typeof data.assistantMessageID === "string" ? data.assistantMessageID : tool?.messageID,
+          }),
+        )
+        return
+      }
+      case "session.skill.activated": {
+        if (sessionID === undefined) return
+        const size = typeof data.text === "string" ? data.text.length : 0
+        const name = typeof data.id === "string" && data.id !== "" ? data.id : data.name
+        const id =
+          typeof event.id === "string" && event.id !== "" ? event.id : `skill:${sessionID}:${name ?? "?"}:${at}`
+        write(() =>
+          recordContextItem(db, {
+            id,
+            sessionID,
+            at,
+            kind: "skill",
+            name,
+            sizeChars: size,
+          }),
+        )
         return
       }
       case "session.model.selected": {
@@ -284,9 +407,11 @@ export function createRecorder(db: Database, options?: RecorderOptions): Recorde
             firstToken: undefined,
             streamed: undefined,
             model: data.model,
+            agent: typeof data.agent === "string" && data.agent !== "" ? data.agent : undefined,
           },
           MAX_PENDING,
         )
+        if (typeof data.agent === "string" && data.agent !== "") remember(lastAgent, sessionID, data.agent, MAX_TRACKED_SESSIONS)
         return
       }
       case "session.step.first-token": {

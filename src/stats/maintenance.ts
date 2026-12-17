@@ -86,6 +86,9 @@ export type PruneResult = {
   compactions: number
   /** Compaction/title usage records deleted with the steps they belong to. */
   usage: number
+  /** Context items and standing snapshots deleted with the period. */
+  contextItems: number
+  standingSnapshots: number
 }
 
 export type WipeResult = PruneResult & {
@@ -140,6 +143,10 @@ export function pruneOlderThan(db: Database, cutoff: number): PruneResult {
     prompts: deleteBatched(db, "prompts", "created_at IS NOT NULL AND created_at < ?", cutoff),
     compactions: deleteBatched(db, "compactions", "at IS NOT NULL AND at < ?", cutoff),
     usage: hasTable(db, "usage") ? deleteBatched(db, "usage", "at IS NOT NULL AND at < ?", cutoff) : 0,
+    contextItems: hasTable(db, "context_items") ? deleteBatched(db, "context_items", "at < ?", cutoff) : 0,
+    standingSnapshots: hasTable(db, "standing_snapshots")
+      ? deleteBatched(db, "standing_snapshots", "last_at < ?", cutoff)
+      : 0,
   }
 }
 
@@ -154,6 +161,8 @@ export function wipeAll(db: Database): WipeResult {
     prompts: deleteAllBatched(db, "prompts"),
     compactions: deleteAllBatched(db, "compactions"),
     usage: hasTable(db, "usage") ? deleteAllBatched(db, "usage") : 0,
+    contextItems: hasTable(db, "context_items") ? deleteAllBatched(db, "context_items") : 0,
+    standingSnapshots: hasTable(db, "standing_snapshots") ? deleteAllBatched(db, "standing_snapshots") : 0,
     sessions: hasTable(db, "sessions") ? deleteAllBatched(db, "sessions") : 0,
   }
 }

@@ -26,6 +26,18 @@ import {
   type SwitchRow,
 } from "./stats/aggregates"
 import {
+  agents,
+  billedTokens,
+  contextStats,
+  conversations,
+  last5hTokens,
+  recommend,
+  sourceAttribution,
+  standingHistory,
+  startCost,
+} from "./stats/insights"
+import {
+  cacheHitRatio,
   buildWhere,
   childSessionIDs,
   modelKey,
@@ -41,6 +53,18 @@ import {
 } from "./stats/queries"
 import type { DbInfo } from "./stats/maintenance"
 import {
+  agentsLines,
+  contextRowNote,
+  conversationLines,
+  recommendationsLines,
+  sourceLines,
+  standingDetailLines,
+  standingHistoryLines,
+  standingSlotLine,
+  startCostLines,
+  tokensSummaryLines,
+} from "./insights-lines"
+import {
   cacheLines,
   dbLines,
   formatCount,
@@ -55,6 +79,7 @@ import {
   truncate,
   turnsLines,
   type CacheModelRow,
+  type DimensionKey,
   type Granularity,
   type LineFormatOptions,
   type PanelLine,
@@ -94,6 +119,10 @@ export type PanelRequest = {
   busy?: boolean | undefined
   /** `false` hides list-price estimates in every view. */
   estimates?: boolean | undefined
+  /** What the models view breaks down by. */
+  dimension?: DimensionKey | undefined
+  /** The tokens view's local privacy switch. */
+  hidden?: boolean | undefined
   width: number
 }
 
@@ -103,12 +132,17 @@ export function detailLabel(row: PanelRow): string {
     case "model":
       return `model ${row.variant !== undefined ? `${row.value} ${row.variant}` : row.value}`
     case "session":
+    case "conversation":
     case "turn":
       return `session ${row.value}`
     case "period":
       return `period ${row.value}`
     case "provider":
       return `provider ${row.value}`
+    case "standing":
+      return `standing ${row.value}${row.variant === undefined || row.variant === "" ? "" : ` · ${row.variant.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? ""}`}`
+    case "backfillHost":
+      return "backfill from the OpenCode database (metadata and sizes only)"
     case "prune":
       return `prune older than ${row.value} days`
     case "wipe":
@@ -172,6 +206,23 @@ function build(request: PanelRequest): PanelLine[] {
       )
     }
     case "models": {
+      const dimension = request.dimension ?? "model"
+      if (dimension === "provider") {
+        return providerSummaryLines(
+          sortProviders(providerSummaryOf(stepRows(db, { range, filters })), request.sort, request.sortDesc, estimates),
+          width,
+          40,
+          estimates,
+        )
+      }
+      if (dimension === "agent") {
+        return agentsLines(
+          sortAgents(agents(db, range, filters), request.sort, request.sortDesc, estimates),
+          width,
+          40,
+          estimates,
+        )
+      }
       const rows = sortModels(models(db, range, filters), request.sort, request.sortDesc, estimates)
       // One read of the pairs serves the reuse table and the switch counts.
       const pairs = cachePairs(db, { range, filters })
@@ -187,13 +238,49 @@ function build(request: PanelRequest): PanelLine[] {
         estimates,
       )
     }
-    case "providers":
-      return providerSummaryLines(
-        sortProviders(providerSummaryOf(stepRows(db, { range, filters })), request.sort, request.sortDesc, estimates),
-        width,
-        40,
-        estimates,
-      )
+    case "tokens": {
+      // The tokens view ignores model/provider filters: standing context and
+      // snapshots are properties of an agent and its project, not of a model.
+      const tokensFilters: Filters | undefined =
+        scoped && request.sessionID !== "" ? { sessionID: request.sessionID } : undefined
+      const usage = overview(db, range, tokensFilters)
+      const convs = conversations(db, range, tokensFilters)
+      const context = contextStats(db, range, tokensFilters)
+      const sources = sourceAttribution(db, range, tokensFilters)
+      const start = startCost(db, range, tokensFilters)
+      const burn = last5hTokens(db, now, tokensFilters)
+      const totalTokens = billedTokens(usage)
+      const recommendations = recommend({
+        context,
+        sources,
+        startCost: start,
+        conversations: convs,
+        totalTokens,
+      })
+      const history = standingHistory(db, range)
+      const subagents = convs.reduce((sum, row) => sum + row.subagents, 0)
+      return [
+        ...tokensSummaryLines({
+          tokens: totalTokens,
+          steps: usage.steps,
+          conversations: convs.length,
+          subagents,
+          cacheHit: cacheHitRatio(usage),
+          burn,
+          width,
+        }),
+        contextRowNote(context, width),
+        { text: "", tone: "muted" },
+        ...sourceLines(sources, width),
+        { text: "", tone: "muted" },
+        standingSlotLine(),
+        ...standingHistoryLines(history, width, request.hidden === true),
+        { text: "", tone: "muted" },
+        ...startCostLines(start, width),
+        { text: "", tone: "muted" },
+        ...recommendationsLines(recommendations, width),
+      ]
+    }
     case "cache": {
       // One read of the pairs serves the losses, the TTL bounds and the
       // survival buckets: they are three views of the same comparison.
@@ -230,15 +317,25 @@ function build(request: PanelRequest): PanelLine[] {
     case "sessions": {
       const rows = sortSessions(sessions(db, { range, filters, limit: 200 }), request.sort, request.sortDesc, estimates)
       const child = rows.filter((row) => row.parentID !== undefined && rows.some((parent) => parent.sessionID === row.parentID))
-      return sessionsLines(rows, width, {
-        limit: 20,
-        estimates,
-        rollup: {
-          subagentSteps: child.reduce((sum, row) => sum + row.steps, 0),
-          subagentCost: child.reduce((sum, row) => sum + row.cost, 0),
-          subagentListCost: child.reduce((sum, row) => sum + row.listCost, 0),
-        },
-      })
+      const convs = conversations(db, range, filters)
+      const totalTokens = billedTokens(overview(db, range, filters))
+      return [
+        ...sessionsLines(rows, width, {
+          limit: 20,
+          estimates,
+          rollup: {
+            subagentSteps: child.reduce((sum, row) => sum + row.steps, 0),
+            subagentCost: child.reduce((sum, row) => sum + row.cost, 0),
+            subagentListCost: child.reduce((sum, row) => sum + row.listCost, 0),
+          },
+        }),
+        { text: "", tone: "muted" },
+        ...conversationLines(convs, width, {
+          hidden: request.hidden === true,
+          estimates,
+          totalTokens,
+        }),
+      ]
     }
     case "db":
       // The path and the file's size are the panel's, not the database's: a
@@ -338,7 +435,7 @@ function buildDetail(
       back,
     ]
   }
-  if (row.kind === "session" || row.kind === "turn") {
+  if (row.kind === "session" || row.kind === "conversation" || row.kind === "turn") {
     const rows = turns(db, { sessionID: row.value, limit: 80 })
     return [head, { text: "", tone: "muted" }, ...turnsLines(rows, width, { ...request.format, estimates }), { text: "", tone: "muted" }, back]
   }
@@ -365,6 +462,19 @@ function buildDetail(
       ...providerLines(providerBreakdownOf(steps), width, 40, estimates),
       { text: "", tone: "muted" },
       ...latencyLines(latencyOf(steps), width, latencyGroupsOf(steps, "model"), 14, estimates),
+      { text: "", tone: "muted" },
+      back,
+    ]
+  }
+  if (row.kind === "standing") {
+    const directory = row.variant ?? ""
+    const group = standingHistory(db).find((entry) => entry.agent === row.value && entry.directory === directory)
+    if (group === undefined) return [head, { text: "no standing snapshots recorded for this group", tone: "muted" }, back]
+    return [
+      { text: `standing ${row.value}${directory === "" ? "" : request.hidden === true ? " · [hidden]" : ` · ${directory.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? ""}`}`, tone: "accent" },
+      { text: "measured by OpenCode; snapshots keep only token counts and an opaque composition fingerprint", tone: "muted" },
+      { text: "", tone: "muted" },
+      ...standingDetailLines(group, width, request.hidden === true).slice(1),
       { text: "", tone: "muted" },
       back,
     ]
@@ -415,6 +525,21 @@ function sortModels(rows: ReturnType<typeof models>, sort: string, desc: boolean
     if (sort === "out") return model.totals.output + model.totals.reasoning
     if (sort === "cost") return estimates ? spend(model.totals) : model.totals.cost
     return model.totals.steps
+  }
+  return [...rows].sort((left, right) => sign * (pick(right) - pick(left)))
+}
+
+function sortAgents(rows: ReturnType<typeof agents>, sort: string, desc: boolean, estimates = true): ReturnType<typeof agents> {
+  const sign = desc ? 1 : -1
+  const pick = (row: (typeof rows)[number]): number => {
+    if (sort === "cached") return row.usage.cached
+    if (sort === "hit") {
+      const prompt = row.usage.input + row.usage.cached + row.usage.cacheWrite
+      return prompt > 0 ? row.usage.cached / prompt : -1
+    }
+    if (sort === "out") return row.usage.output + row.usage.reasoning
+    if (sort === "cost") return estimates ? spend(row.usage) : row.usage.cost
+    return row.usage.steps
   }
   return [...rows].sort((left, right) => sign * (pick(right) - pick(left)))
 }

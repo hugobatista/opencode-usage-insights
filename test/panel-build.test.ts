@@ -192,7 +192,7 @@ describe("buildPanel", () => {
 
   test("providers: one row per provider, with the models it served", () => {
     const db = seed()
-    const lines = buildPanel(request(db, { view: "providers" }))
+    const lines = buildPanel(request(db, { view: "models", dimension: "provider" }))
     expect(lines[0]!.text).toContain("provider")
     expect(lines[0]!.text).toContain("models")
     expect(text(lines)).toContain("opencode-go")
@@ -418,7 +418,7 @@ describe("filters and detail", () => {
 
   test("a provider filter narrows the provider rows", () => {
     const db = seed()
-    const lines = buildPanel(request(db, { view: "providers", filters: { provider: "anthropic" } }))
+    const lines = buildPanel(request(db, { view: "models", dimension: "provider", filters: { provider: "anthropic" } }))
     expect(text(lines)).toContain("anthropic")
     expect(text(lines)).not.toContain("opencode-go")
     db.close()
@@ -439,7 +439,7 @@ describe("filters and detail", () => {
 
   test("drilling into a provider shows its models and its latency", () => {
     const db = seed()
-    const lines = buildPanel(request(db, { view: "providers", detail: { kind: "provider", value: "opencode" } }))
+    const lines = buildPanel(request(db, { view: "models", dimension: "provider", detail: { kind: "provider", value: "opencode" } }))
     expect(lines[0]!.text).toBe("provider opencode")
     expect(text(lines)).toContain("model-a")
     expect(text(lines)).toContain("by group")
@@ -579,7 +579,7 @@ describe("the db view", () => {
 
 describe("view plumbing", () => {
   test("keeps the documented view order", () => {
-    expect([...PANEL_VIEWS]).toEqual(["overview", "models", "providers", "cache", "periods", "latency", "sessions", "turns", "db"])
+    expect([...PANEL_VIEWS]).toEqual(["overview", "models", "tokens", "cache", "periods", "latency", "sessions", "turns", "db"])
   })
 
   test("explains the client-only Go view instead of querying the database", () => {
@@ -673,7 +673,7 @@ describe("what a view pays for", () => {
   test("nothing asks SQLite for a window function", () => {
     const db = seed()
     const { handle, sql } = watched(db)
-    for (const view of ["overview", "models", "providers", "cache", "periods", "latency"] as PanelView[]) {
+    for (const view of ["overview", "models", "tokens", "cache", "periods", "latency"] as PanelView[]) {
       buildPanel(request(handle, { view }))
     }
     // Percentiles and pair comparisons are folded in JS over narrow rows: a
@@ -747,7 +747,7 @@ describe("the responsive panel", () => {
         }
       }
       const modelDetail = buildPanel(request(db, { view: "models", width, detail: { kind: "model", value: "model-a" } }))
-      const providerDetail = buildPanel(request(db, { view: "providers", width, detail: { kind: "provider", value: "opencode" } }))
+      const providerDetail = buildPanel(request(db, { view: "models", dimension: "provider", width, detail: { kind: "provider", value: "opencode" } }))
       for (const line of [...modelDetail, ...providerDetail]) {
         expect(line.text.length, `detail @ ${width}: ${line.text}`).toBeLessThanOrEqual(width)
       }

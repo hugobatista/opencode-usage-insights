@@ -463,10 +463,11 @@ export default Plugin.define({
      */
     function open(input?: string): boolean {
       const parsed = parseArgs(input, views())
-      if (parsed.view !== undefined || parsed.range !== undefined) {
+      if (parsed.view !== undefined || parsed.range !== undefined || parsed.dimension !== undefined) {
         patchPanelSettings((draft) => {
           if (parsed.view !== undefined) draft.view = parsed.view
           if (parsed.range !== undefined) draft.range = parsed.range
+          if (parsed.dimension !== undefined) draft.dimension = parsed.dimension
         })
       }
       const tokens = (input ?? "")

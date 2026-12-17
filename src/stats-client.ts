@@ -25,7 +25,18 @@ export class StatsError extends Error {
   }
 }
 
-export type StatsMethod = "panel" | "turns" | "sessionTotals" | "filters" | "dbInfo" | "prune" | "wipe" | "vacuum" | "backfill"
+export type StatsMethod =
+  | "panel"
+  | "turns"
+  | "sessionTotals"
+  | "filters"
+  | "dbInfo"
+  | "prune"
+  | "wipe"
+  | "vacuum"
+  | "backfill"
+  | "recordStanding"
+  | "backfillHost"
 
 type Pending = {
   resolve: (value: unknown) => void
@@ -54,7 +65,7 @@ const READ_TIMEOUT_MS = 10_000
 const MAINTENANCE_TIMEOUT_MS = 5 * 60_000
 const START_TIMEOUT_MS = 5_000
 
-const MAINTENANCE_METHODS = new Set<StatsMethod>(["prune", "wipe", "vacuum", "backfill"])
+const MAINTENANCE_METHODS = new Set<StatsMethod>(["prune", "wipe", "vacuum", "backfill", "backfillHost"])
 
 export type StatsClientOptions = {
   /** Absolute database path, resolved by the server plugin. */
@@ -173,6 +184,10 @@ export class StatsClient {
         return service.compact(input as never)
       case "backfill":
         return service.backfill(input as never, this.config.priceTable?.())
+      case "recordStanding":
+        return service.recordStanding(input as never)
+      case "backfillHost":
+        return service.backfillHost(input as never)
     }
   }
 

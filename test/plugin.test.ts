@@ -890,6 +890,116 @@ describe("rendering", () => {
   })
 })
 
+describe("the tokens view and its clients", () => {
+  const standingFixture = {
+    prompt: {
+      source: "live",
+      system: [
+        { label: "Agent prompt: build", source: "agent/build", tokens: 100 },
+        { label: "/code/AGENTS.md", source: "core/instructions", tokens: 200 },
+        { label: "skills", source: "core/skill-guidance", tokens: 50 },
+        { label: "base", source: "core/system", tokens: 400 },
+      ],
+      tools: [
+        { label: "shell", source: "tool", tokens: 300 },
+        { label: "read", source: "tool", tokens: 100 },
+      ],
+    },
+    window: { measured: 1_150, limit: 200_000, compactionTrigger: 160_000 },
+  }
+  const skillsFixture = {
+    data: [{ id: "frontend", name: "frontend", description: "Build web frontends", autoinvoke: true }],
+  }
+
+  function seedTokensSession(): void {
+    const db = openStatsDb(resolveDbPath())
+    upsertSession(db, { sessionID: "ses_tokens", title: "Tokens session", directory: "/code/app", startedAt: at(0) })
+    recordStep(db, {
+      messageID: "tok_1", sessionID: "ses_tokens", providerID: "opencode", modelID: "model-a", agent: "build",
+      input: 1_000, cacheRead: 500, output: 100, cost: 0.01, createdAt: at(1), completedAt: at(2), finish: "stop",
+    })
+    recordStep(db, {
+      messageID: "tok_2", sessionID: "ses_tokens", providerID: "opencode", modelID: "model-a", agent: "build",
+      input: 2_000, cacheRead: 500, output: 100, cost: 0.01, createdAt: at(3), completedAt: at(4), finish: "stop",
+    })
+    db.query("INSERT OR REPLACE INTO prompts (session_id, message_id, created_at, size_chars, kind) VALUES ('ses_tokens', 'tok_p', ?, 100, 'prompt')").run(at(2) + 500)
+    db.close()
+  }
+
+  test("measures standing live, records a snapshot and toggles privacy with h", async () => {
+    seedTokensSession()
+    const harness = init({
+      sessions: [session({ id: "ses_tokens" })],
+      standing: standingFixture,
+      skills: skillsFixture,
+    })
+    harness.command("usage-insights.stats")!.run("tokens")
+    const claim = harness.claim("session.panel")!
+    const input = { name: PANEL_NAME, sessionID: "ses_tokens", width: 120, presentation: "panel", focused: false }
+    const setup = await testRender(() => claim.render(input as never) as never, { width: 130, height: 60 })
+    try {
+      await setup.renderOnce()
+      await harness.settle()
+      await setup.renderOnce()
+      await harness.settle()
+      await setup.renderOnce()
+      const text = treeText(setup)
+      expect(text).toContain("what every request carries")
+      expect(text).toContain("Tools (2)")
+      expect(text).toContain("cost to start a session")
+      expect(text).toContain("AGENTS.md")
+      expect(
+        harness.standingCalls().some((call) => (call as { sessionID?: string }).sessionID === "ses_tokens"),
+      ).toBe(true)
+      expect(harness.standingCalls()).toContainEqual({ sessionID: "ses_tokens", topItems: 1 })
+      expect(harness.skillCalls()).toContainEqual({ location: { directory: "/code/app" } })
+      expect(harness.standingRecords().length).toBeGreaterThan(0)
+      const db = openStatsDb(resolveDbPath())
+      const snapshots = db
+        .query("SELECT COUNT(*) AS n FROM standing_snapshots WHERE agent = 'build' AND directory = '/code/app'")
+        .get() as { n: number }
+      expect(snapshots.n).toBe(1)
+      db.close()
+
+      harness.command("usage-insights.hidden")!.run()
+      await setup.renderOnce()
+      await harness.settle()
+      await setup.renderOnce()
+      const hidden = treeText(setup)
+      expect(hidden).toContain("•••")
+      expect(hidden).not.toContain("AGENTS.md")
+    } finally {
+      await setup.dispose()
+    }
+  })
+
+  test("cycles the models view through model, provider and agent dimensions", async () => {
+    seedTokensSession()
+    const harness = init({ sessions: [session({ id: "ses_tokens" })] })
+    harness.command("usage-insights.stats")!.run("models")
+    const claim = harness.claim("session.panel")!
+    const input = { name: PANEL_NAME, sessionID: "ses_tokens", width: 110, presentation: "panel", focused: false }
+    const setup = await testRender(() => claim.render(input as never) as never, { width: 120, height: 30 })
+    try {
+      await setup.renderOnce()
+      expect(treeText(setup)).toContain("model")
+      harness.command("usage-insights.dimension")!.run()
+      await setup.renderOnce()
+      await harness.settle()
+      await setup.renderOnce()
+      expect(treeText(setup)).toContain("provider")
+      harness.command("usage-insights.dimension")!.run()
+      await setup.renderOnce()
+      await harness.settle()
+      await setup.renderOnce()
+      expect(treeText(setup)).toContain("agent")
+      expect(treeText(setup)).toContain("build")
+    } finally {
+      await setup.dispose()
+    }
+  })
+})
+
 describe("the db view's maintenance", () => {
   /** One step old enough to be prunable, one step that is not. */
   function seedOldAndNew(): void {
@@ -931,6 +1041,8 @@ describe("the db view's maintenance", () => {
       expect(harness.dialogs[0]!.title).toBe("Prune older than 30 days")
       expect(harness.dialogs[0]!.message).toContain("would be deleted")
       expect(harness.toasts[0]?.message).toContain("pruned 1 steps")
+      expect(harness.toasts[0]?.message).toContain("context items")
+      expect(harness.toasts[0]?.message).toContain("standing snapshots")
       expect(stepIDs()).toEqual(["msg_new"])
     } finally {
       await setup.dispose()
@@ -951,6 +1063,8 @@ describe("the db view's maintenance", () => {
       // Other tests share the database file, so the wiped count is whatever
       // the picker offered, not just this fixture's two steps.
       expect(harness.toasts[0]?.message).toContain("wiped")
+      expect(harness.toasts[0]?.message).toContain("context items")
+      expect(harness.toasts[0]?.message).toContain("standing snapshots")
       expect(harness.toasts[0]?.message).toContain("sessions")
       expect(stepIDs()).toEqual([])
 

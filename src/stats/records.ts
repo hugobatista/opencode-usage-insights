@@ -13,6 +13,8 @@ export type StepRecord = {
   providerID?: string | undefined
   modelID?: string | undefined
   variant?: string | undefined
+  /** The agent the step ran as, when the host reported one. */
+  agent?: string | undefined
   input?: number | undefined
   output?: number | undefined
   reasoning?: number | undefined
@@ -39,6 +41,21 @@ export type PromptRecord = {
   sessionID: string
   messageID: string
   createdAt?: number | undefined
+  /** Size of the prompt text in characters; 0 when unknown/legacy. */
+  sizeChars?: number | undefined
+  /** `prompt`, `notice`, `subagent` or `tool:<name>` for background results. */
+  kind?: string | undefined
+}
+
+/** One item that entered the context: a tool output or a skill activation. */
+export type ContextItemRecord = {
+  id: string
+  sessionID: string
+  at?: number | undefined
+  kind: string
+  name?: string | undefined
+  sizeChars?: number | undefined
+  messageID?: string | undefined
 }
 
 /** A completed compaction. The kind is fixed by the writer, not the caller. */
@@ -95,11 +112,11 @@ function timestamp(value: unknown): number | null {
 
 const STEP_UPSERT = `
   INSERT INTO steps (
-    message_id, session_id, provider_id, model_id, variant,
+    message_id, session_id, provider_id, model_id, variant, agent,
     input_tokens, output_tokens, reasoning_tokens, cache_read, cache_write, cost, list_cost,
     created_at, first_token_at, streamed_at, completed_at, finish, recorded_at
   ) VALUES (
-    $messageID, $sessionID, $providerID, $modelID, $variant,
+    $messageID, $sessionID, $providerID, $modelID, $variant, $agent,
     $input, $output, $reasoning, $cacheRead, $cacheWrite, $cost, $listCost,
     $createdAt, $firstTokenAt, $streamedAt, $completedAt, $finish, $recordedAt
   )
@@ -108,6 +125,7 @@ const STEP_UPSERT = `
     provider_id = COALESCE(excluded.provider_id, steps.provider_id),
     model_id = COALESCE(excluded.model_id, steps.model_id),
     variant = COALESCE(excluded.variant, steps.variant),
+    agent = COALESCE(excluded.agent, steps.agent),
     input_tokens = excluded.input_tokens,
     output_tokens = excluded.output_tokens,
     reasoning_tokens = excluded.reasoning_tokens,
@@ -141,6 +159,8 @@ function stepParams(record: StepRecord, cost: number, listCost: number | null) {
     $providerID: record.providerID !== undefined && isToken(record.providerID) ? record.providerID : null,
     $modelID: record.modelID ?? null,
     $variant: record.variant ?? null,
+    $agent:
+      record.agent !== undefined && record.agent !== "" ? sanitizeLabel(record.agent, 64) : null,
     $input: tokenCount(record.input),
     $output: tokenCount(record.output),
     $reasoning: tokenCount(record.reasoning),
@@ -203,15 +223,144 @@ export function recordUsage(db: Database, record: UsageRecord): void {
 }
 
 export function recordPrompt(db: Database, record: PromptRecord): void {
+  const kind = record.kind === undefined ? null : sanitizeLabel(record.kind, 64)
+  const size = record.sizeChars === undefined ? null : tokenCount(record.sizeChars)
   db.query(
-    `INSERT INTO prompts (session_id, message_id, created_at)
-     VALUES ($sessionID, $messageID, $createdAt)
-     ON CONFLICT(session_id, message_id) DO UPDATE SET created_at = COALESCE(excluded.created_at, prompts.created_at)`,
+    `INSERT INTO prompts (session_id, message_id, created_at, size_chars, kind)
+     VALUES ($sessionID, $messageID, $createdAt, COALESCE($size, 0), COALESCE($kind, 'prompt'))
+     ON CONFLICT(session_id, message_id) DO UPDATE SET
+       created_at = COALESCE(excluded.created_at, prompts.created_at),
+       size_chars = CASE WHEN $size IS NOT NULL THEN excluded.size_chars ELSE prompts.size_chars END,
+       kind = CASE WHEN $kind IS NOT NULL THEN excluded.kind ELSE prompts.kind END`,
   ).run({
     $sessionID: record.sessionID,
     $messageID: record.messageID,
     $createdAt: timestamp(record.createdAt),
+    $size: size,
+    $kind: kind,
   })
+}
+
+/** Record one tool/skill item that entered the context. Idempotent by event ID. */
+export function recordContextItem(db: Database, record: ContextItemRecord): void {
+  if (typeof record.id !== "string" || record.id === "") return
+  if (typeof record.sessionID !== "string" || record.sessionID === "") return
+  db.query(
+    `INSERT INTO context_items (id, session_id, at, kind, name, size_chars, message_id, recorded_at)
+     VALUES ($id, $sessionID, $at, $kind, $name, $sizeChars, $messageID, $recordedAt)
+     ON CONFLICT(id) DO UPDATE SET
+       at = excluded.at,
+       kind = excluded.kind,
+       name = CASE WHEN excluded.name <> '' AND excluded.name <> '?' THEN excluded.name ELSE context_items.name END,
+       size_chars = excluded.size_chars,
+       message_id = COALESCE(excluded.message_id, context_items.message_id)`,
+  ).run({
+    $id: record.id,
+    $sessionID: record.sessionID,
+    $at: timestamp(record.at) ?? Date.now(),
+    $kind: sanitizeLabel(record.kind, 64),
+    $name: record.name === undefined ? "" : sanitizeLabel(record.name, 128),
+    $sizeChars: tokenCount(record.sizeChars),
+    $messageID: record.messageID ?? null,
+    $recordedAt: Date.now(),
+  })
+}
+
+export type StandingRows = {
+  agentPrompt: number
+  instructions: number
+  tools: number
+  skills: number
+  codemode: number
+  other: number
+}
+
+export type StandingSnapshotRecord = {
+  agent: string
+  directory?: string | undefined
+  sessionID?: string | undefined
+  fingerprint: string
+  promptSource?: string | undefined
+  rows: StandingRows
+  toolsCount?: number | undefined
+  skillsCount?: number | undefined
+  /** Clock override for tests; defaults to now. */
+  at?: number | undefined
+}
+
+export type StandingSnapshotResult = { changed: boolean }
+
+const SNAPSHOT_TOUCH_MS = 60 * 60 * 1000
+
+/**
+ * Record a normalised standing snapshot. The latest snapshot of the same
+ * agent+directory is compared by fingerprint: the same composition only
+ * refreshes `last_at` (throttled to one write per hour), a different one
+ * appends a row so the history shows every change.
+ */
+export function recordStandingSnapshot(db: Database, record: StandingSnapshotRecord): StandingSnapshotResult {
+  const agent = sanitizeLabel(record.agent ?? "", 128)
+  const directory = sanitizeLabel(record.directory ?? "", LABEL_LIMIT)
+  const fingerprint = sanitizeLabel(record.fingerprint ?? "", 128)
+  if (agent === "" || fingerprint === "") return { changed: false }
+  const rows = record.rows
+
+  return db.transaction(() => {
+    const now = timestamp(record.at) ?? Date.now()
+    const latest = db
+      .query(
+        `SELECT id, fingerprint, last_at FROM standing_snapshots
+          WHERE agent = ? AND directory = ?
+          ORDER BY first_at DESC, id DESC LIMIT 1`,
+      )
+      .get(agent, directory) as { id: number; fingerprint: string; last_at: number } | null
+    if (latest !== null && latest.fingerprint === fingerprint) {
+      if (now - latest.last_at >= SNAPSHOT_TOUCH_MS) {
+        db.query(
+          `UPDATE standing_snapshots
+              SET last_at = ?, session_id = COALESCE(?, session_id), prompt_source = COALESCE(?, prompt_source)
+            WHERE id = ?`,
+        ).run(now, record.sessionID ?? null, record.promptSource ?? null, latest.id)
+      }
+      return { changed: false }
+    }
+    const values = {
+      agentPrompt: tokenCount(rows.agentPrompt),
+      instructions: tokenCount(rows.instructions),
+      tools: tokenCount(rows.tools),
+      skills: tokenCount(rows.skills),
+      codemode: tokenCount(rows.codemode),
+      other: tokenCount(rows.other),
+    }
+    const total =
+      values.agentPrompt + values.instructions + values.tools + values.skills + values.codemode + values.other
+    db.query(
+      `INSERT INTO standing_snapshots (
+         agent, directory, session_id, first_at, last_at, fingerprint, prompt_source,
+         agent_prompt, instructions, tools, skills, codemode, other, total,
+         tools_count, skills_count, recorded_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      agent,
+      directory,
+      record.sessionID ?? null,
+      now,
+      now,
+      fingerprint,
+      record.promptSource === undefined ? null : sanitizeLabel(record.promptSource, 32),
+      values.agentPrompt,
+      values.instructions,
+      values.tools,
+      values.skills,
+      values.codemode,
+      values.other,
+      total,
+      tokenCount(record.toolsCount),
+      tokenCount(record.skillsCount),
+      now,
+    )
+    return { changed: true }
+  })()
 }
 
 /**

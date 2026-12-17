@@ -5,7 +5,7 @@ import type { Database } from "bun:sqlite"
  * can read it without pulling in the recorder or the import layer.
  */
 
-export const SCHEMA_VERSION = 14
+export const SCHEMA_VERSION = 15
 
 export const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -25,9 +25,12 @@ CREATE TABLE IF NOT EXISTS prompts (
   session_id TEXT NOT NULL,
   message_id TEXT NOT NULL,
   created_at INTEGER,
+  size_chars INTEGER NOT NULL DEFAULT 0,
+  kind TEXT NOT NULL DEFAULT 'prompt',
   PRIMARY KEY (session_id, message_id)
 );
 CREATE INDEX IF NOT EXISTS prompts_created ON prompts(created_at);
+CREATE INDEX IF NOT EXISTS prompts_session_at ON prompts(session_id, created_at);
 
 CREATE TABLE IF NOT EXISTS steps (
   message_id TEXT PRIMARY KEY,
@@ -35,6 +38,7 @@ CREATE TABLE IF NOT EXISTS steps (
   provider_id TEXT,
   model_id TEXT,
   variant TEXT,
+  agent TEXT,
   input_tokens INTEGER NOT NULL DEFAULT 0,
   output_tokens INTEGER NOT NULL DEFAULT 0,
   reasoning_tokens INTEGER NOT NULL DEFAULT 0,
@@ -91,10 +95,51 @@ CREATE TABLE IF NOT EXISTS usage (
 );
 CREATE INDEX IF NOT EXISTS usage_session_at ON usage(session_id, at);
 CREATE INDEX IF NOT EXISTS usage_at ON usage(at);
+
+-- What entered the context between steps without storing its content: tool
+-- and skill outputs are kept as a name and a size in characters. Prompts and
+-- synthetic notices live in the prompts table, which already carries them.
+CREATE TABLE IF NOT EXISTS context_items (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  size_chars INTEGER NOT NULL DEFAULT 0,
+  message_id TEXT,
+  recorded_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS context_items_session_at ON context_items(session_id, at);
+CREATE INDEX IF NOT EXISTS context_items_at ON context_items(at);
+
+-- Normalised standing-context snapshots: only token counts per row, counts
+-- and an opaque composition fingerprint. Never labels, paths or content.
+CREATE TABLE IF NOT EXISTS standing_snapshots (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  agent TEXT NOT NULL,
+  directory TEXT NOT NULL DEFAULT '',
+  session_id TEXT,
+  first_at INTEGER NOT NULL,
+  last_at INTEGER NOT NULL,
+  fingerprint TEXT NOT NULL,
+  prompt_source TEXT,
+  agent_prompt INTEGER NOT NULL DEFAULT 0,
+  instructions INTEGER NOT NULL DEFAULT 0,
+  tools INTEGER NOT NULL DEFAULT 0,
+  skills INTEGER NOT NULL DEFAULT 0,
+  codemode INTEGER NOT NULL DEFAULT 0,
+  other INTEGER NOT NULL DEFAULT 0,
+  total INTEGER NOT NULL DEFAULT 0,
+  tools_count INTEGER NOT NULL DEFAULT 0,
+  skills_count INTEGER NOT NULL DEFAULT 0,
+  recorded_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS standing_snapshots_key ON standing_snapshots(agent, directory, first_at DESC);
+CREATE INDEX IF NOT EXISTS standing_snapshots_time ON standing_snapshots(last_at);
 `
 
 /** Tables carried by `exportNdjson` / `importNdjson`, in import-safe order. */
-export const TABLES = ["sessions", "prompts", "compactions", "steps", "usage"] as const
+export const TABLES = ["sessions", "prompts", "compactions", "steps", "usage", "context_items", "standing_snapshots"] as const
 
 export type TableName = (typeof TABLES)[number]
 

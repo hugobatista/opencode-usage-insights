@@ -2,6 +2,7 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import { createLatest, usePanel, usePlugin, type MountedSession } from "@opencode/plugin/gui"
 import {
+  DIMENSIONS,
   GRANULARITIES,
   RANGE_KEYS,
   SORT_KEYS,
@@ -10,6 +11,7 @@ import {
   filterSummary,
   formatCount,
   sanitizeSettings,
+  type DimensionKey,
   type PanelRow,
   type PanelSettings,
   type PanelView,
@@ -20,6 +22,8 @@ import { QUOTA_POLL_MS, QUOTA_VIEW } from "../quota"
 import { fetchGoQuota } from "../quota-client"
 import { usageApi } from "../rpc-client"
 import type { FiltersOutput, PanelInput } from "../rpc"
+import { createStandingClient } from "../standing-client"
+import { standingLines, type StandingMeasurement, type StandingSample } from "../standing"
 import { GoQuotaView, subscriptionName } from "./go"
 import { toneClass } from "./line"
 import { PanelLineText } from "./line-text"
@@ -61,11 +65,56 @@ export function UsagePanel(props: Props) {
   const subscription = createMemo(() => subscriptionName(props.session, props.quotaName))
   const view = (): PanelView => settings().view
   const [columns, setColumns] = createSignal(0)
+  const [standing, setStanding] = createSignal<{
+    measurements: StandingMeasurement[]
+    loading: boolean
+    unavailable: boolean
+    error?: string | undefined
+  }>({ measurements: [], loading: false, unavailable: false })
+  const [standingRefresh, setStandingRefresh] = createSignal(0)
+  let standingGeneration = 0
+  let standingAbort: AbortController | undefined
+  let lastStandingKey = ""
+  let lastStandingScope = ""
   const measure = createPanelMeasure({
     font: () => ctx.appearance.font("mono"),
     animate: () => panel.animate(),
   })
   const api = () => usageApi(props.session.server.client, { directory: props.session.directory })
+  const standingClient = createStandingClient(props.session.server.client, (input, signal) =>
+    api().recordStanding(input, signal),
+  )
+
+  function runStanding(samples: readonly StandingSample[], clear: boolean): void {
+    const current = ++standingGeneration
+    standingAbort?.abort()
+    const controller = new AbortController()
+    standingAbort = controller
+    setStanding((previous) => ({
+      measurements: clear ? [] : previous.measurements,
+      loading: true,
+      unavailable: false,
+      error: undefined,
+    }))
+    void standingClient.measure(samples, controller.signal).then((result) => {
+      if (current !== standingGeneration) return
+      setStanding({
+        measurements: result.measurements,
+        loading: false,
+        unavailable: result.unavailable,
+        error: result.error,
+      })
+      if (result.measurements.length === 0) return
+      void standingClient
+        .record(result.measurements, controller.signal)
+        .then((changed) => {
+          if (changed && current === standingGeneration) props.bump()
+        })
+        .catch(() => {})
+    })
+  }
+
+  onCleanup(() => standingAbort?.abort())
 
   const request = createMemo<PanelInput | undefined>(() => {
     props.refresh()
@@ -89,6 +138,21 @@ export function UsagePanel(props: Props) {
   const result = createLatest(source, (value, signal) =>
     usageApi(value.client, { directory: value.directory }).panel(value.input, signal),
   )
+
+  createEffect(() => {
+    const latest = result.latest
+    const currentView = view()
+    const currentDetail = detail()
+    standingRefresh()
+    if (currentView !== "tokens" || currentDetail !== undefined || latest?.standing === undefined) return
+    const scope = `${JSON.stringify(latest.standing)}|${settings().range}|${props.session.id}`
+    const key = `${scope}|${standingRefresh()}`
+    if (key === lastStandingKey) return
+    const clear = scope !== lastStandingScope
+    lastStandingScope = scope
+    lastStandingKey = key
+    runStanding(latest.standing, clear)
+  })
 
   // One request in flight: a width measured while the previous reply is on
   // its way waits for it instead of queueing another panel query. Dragging the
@@ -121,16 +185,34 @@ export function UsagePanel(props: Props) {
   const quotaError = createMemo(() => (quota.error === undefined ? undefined : errorMessage(quota.error)))
   const refresh = (): void => {
     props.bump()
+    setStandingRefresh((value) => value + 1)
     if (props.quotaEnabled && view() === QUOTA_VIEW) setQuotaTick((value) => value + 1)
   }
 
-  const lines = createMemo(() =>
-    (result.latest?.lines ?? []).filter(
+  const lines = createMemo(() => {
+    const shown = (result.latest?.lines ?? []).filter(
       (line) =>
         line.hint !== true &&
-        (props.maintenance || (line.row?.kind !== "prune" && line.row?.kind !== "wipe")),
-    ),
-  )
+        (props.maintenance ||
+          (line.row?.kind !== "prune" && line.row?.kind !== "wipe" && line.row?.kind !== "backfillHost")),
+    )
+    if (!shown.some((line) => line.slot === "standing")) return shown
+    const current = standing()
+    const replacement = standingLines(
+      {
+        measurements: current.measurements,
+        totalSteps: result.latest?.standingSteps ?? 0,
+        loading: current.loading,
+        unavailable: current.unavailable,
+        error: current.error,
+        economics: result.latest?.standingEconomics,
+        startCost: result.latest?.standingStart,
+      },
+      columns() || 72,
+      { hidden: settings().hidden },
+    )
+    return shown.flatMap((line) => (line.slot === "standing" ? replacement : [line]))
+  })
   const database = createMemo(() => result.latest?.database)
 
   const toast = (title: string, description?: string, variant: "default" | "success" | "error" = "default"): void => {
@@ -152,6 +234,7 @@ export function UsagePanel(props: Props) {
 
   const setRange = (value: RangeKey): void => update((draft) => { draft.range = value })
   const setGranularity = (value: Granularity): void => update((draft) => { draft.granularity = value })
+  const setDimension = (value: DimensionKey): void => update((draft) => { draft.dimension = value })
   const setScope = (value: "session" | "all"): void => update((draft) => { draft.turnsScope = value })
   const setSort = (value: string): void => update((draft) => { draft.sort = value })
   const toggleDirection = (): void => update((draft) => { draft.sortDesc = !draft.sortDesc })
@@ -208,7 +291,13 @@ export function UsagePanel(props: Props) {
     try {
       const result = await api().prune({ days, confirm: true })
       toast(
-        ctx.t("panel.pruned", { steps: result.steps, prompts: result.prompts, compactions: result.compactions }),
+        ctx.t("panel.pruned", {
+          steps: result.steps,
+          prompts: result.prompts,
+          compactions: result.compactions,
+          contextItems: result.contextItems,
+          standingSnapshots: result.standingSnapshots,
+        }),
         undefined,
         "success",
       )
@@ -244,6 +333,8 @@ export function UsagePanel(props: Props) {
           prompts: result.prompts,
           compactions: result.compactions,
           usage: result.usage,
+          contextItems: result.contextItems,
+          standingSnapshots: result.standingSnapshots,
           sessions: result.sessions,
         }),
         undefined,
@@ -282,6 +373,37 @@ export function UsagePanel(props: Props) {
     try {
       const result = await api().backfill({ confirm: true })
       toast(ctx.t("panel.backfilled", { updated: formatCount(result.updated), candidates: formatCount(result.candidates) }), undefined, "success")
+      setBusy(false)
+    } catch (cause) {
+      setBusy(true)
+      toast(ctx.t("panel.title"), errorMessage(cause), "error")
+    }
+    props.bump()
+  }
+
+  async function backfillHost(): Promise<void> {
+    if (sessionRunning()) {
+      toast(ctx.t("panel.title"), ctx.t("panel.busy"), "error")
+      return
+    }
+    const confirmed = await ctx.dialogs.confirm({
+      title: ctx.t("panel.confirmBackfillHost"),
+      description: ctx.t("panel.confirmBackfillHostDetail"),
+      confirm: ctx.t("panel.backfillHost"),
+      cancel: ctx.t("panel.cancel"),
+    })
+    if (!confirmed) return
+    try {
+      const result = await api().backfillHost({ confirm: true })
+      toast(
+        ctx.t("panel.backfilledHost", {
+          agents: formatCount(result.agentSteps),
+          prompts: formatCount(result.prompts),
+          items: formatCount(result.contextItems),
+        }),
+        undefined,
+        "success",
+      )
       setBusy(false)
     } catch (cause) {
       setBusy(true)
@@ -333,11 +455,19 @@ export function UsagePanel(props: Props) {
       void wipe()
       return
     }
+    if (row.kind === "backfillHost") {
+      void backfillHost()
+      return
+    }
     setDetail(row)
   }
 
   const rangeLabel = (): string => ctx.t(`range.${settings().range}`)
-  const filter = (): string | undefined => filterSummary(settings())
+  const filter = (): string | undefined => {
+    const raw = filterSummary(settings())
+    if (raw === undefined) return undefined
+    return view() === "tokens" ? "filters not applied in this view" : raw
+  }
   const sortKeys = (): readonly string[] => SORT_KEYS[view()] ?? []
   const detailTitle = (): string => lines()[0]?.text ?? ""
   const subtitle = (): string =>
@@ -382,12 +512,31 @@ export function UsagePanel(props: Props) {
                 {settings().sortDesc ? "↓" : "↑"}
               </ctx.ui.Button>
             </Show>
-            <ctx.ui.Button size="small" variant="ghost" onClick={() => void pickFilter("model")}>
-              {settings().modelID === "" ? ctx.t("panel.model") : settings().modelID}
-            </ctx.ui.Button>
-            <ctx.ui.Button size="small" variant="ghost" onClick={() => void pickFilter("provider")}>
-              {settings().providerID === "" ? ctx.t("panel.provider") : settings().providerID}
-            </ctx.ui.Button>
+            <Show when={view() === "models"}>
+              <ctx.ui.Select
+                label={ctx.t("panel.dimension")}
+                value={settings().dimension}
+                options={DIMENSIONS.map((value) => ({ value, label: ctx.t(`dimension.${value}`) }))}
+                onChange={(value) => setDimension(value as DimensionKey)}
+              />
+            </Show>
+            <Show when={view() === "tokens"}>
+              <ctx.ui.Button
+                size="small"
+                variant="ghost"
+                onClick={() => update((draft) => { draft.hidden = !settings().hidden })}
+              >
+                {settings().hidden ? ctx.t("panel.showNames") : ctx.t("panel.hideNames")}
+              </ctx.ui.Button>
+            </Show>
+            <Show when={view() !== "tokens"}>
+              <ctx.ui.Button size="small" variant="ghost" onClick={() => void pickFilter("model")}>
+                {settings().modelID === "" ? ctx.t("panel.model") : settings().modelID}
+              </ctx.ui.Button>
+              <ctx.ui.Button size="small" variant="ghost" onClick={() => void pickFilter("provider")}>
+                {settings().providerID === "" ? ctx.t("panel.provider") : settings().providerID}
+              </ctx.ui.Button>
+            </Show>
             <Show when={view() === "turns" && settings().range !== "session"}>
               <ctx.ui.Select
                 label={ctx.t("panel.scope")}
@@ -495,6 +644,9 @@ export function UsagePanel(props: Props) {
                 onClick={() => void backfill()}
               >
                 {ctx.t("panel.backfill")} ({formatCount(info().unpriced)})
+              </ctx.ui.Button>
+              <ctx.ui.Button size="small" variant="neutral" onClick={() => void backfillHost()}>
+                {ctx.t("panel.backfillHost")}
               </ctx.ui.Button>
               <For each={info().removable}>
                 {(option) => (

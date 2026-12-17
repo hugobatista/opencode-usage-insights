@@ -26,7 +26,18 @@ type WorkerInit = {
 
 type WorkerRequest = {
   id: number
-  method: "panel" | "turns" | "sessionTotals" | "filters" | "dbInfo" | "prune" | "wipe" | "vacuum" | "backfill"
+  method:
+    | "panel"
+    | "turns"
+    | "sessionTotals"
+    | "filters"
+    | "dbInfo"
+    | "prune"
+    | "wipe"
+    | "vacuum"
+    | "backfill"
+    | "recordStanding"
+    | "backfillHost"
   input: unknown
   /** Serialized catalog for a backfill; undefined for every other method. */
   prices?: [string, ModelPrice][] | undefined
@@ -79,7 +90,7 @@ function serializedPrices(entries: [string, ModelPrice][] | undefined): PriceTab
 
 function run(request: WorkerRequest): unknown {
   if (service === undefined) throw new ServiceError("unavailable", "the usage worker is not initialized")
-  const maintenance = request.method === "prune" || request.method === "wipe" || request.method === "vacuum" || request.method === "backfill"
+  const maintenance = request.method === "prune" || request.method === "wipe" || request.method === "vacuum" || request.method === "backfill" || request.method === "backfillHost"
   if (maintenance) closeRead()
   try {
     switch (request.method) {
@@ -101,6 +112,10 @@ function run(request: WorkerRequest): unknown {
         return service.compact(request.input as VacuumInput)
       case "backfill":
         return service.backfill(request.input as BackfillInput, serializedPrices(request.prices))
+      case "recordStanding":
+        return service.recordStanding(request.input as import("./rpc").StandingRecordInput)
+      case "backfillHost":
+        return service.backfillHost(request.input as { confirm: true })
     }
   } finally {
     if (maintenance) reopen()

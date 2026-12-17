@@ -22,13 +22,19 @@ they call the server's usage RPC.
 Every write is an upsert keyed by message id, which makes recording idempotent:
 replayed events, restarts and re-imports never duplicate rows.
 
-Tables: `sessions`, `prompts`, `steps`, `compactions`, `usage` and `meta` (the
-schema version). The `steps` table is the interesting one: `message_id` (primary key),
+Tables: `sessions`, `prompts`, `steps`, `compactions`, `usage`,
+`context_items`, `standing_snapshots` and `meta` (the schema version). The `steps` table is the interesting one: `message_id` (primary key),
 `session_id`, provider/model/variant, input/output/reasoning and
 cache-read/cache-write tokens, charged `cost`, list-price `list_cost`,
-`created_at`, `first_token_at`, `streamed_at`, `completed_at`, `finish` and
-`recorded_at`. `compactions` is only the compaction timeline (session, host
-event ID and time); the cost and tokens of non-step usage live in `usage`.
+`created_at`, `first_token_at`, `streamed_at`, `completed_at`, `finish`,
+`agent` and `recorded_at`. `prompts` carries `size_chars` and a `kind`
+(`prompt`, `notice`, `subagent`, `tool:<name>` for background results);
+`context_items` holds tool and skill names with their character sizes; neither
+stores content. `standing_snapshots` holds only six token totals per row, tool
+and skill counts, a non-cryptographic fingerprint of the in-memory composition,
+and the agent/directory keys. `compactions` is only the compaction timeline
+(session, host event ID and time); the cost and tokens of non-step usage live
+in `usage`.
 `list_cost` is nullable on purpose: `NULL` means the step was charged or its
 price was unknown; `0` means the host's model list knows the model is free; a
 positive value is an estimate for a step the host reported as `$0`. Storing zero for a
@@ -138,7 +144,16 @@ Two consequences are load-bearing in the analysis layer:
   not an idle-gap sample.
 - **A model that ran through two providers is one model with two rows.** The
   `models` view keeps the family together and names the providers in a column;
-  the `providers` view leads with the provider and lists the models it served.
+  its provider and agent dimensions lead with the configured provider or the
+  step's agent. The `tokens` view reads the local database only: source
+  attribution walks each session's steps and items in linear time with a
+  two-pointer window and a precomputed next-compaction boundary, the standing
+  table is measured live by the client through OpenCode's experimental
+  context-usage endpoint and represented in the panel by one `slot: "standing"`
+  line that both clients replace with the shared pure formatter. Snapshots are
+  appended only when the fingerprint changes; the same composition refreshes
+  `last_at` at most once an hour. Host backfill is an explicit maintenance read
+  of OpenCode's SQLite tables and writes only agent names, sizes and tool names.
 
 ## What the line counts
 
@@ -289,7 +304,7 @@ cache views stay step-based (the `input`/`cache_read` columns are summed over
 steps only), because the non-step record carries no model and no cache
 comparison.
 
-The `models`, `providers` and `turns` rows stay step-based: the host's non-step
+The `models` view (model and provider dimensions) and `turns` rows stay step-based: the host's non-step
 usage record carries no model, and a title generation has none at all, so
 attributing the money to a model would invent an identity. The `sess` segment is
 unaffected: it already reads the host's session total, which includes this
@@ -369,7 +384,7 @@ projection beside it (`~113% at reset`) and the same average daily pace the TUI
 shows. If a real trend chart is ever wanted, the clients must record quota
 samples first.
 
-OpenCode 2.4 also has its own **Usage** dialog: Desktop's **View usage** lists
+OpenCode 2.5 also has its own **Usage** dialog: Desktop's **View usage** lists
 the Go meters and Console budgets; the TUI `/usage` lists Console budgets and
 per-model remaining. The plugin does not duplicate the Console budget section;
 it adds the forecast, the average pace, the exact renewal, the TUI sidebar

@@ -11,17 +11,33 @@ import {
   type PanelSettings,
 } from "./panel-data"
 import { costOf, type PriceTable } from "./pricing"
-import { openStatsDbWrite } from "./stats/db"
-import { backfillListCost, dbInfo, pruneOlderThan, vacuum, wipeAll, type BackfillResult, type DbInfo, type PruneResult, type WipeResult } from "./stats/maintenance"
+import { openStatsDbWrite, recordStandingSnapshot } from "./stats/db"
+import { backfillFromHost, resolveHostDbPath } from "./stats/host-backfill"
+import { standingSamples, startCost } from "./stats/insights"
+import {
+  backfillListCost,
+  dbInfo,
+  pruneOlderThan,
+  vacuum,
+  wipeAll,
+  type BackfillResult,
+  type DbInfo,
+  type PruneResult,
+  type WipeResult,
+} from "./stats/maintenance"
 import { filterOptions, overview, sessionTotalsOf, turns, type Filters } from "./stats/queries"
+import { rangeFor } from "./panel-data"
 import type {
   BackfillInput,
   FiltersOutput,
+  HostBackfillOutput,
   PanelInput,
   PanelOutput,
   PruneInput,
   SessionTotalsInput,
   SessionTotalsOutput,
+  StandingRecordInput,
+  StandingRecordOutput,
   TurnsInput,
   TurnsOutput,
   VacuumInput,
@@ -64,6 +80,12 @@ export type ServiceOptions = {
   format: LineFormatOptions
   /** Server-side catalog for the historical backfill. */
   priceTable?: (() => PriceTable | undefined) | undefined
+  /** False disables recording new standing snapshots. */
+  capture?: boolean | undefined
+  /** Environment used to locate OpenCode's database for the host backfill. */
+  env?: Record<string, string | undefined> | undefined
+  /** Explicit host database path (tests or non-standard installs). */
+  hostDbPath?: string | undefined
 }
 
 export type Service = ReturnType<typeof createService>
@@ -122,6 +144,8 @@ export function createService(db: () => Database, options: ServiceOptions) {
     const database = settings.view === "db" ? infoOf() : undefined
     const width = clampPanelWidth(input.width)
     const filters = filtersOf(settings)
+    const now = Date.now()
+    const sessionStartAt = sessionStart(db(), input.sessionID)
     const request: PanelRequest = {
       db: db(),
       view: settings.view,
@@ -132,16 +156,45 @@ export function createService(db: () => Database, options: ServiceOptions) {
       sort: settings.sort === "" ? defaultSort(settings.view) : settings.sort,
       sortDesc: settings.sortDesc,
       sessionID: input.sessionID,
-      sessionStart: sessionStart(db(), input.sessionID),
-      now: Date.now(),
+      sessionStart: sessionStartAt,
+      now,
       format: { ...options.format, estimates: options.pricing },
       estimates: options.pricing,
+      dimension: settings.dimension,
+      hidden: settings.hidden,
       ...(input.detail !== undefined ? { detail: input.detail } : {}),
       ...(database !== undefined ? { database } : {}),
       busy: input.busy === true,
       width,
     }
-    return { lines: buildPanel(request), ...(database !== undefined ? { database } : {}) }
+    const tokensRange = rangeFor(settings.range, now, sessionStartAt)
+    const tokensSession = settings.range === "session" && input.sessionID !== "" ? input.sessionID : undefined
+    const tokensFilter = tokensSession === undefined ? undefined : { sessionID: tokensSession }
+    const tokensUsage = settings.view === "tokens" ? overview(db(), tokensRange, tokensFilter) : undefined
+    const standing =
+      settings.view === "tokens"
+        ? standingSamples(db(), tokensRange, tokensSession, tokensSession === undefined ? input.sessionID : undefined)
+        : undefined
+    const standingSteps = tokensUsage?.steps
+    const standingEconomics =
+      tokensUsage === undefined
+        ? undefined
+        : {
+            promptTokens: tokensUsage.input + tokensUsage.cached + tokensUsage.cacheWrite,
+            cost: tokensUsage.cost + (options.pricing ? tokensUsage.listCost : 0),
+          }
+    const standingStart =
+      settings.view === "tokens"
+        ? startCost(db(), tokensRange, tokensFilter)
+        : undefined
+    return {
+      lines: buildPanel(request),
+      ...(database !== undefined ? { database } : {}),
+      ...(standing !== undefined ? { standing } : {}),
+      ...(standingSteps !== undefined ? { standingSteps } : {}),
+      ...(standingEconomics !== undefined ? { standingEconomics } : {}),
+      ...(standingStart !== undefined ? { standingStart } : {}),
+    }
   }
 
   function turnHistory(input: TurnsInput): TurnsOutput {
@@ -201,6 +254,28 @@ export function createService(db: () => Database, options: ServiceOptions) {
     return writeDb(options.path, (handle) => backfillListCost(handle, (ref, tokens) => costOf(prices, ref, tokens)))
   }
 
+  function recordStanding(input: StandingRecordInput): StandingRecordOutput {
+    if (options.capture === false) throw new ServiceError("disabled", "recording is turned off")
+    return writeDb(options.path, (handle) => recordStandingSnapshot(handle, input))
+  }
+
+  function backfillHost(input: { confirm: true }): HostBackfillOutput {
+    requireMaintenance()
+    requireConfirm(input.confirm)
+    const hostPath = options.hostDbPath ?? resolveHostDbPath(options.env ?? process.env)
+    if (hostPath === undefined) throw new ServiceError("unavailable", "OpenCode database not found")
+    let handle: Database | undefined
+    try {
+      handle = openStatsDbWrite(options.path)
+      return backfillFromHost(handle, hostPath)
+    } catch (error) {
+      if (error instanceof ServiceError) throw error
+      throw new ServiceError("unavailable", error instanceof Error ? error.message : String(error))
+    } finally {
+      handle?.close()
+    }
+  }
+
   return {
     panel,
     turnHistory,
@@ -211,5 +286,7 @@ export function createService(db: () => Database, options: ServiceOptions) {
     wipe,
     compact,
     backfill,
+    recordStanding,
+    backfillHost,
   }
 }

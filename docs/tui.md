@@ -47,7 +47,9 @@ including an unknown token, which is ignored — keeps it open. There is no
 default key binding, so the command never shadows a key you use. `/usage` stays
 the host's native usage-limits dialog.
 
-![The providers view](images/panel-providers.png)
+![The models view with the provider breakdown](images/panel-models-provider.png)
+
+![The tokens view: what entered the context, standing context, start cost and advice](images/panel-tokens.png)
 
 ![The latency view: wall, stream, TTFT, TPS and request TPS](images/panel-latency.png)
 
@@ -65,7 +67,9 @@ panel reopens where it was left.
 | `pageup` `pagedown` / `home` `end` | Move by ten rows / to the first or last row. |
 | `enter` | Drill into the row: a model → the providers it ran through and their latency; a provider → the models it served and its latency; a session → its turns; a period → the providers of the period. In `db`, prune the steps recorded before the selected retention's cutoff date, or wipe every recorded step, session and event from the last row (asks first). |
 | `backspace` | Go back from a drill-down. |
-| `1`–`9` `0` / `[` `]` | Pick a view (`9` is `db`, `0` is `go`) / cycle views. |
+| `1`–`9` `0` / `[` `]` | Pick a view (`1` overview, `2` models, `3` tokens, `4` cache, `5` periods, `6` latency, `7` sessions, `8` turns, `9` db, `0` go) / cycle views. |
+| `d` | `models`: cycle the breakdown dimension: model → provider → agent. |
+| `h` | `tokens`: hide titles, folder names and instruction paths. |
 | `t` / `shift+t` | Next / previous range. |
 | `s` / `shift+s` | Cycle the sort column / reverse it. |
 | `b` | `periods` bucket: day → week → month. |
@@ -83,14 +87,14 @@ panel reopens where it was left.
 | View | Answers |
 | --- | --- |
 | `overview` | Steps, sessions, prompts, `in`/`cached`/`write`/`out`, `hit`, `tps`/`rtps`/`ttft p50`, cost (with an `other` row naming the compaction/title part), an activity sparkline, a `this session` block and a data coverage block (how many models and providers were observed, and how many steps lack a model, a completion or a first token). |
-| `models` | Every model with its cache (`hit` and the per-step `hit p50`), tokens, cost, the providers it ran through and how often it switched model or provider — with the cache a provider switch cost. Cost is assistant steps only; `enter` opens the per-provider detail. |
-| `providers` | Which configured provider ran each model: one row per provider, with the models it served, steps, share, prompt, cached, `hit`, p50 TPS, p50 TTFT, wall time and cost. Cost is assistant steps only. `enter` lists every model it served. Steps recorded without a provider are dimmed and cannot be drilled into. |
+| `models` | One table with three dimensions (`d` switches model → provider → agent). **models:** every model with its cache (`hit`, per-step `hit p50`), tokens, cost, the providers it ran through and model/provider switches — with the cache a provider switch cost; `enter` opens per-provider detail. **providers:** one row per configured provider with its models, steps, share, prompt, cached, `hit`, p50 TPS/TTFT, wall time and cost; `enter` lists the models it served. **agents:** steps, sessions, prompt, cached, hit, output and cost per agent. Cost is assistant steps only. |
+| `tokens` | Context diagnostics for the range: summary (tokens, steps, conversations, sub-agents, cache share, last-5-h burn), **what entered the context** (growth between steps attributed to prompts, tools, sub-agents, notices and skills by size, with re-read cost), **what every request carries** (standing context measured live by the host on up to six agent/project samples, with the six fixed rows and skill split), **standing history** (normalised token snapshots when the composition changes; `enter` opens the snapshot table), **cost to start a session** (median first-step context per agent) and **what to do** (up to five recommendations). Model/provider filters do not apply to this view. `h` masks titles, folders and instruction paths. |
 | `cache` | Reuse by model, losses grouped by reason (`expired`, `compaction`, `unknown`), cache survival against idle time, reuse kept per provider, the observed TTL bounds (`hits up to` / `drops from`) and the most recent losses. |
 | `periods` | Day, week or month totals — steps, sessions, `in`, `cached`, `write`, `hit`, `out`, cost (including compaction/title usage) — with a sparkline per metric and a totals row. `enter` lists the providers of a period. |
 | `latency` | Wall time, streaming window, TTFT, TPS and request TPS as p50/p90/p99 overall; the per-model table (per provider when a model is filtered) adds the TTFT p50 beside TPS. `n < 5` is dimmed. |
-| `sessions` | Each session with steps, prompts, tokens, `hit`, cost (including compaction/title usage, named on the detail line), its directory and how many models it used; subagent sessions are indented under their parent and rolled up. |
+| `sessions` | Each session with steps, prompts, tokens, `hit`, cost (including compaction/title usage, named on the detail line), its directory and how many models it used; subagent sessions are indented under their parent and rolled up. Below the list, **largest conversations** rolls root sessions and their sub-agents into one row (tokens, share, cost, agents); `enter` opens the root session's turns. |
 | `turns` | The per-prompt history: one line per finished turn, rendered exactly like the live line. Cost is assistant steps only. `a` widens it to every session, titled. |
-| `db` | File name (full path with `OPENCODE_USAGE_INSIGHTS_EXPOSE_PATHS=1`), contents and age. The retention table lists `30`/`90`/`365`-day prunes with step counts and cutoff; `↑`/`↓` + `enter` prunes from a cutoff, and the row below the table wipes every recorded step, session and event (both ask first). `v` reclaims space. It counts `$0` steps without an estimate; `e` backfills at today's list price. |
+| `db` | File name (full path with `OPENCODE_USAGE_INSIGHTS_EXPOSE_PATHS=1`), contents and age. The retention table lists `30`/`90`/`365`-day prunes with step counts and cutoff; `↑`/`↓` + `enter` prunes from a cutoff, and the row below the table wipes every recorded step, session and event (both ask first). `v` reclaims space. It counts `$0` steps without an estimate; `e` backfills at today's list price. `i` (or the last selectable row) imports derived agent names, prompt sizes and tool-output sizes from OpenCode's own database — only names, sizes and counts, never content. |
 | `go` | Live OpenCode Go allowance: the 5-hour (`rolling`), weekly and monthly meters, their reset countdowns, and a forecast of the monthly percentage at its renewal from the cycle's average pace. It also names the exact renewal instant. Read by the client from the host's usage-limits endpoint; no database rows. The TUI sidebar and the Desktop Turns insights tab carry the compact form, and the Desktop view draws the current-versus-forecast bars. |
 
 The panel sums the stored per-step buckets over the selected range, so a number
@@ -138,7 +142,7 @@ reports as p50/p90/p99.
 
 ## OpenCode Go
 
-OpenCode 2.4 already has a native usage dialog. The plugin's `go` view adds the
+OpenCode 2.5 already has a native usage dialog. The plugin's `go` view adds the
 monthly forecast, the average daily pace, the exact renewal instant, and
 current-versus-forecast bars in the Desktop panel. `/usage` remains the host's
 command; the plugin command is `/usage-insights`.

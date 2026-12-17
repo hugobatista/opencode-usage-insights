@@ -238,7 +238,7 @@ function plans(db: Database): Array<{ label: string; plan: string }> {
 const PANEL_BUDGETS: Partial<Record<(typeof PANEL_VIEWS)[number], number>> = {
   "overview": 700,
   "models": 1800,
-  "providers": 1200,
+  "tokens": 1600,
   "cache": 1600,
   "periods": 800,
   "latency": 2100,

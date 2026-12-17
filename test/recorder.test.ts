@@ -80,6 +80,7 @@ describe("recorder steps", () => {
       provider_id: "opencode",
       model_id: "m1",
       variant: "max",
+      agent: null,
       input_tokens: 10,
       output_tokens: 20,
       reasoning_tokens: 5,
@@ -359,5 +360,88 @@ describe("recorder non-step usage", () => {
     expect(columns).not.toContain("kind")
     expect(columns).not.toContain("data")
     db.close()
+  })
+})
+
+describe("recorder context metadata", () => {
+  test("records the agent of a step from the started event and the session selection fallback", () => {
+    const { db, recorder } = harness()
+    recorder.handleEvent({ type: "session.step.started", created: 10, data: { sessionID: "s1", assistantMessageID: "a1", agent: "build", model: MODEL, started: 5 } })
+    recorder.handleEvent({ type: "session.step.ended", created: 20, data: { sessionID: "s1", assistantMessageID: "a1", tokens: { input: 10 }, finish: "stop" } })
+    recorder.handleEvent({ type: "session.agent.selected", created: 30, data: { sessionID: "s2", agent: "plan" } })
+    recorder.handleEvent({ type: "session.step.started", created: 40, data: { sessionID: "s2", assistantMessageID: "a2", model: MODEL, started: 35 } })
+    recorder.handleEvent({ type: "session.step.ended", created: 50, data: { sessionID: "s2", assistantMessageID: "a2", tokens: { input: 20 }, finish: "stop" } })
+    const rows = db.query("SELECT message_id, agent FROM steps ORDER BY message_id").all()
+    expect(rows).toEqual([
+      { message_id: "a1", agent: "build" },
+      { message_id: "a2", agent: "plan" },
+    ])
+  })
+
+  test("records prompt sizes and kinds, synthetic notices, tool outputs and skills without their content", () => {
+    const h = harness()
+    h.recorder.handleEvent({
+      type: "session.inbox.enqueued",
+      created: 10,
+      data: { sessionID: "s1", inboxID: "p1", item: { type: "user", payload: { text: "hello" } } },
+    })
+    h.recorder.handleEvent({
+      type: "session.inbox.enqueued",
+      created: 11,
+      data: { sessionID: "s1", inboxID: "p2", item: { type: "synthetic", payload: { text: "reminder" } } },
+    })
+    h.recorder.handleEvent({
+      type: "session.inbox.enqueued",
+      created: 12,
+      data: {
+        sessionID: "s1",
+        inboxID: "p3",
+        item: { type: "user", payload: { text: "<background-result kind=\"subagent\">report</background-result>" } },
+      },
+    })
+    h.recorder.handleEvent({ type: "session.synthetic", id: "ev_syn", created: 13, data: { sessionID: "s1", text: "system note" } })
+    h.recorder.handleEvent({
+      type: "session.tool.input.started",
+      created: 14,
+      data: { sessionID: "s1", assistantMessageID: "a1", id: "call_1", name: "shell" },
+    })
+    h.recorder.handleEvent({
+      type: "session.tool.success",
+      created: 15,
+      data: {
+        sessionID: "s1",
+        assistantMessageID: "a1",
+        id: "call_1",
+        content: [{ type: "text", text: "0123456789" }, { type: "file", uri: "file:///x" }],
+      },
+    })
+    // Replay of the same tool call updates the same row.
+    h.recorder.handleEvent({
+      type: "session.tool.success",
+      created: 16,
+      data: { sessionID: "s1", assistantMessageID: "a1", id: "call_1", content: [{ type: "text", text: "0123456789" }] },
+    })
+    h.recorder.handleEvent({
+      type: "session.skill.activated",
+      id: "ev_skill",
+      created: 17,
+      data: { sessionID: "s1", id: "frontend", name: "frontend", text: "long skill body" },
+    })
+    const prompts = h.db.query("SELECT message_id, size_chars, kind FROM prompts ORDER BY message_id").all()
+    expect(prompts).toEqual([
+      { message_id: "p1", size_chars: 5, kind: "prompt" },
+      { message_id: "p2", size_chars: 8, kind: "notice" },
+      { message_id: "p3", size_chars: 61, kind: "subagent" },
+    ])
+    const items = h.db.query("SELECT id, kind, name, size_chars FROM context_items ORDER BY id").all()
+    expect(items).toEqual([
+      { id: "ev_skill", kind: "skill", name: "frontend", size_chars: 15 },
+      { id: "ev_syn", kind: "notice", name: "", size_chars: 11 },
+      { id: "tool:s1:call_1", kind: "tool", name: "shell", size_chars: 10 },
+    ])
+    // Only metadata is stored, never the payload text.
+    expect(JSON.stringify(h.db.query("SELECT * FROM prompts").all())).not.toContain("hello")
+    expect(JSON.stringify(h.db.query("SELECT * FROM context_items").all())).not.toContain("long skill body")
+    h.db.close()
   })
 })

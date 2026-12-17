@@ -12,7 +12,7 @@
  */
 import { existsSync, readFileSync } from "node:fs"
 import { buildPanel, type PanelRequest } from "../src/panel-build"
-import { GRANULARITIES, PANEL_VIEWS, RANGE_KEYS, count, type Granularity, type PanelLine, type PanelView, type RangeKey } from "../src/panel-data"
+import { DIMENSIONS, GRANULARITIES, PANEL_VIEWS, RANGE_KEYS, count, type DimensionKey, type Granularity, type PanelLine, type PanelView, type RangeKey } from "../src/panel-data"
 import {
   cacheDropsOf,
   cachePairs,
@@ -30,6 +30,17 @@ import {
   ttlEvidenceOf,
 } from "../src/stats/aggregates"
 import { exportNdjson, importNdjson, openStatsDb } from "../src/stats/db"
+import {
+  agents,
+  billedTokens,
+  contextStats,
+  conversations,
+  last5hTokens,
+  recommend,
+  sourceAttribution,
+  standingHistory,
+  startCost,
+} from "../src/stats/insights"
 import { dbInfo, pruneOlderThan, vacuum } from "../src/stats/maintenance"
 import { defaultDbPath, resolveDbPath } from "../src/stats/paths"
 import { models, otherUsage, otherUsageRows, overview, sessions } from "../src/stats/queries"
@@ -40,6 +51,8 @@ type Args = {
   db?: string | undefined
   width: number
   granularity: Granularity
+  dimension: DimensionKey
+  hidden: boolean
   model?: string | undefined
   provider?: string | undefined
   sort?: string | undefined
@@ -54,11 +67,13 @@ type Args = {
 
 const USAGE = `usage: bun run report [view] [range] [options]
 
-views  ${PANEL_VIEWS.join(", ")}, all (default: overview)
+views  ${PANEL_VIEWS.join(", ")}, all (default: overview; "providers" is an alias for models --dimension provider)
 ranges ${RANGE_KEYS.join(", ")} (default: all)
 flags  --db <path>          database override (default: ${defaultDbPath()})
        --width <n>          column budget (default: 100)
        --granularity <g>    periods bucket: ${GRANULARITIES.join(", ")} (default: day)
+       --dimension <d>      models breakdown: ${DIMENSIONS.join(", ")} (default: model)
+       --hidden             mask titles, folders and paths in the tokens view
        --model <id>         only steps of this model
        --provider <name>    only steps that ran through this provider
        --sort <key>         sort key of the view (models: steps cached out cost, …)
@@ -76,6 +91,8 @@ function parse(argv: readonly string[]): Args {
     range: "all",
     width: 100,
     granularity: "day",
+    dimension: "model",
+    hidden: false,
     sortDesc: true,
     estimates: true,
     json: false,
@@ -94,6 +111,8 @@ function parse(argv: readonly string[]): Args {
     else if (token === "--import") parsed.import = argv[++index]
     else if (token === "--width") parsed.width = Number(argv[++index] ?? 100)
     else if (token === "--granularity") parsed.granularity = (argv[++index] ?? "day") as Granularity
+    else if (token === "--dimension") parsed.dimension = (argv[++index] ?? "model") as DimensionKey
+    else if (token === "--hidden") parsed.hidden = true
     else if (token === "--model") parsed.model = argv[++index]
     else if (token === "--provider") parsed.provider = argv[++index]
     else if (token === "--sort") parsed.sort = argv[++index]
@@ -101,7 +120,10 @@ function parse(argv: readonly string[]): Args {
       console.log(USAGE)
       process.exit(0)
     } else if (token === "all") parsed.view = "all"
-    else if ((PANEL_VIEWS as readonly string[]).includes(token)) parsed.view = token as PanelView
+    else if (token === "providers") {
+      parsed.view = "models"
+      parsed.dimension = "provider"
+    } else if ((PANEL_VIEWS as readonly string[]).includes(token)) parsed.view = token as PanelView
     else if ((RANGE_KEYS as readonly string[]).includes(token)) parsed.range = token as RangeKey
     else {
       console.error(`unknown argument: ${token}\n\n${USAGE}`)
@@ -110,6 +132,7 @@ function parse(argv: readonly string[]): Args {
   }
   if (!Number.isFinite(parsed.width) || parsed.width < 40) parsed.width = 100
   if (!(GRANULARITIES as readonly string[]).includes(parsed.granularity)) parsed.granularity = "day"
+  if (!(DIMENSIONS as readonly string[]).includes(parsed.dimension)) parsed.dimension = "model"
   return parsed
 }
 
@@ -167,7 +190,7 @@ if (args.prune !== undefined) {
   }
   const result = pruneOlderThan(db, now - args.prune * 24 * 60 * 60 * 1000)
   console.log(
-    `pruned ${count(result.steps, "step")} · ${count(result.prompts, "prompt")} · ${count(result.compactions, "compaction")} · ${count(result.usage, "other usage record")}`,
+    `pruned ${count(result.steps, "step")} · ${count(result.prompts, "prompt")} · ${count(result.compactions, "compaction")} · ${count(result.usage, "other usage record")} · ${count(result.contextItems, "context item")} · ${count(result.standingSnapshots, "standing snapshot")}`,
   )
 }
 if (args.vacuum) {
@@ -192,8 +215,13 @@ if (args.json) {
   // the one before the range, for the reports that compare consecutive steps).
   const steps = stepRows(db, { range, filters })
   const pairs = cachePairs(db, { range, filters })
+  const usage = overview(db, range, filters)
+  const convs = conversations(db, range, filters)
+  const context = contextStats(db, range, filters)
+  const sources = sourceAttribution(db, range, filters)
+  const start = startCost(db, range)
   const data = {
-    overview: overview(db, range, filters),
+    overview: usage,
     otherUsage: otherUsage(db, range, filters),
     models: models(db, range, filters),
     providers: providerSummaryOf(steps),
@@ -211,6 +239,22 @@ if (args.json) {
     sessions: sessions(db, { range, filters, limit: 50 }),
     coverage: coverageOf(db, { range, filters }),
     db: dbInfo(db, path, now),
+    agents: agents(db, range, filters),
+    conversations: convs,
+    context: {
+      stats: context,
+      sources,
+      startCost: start,
+      burnLast5h: last5hTokens(db, now, filters),
+      recommendations: recommend({
+        context,
+        sources,
+        startCost: start,
+        conversations: convs,
+        totalTokens: billedTokens(usage),
+      }),
+      standingHistory: standingHistory(db, range),
+    },
   }
   console.log(JSON.stringify(data, null, 2))
   db.close()
@@ -228,6 +272,8 @@ for (const view of views) {
     filters,
     granularity: args.granularity,
     turnsScope: "all",
+    dimension: args.dimension,
+    hidden: args.hidden,
     sort: args.sort ?? "",
     sortDesc: args.sortDesc,
     estimates: args.estimates,

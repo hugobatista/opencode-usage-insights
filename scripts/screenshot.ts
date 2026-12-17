@@ -81,8 +81,39 @@ const demo = openDemoDatabase()
 // in place before any component renders.
 process.env.OPENCODE_USAGE_INSIGHTS_DB = demo.path
 
+const standingFixture = {
+  prompt: {
+    source: "live",
+    system: [
+      { label: "Agent prompt: build", source: "agent/build", tokens: 1_240 },
+      { label: "/code/opencode-usage-insights/AGENTS.md", source: "core/instructions", tokens: 2_460 },
+      { label: "skills guidance", source: "core/skill-guidance", tokens: 1_180 },
+      { label: "base prompt", source: "core/system", tokens: 5_200 },
+      { label: "other", source: "core/other", tokens: 380 },
+    ],
+    tools: [
+      { label: "shell", source: "tool", tokens: 4_900 },
+      { label: "read", source: "tool", tokens: 2_100 },
+      { label: "edit", source: "tool", tokens: 2_800 },
+    ],
+  },
+  window: { measured: 20_260, limit: 200_000, compactionTrigger: 160_000 },
+}
+
+const skillsFixture = {
+  data: [
+    { id: "frontend", name: "frontend", description: "Build web frontends with Vue and Tailwind", autoinvoke: true },
+    { id: "python-project", name: "python-project", description: "Conventions for Python projects", autoinvoke: true },
+  ],
+}
+
 const harness = createHarness({
   quota: demoQuota(),
+  // Screenshots render the seeded snapshots as-is; do not write the fixture
+  // measurement back into the throwaway demo database.
+  settings: { capture: false },
+  standing: standingFixture,
+  skills: skillsFixture,
   sessions: [
     {
       id: DEMO_SESSION_ID,
@@ -250,14 +281,29 @@ const panelInput = {
   focus: () => {},
   toggleFullscreen: () => {},
 }
-for (const view of ["overview", "latency", "providers", "cache"] as const) {
-  const command = harness.command("usage-insights.stats")
-  if (command === undefined) throw new Error("the plugin did not register the /usage-insights command")
-  command.run(view)
+const command = harness.command("usage-insights.stats")
+if (command === undefined) throw new Error("the plugin did not register the /usage-insights command")
+const capturePanel = async (name: string) => {
   results.push(
-    writeImage(`panel-${view}`, await renderSvg(() => panelClaim.render(panelInput as never), { width: 104, height: 40 }, THEME.raised)),
+    writeImage(name, await renderSvg(() => panelClaim.render(panelInput as never), { width: 104, height: 40 }, THEME.raised)),
   )
 }
+for (const view of ["overview", "latency"] as const) {
+  command.run(view)
+  await capturePanel(`panel-${view}`)
+}
+// The old providers view is the provider dimension of models now. Mount the
+// panel once so its dimension key is registered, then switch to provider.
+command.run("models")
+await renderSvg(() => panelClaim.render(panelInput as never), { width: 104, height: 10 }, THEME.raised)
+const dimension = [...harness.commands].reverse().find((entry) => entry.id === "usage-insights.dimension")
+if (dimension === undefined) throw new Error("the panel did not register its dimension command")
+dimension.run()
+await capturePanel("panel-models-provider")
+command.run("tokens")
+await capturePanel("panel-tokens")
+command.run("cache")
+await capturePanel("panel-cache")
 
 // The help overlay is panel state, not a view: mount it, run its `?` command,
 // then capture the frame it paints. `helpLines` carries the rate definitions.

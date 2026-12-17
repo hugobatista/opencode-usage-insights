@@ -65,6 +65,22 @@ function addMissing(db: Database): void {
   if (columns.size > 0 && !columns.has("first_token_at")) {
     db.exec("ALTER TABLE steps ADD COLUMN first_token_at INTEGER")
   }
+  if (columns.size > 0 && !columns.has("agent")) {
+    db.exec("ALTER TABLE steps ADD COLUMN agent TEXT")
+  }
+  if (columns.size > 0) {
+    db.exec("CREATE INDEX IF NOT EXISTS steps_agent ON steps(agent, COALESCE(created_at, recorded_at))")
+  }
+  const promptColumns = columnsOf(db, "prompts")
+  if (promptColumns.size > 0 && !promptColumns.has("size_chars")) {
+    db.exec("ALTER TABLE prompts ADD COLUMN size_chars INTEGER NOT NULL DEFAULT 0")
+  }
+  if (promptColumns.size > 0 && !promptColumns.has("kind")) {
+    db.exec("ALTER TABLE prompts ADD COLUMN kind TEXT NOT NULL DEFAULT 'prompt'")
+  }
+  if (promptColumns.size > 0) {
+    db.exec("CREATE INDEX IF NOT EXISTS prompts_session_at ON prompts(session_id, created_at)")
+  }
 }
 
 /**

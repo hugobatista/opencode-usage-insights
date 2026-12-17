@@ -415,13 +415,14 @@ export default Plugin.define({
         return
       }
       const parsed = parseArgs(input, views())
-      if (parsed.view !== undefined || parsed.range !== undefined) {
+      if (parsed.view !== undefined || parsed.range !== undefined || parsed.dimension !== undefined) {
         update((draft) => {
           if (parsed.view !== undefined) {
             draft.view = parsed.view
             draft.sort = defaultSort(parsed.view)
           }
           if (parsed.range !== undefined) draft.range = parsed.range
+          if (parsed.dimension !== undefined) draft.dimension = parsed.dimension
         })
       }
       openPanel(session, undefined, (input ?? "").trim() === "")
