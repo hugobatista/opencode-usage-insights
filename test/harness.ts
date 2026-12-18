@@ -12,10 +12,10 @@ import { RGBA } from "@opentui/core"
 import solid from "@opentui/solid/bun-plugin"
 import { createSignal } from "solid-js"
 import type { Database } from "bun:sqlite"
-import { DEFAULT_SETTINGS, type PanelSettings } from "../src/panel-data"
-import type { RuntimeMessage, RuntimeModelRef, RuntimeTokenUsage } from "../src/line"
-import { priceTable, type ModelInfoLike } from "../src/pricing"
-import { createService } from "../src/service"
+import { DEFAULT_SETTINGS, type PanelSettings } from "../gui/lib/panel-data"
+import type { RuntimeMessage, RuntimeModelRef, RuntimeTokenUsage } from "../gui/lib/line"
+import { priceTable, type ModelInfoLike } from "../gui/lib/pricing"
+import { createService } from "../server/service"
 import {
   defaultSettingsEnvelope,
   mergeUsageSettings,
@@ -23,14 +23,14 @@ import {
   type ServerPolicy,
   type UsageSettingsEnvelope,
   type UsageSettingsPatch,
-} from "../src/settings"
-import { openStatsDbReadOnly } from "../src/stats/db"
-import { resolveDbPath } from "../src/stats/paths"
+} from "../gui/lib/settings"
+import { openStatsDbReadOnly } from "../server/stats/db"
+import { resolveDbPath } from "../server/stats/paths"
 
 registerBunPlugin(solid)
 
 /** The plugin module under test. Named exports carry the test hooks. */
-export const pluginModule = await import("../src/tui.tsx")
+export const pluginModule = await import("../tui/index.tsx")
 
 // The host message shapes are shadowed structurally by the plugin, so the
 // harness reuses those definitions instead of duplicating them: a fixture the

@@ -1,11 +1,25 @@
 # OpenCode Desktop
 
 The Desktop part is a spend badge in the session header and two side-region
-panels. The window is Electron/Chromium: it has no Bun, no `bun:sqlite` and no
-Node filesystem. The recorder, database and worker stay in the server, and the
-window reads them over the same RPC the TUI uses. The images below are
-illustrative mockups using the demo dataset; see [demo.md](demo.md) for the
-rest.
+panels. In OpenCode 2.6 Desktop it is a zero-build Psychoscript folder (`gui/`)
+loaded from the local sidecar only. The window has no Bun, no `bun:sqlite`, no
+Node filesystem, no `@opencode/client`, no `effect`, Solid or DOM/CSS: it is
+built from `@opencode/ui` nodes and semantic theme tokens. The recorder,
+database and worker stay in the server, and the window calls the same RPCs the
+TUI uses over `Server.RpcAsync` plus the host's local HTTP routes for
+the Go allowance, transcript tail, model catalog and fixed-context measurement.
+The images below are illustrative mockups using the demo dataset; see
+[demo.md](demo.md) for the rest.
+
+The manifest requests one capability, `server-write`, for RPC calls and
+maintenance actions. Desktop's trust prompt shows the manifest folder provenance
+and asks again when any file in the folder changes, because approval is tied to
+the folder's SHA-256 hash. Disable or remove the plugin in **Settings →
+Extensions → Plugins**. The panel measures the pane width from the host's
+`PanelProps.width` with an estimated 0.6em monospace cell, replacing the legacy
+DOM glyph measurement; column counts can differ slightly from the old bundle.
+The Go forecast bars are native `ui.box` tracks and fills with the same severity
+bands rather than CSS gradients.
 
 ![Annotated Usage insights in OpenCode Desktop](images/desktop-overview-annotated.png)
 
@@ -96,16 +110,23 @@ the header badge totals). If it cannot start, the server falls back to an
 in-process service and logs it; the plugin still works, but the fallback shares
 the server's event loop.
 
-If the plugin was installed before it gained the GUI part, restart the
-background service once (`opencode service restart`) and reopen the Desktop
-window. The plugin inventory caches the package's parts.
+OpenCode's background service caches package entrypoints from `package.json` at
+startup. After installing or upgrading a release that changes `exports` or the
+GUI target (especially the legacy 2.5 `dist/gui-experimental.cjs` → 2.6
+`gui/plugin.toml`), restart the background service (`opencode service restart`,
+or stop/start the service/app) and reopen the Desktop window; restarting only
+the window leaves the old target cached. Stale logs show
+`Unsupported ./gui-experimental target` or
+`ignoring invalid ./gui-experimental export` pointing at the old bundle.
 
 ## Remote servers
 
-The TUI and Desktop call the RPC on the server that owns the session. A TUI
-connected to a remote server shows that server's usage; the Desktop badge,
-panel and shared settings target the session's server. The plugin's server part
-must be installed on that server. If it is not, the badge stays hidden, the
-panel explains that usage data is unavailable, and the settings editors fall
-back to defaults. Server policy and the maintenance switch are in
+The TUI and the plugin's server part work with remote servers: a TUI connected to
+a remote server shows that server's usage over RPC. The Desktop GUI itself is
+loaded by OpenCode Desktop from the local sidecar only; a plugin installed only
+on a remote server provides its server/TUI parts but no Desktop GUI on that
+remote session. The plugin's server part must be installed on the server that
+owns the session. If it is not, the badge stays hidden, the panel explains that
+usage data is unavailable, and the settings editors fall back to defaults.
+Server policy and the maintenance switch are in
 [configuration.md](configuration.md#server-policy).

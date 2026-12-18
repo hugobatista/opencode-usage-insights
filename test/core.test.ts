@@ -29,7 +29,7 @@ import {
   type Totals,
   type TurnStats,
   type TranscriptMessage,
-} from "../src/core"
+} from "../gui/lib/core"
 
 const MODEL = "deepseek-v4.1-flash-free"
 

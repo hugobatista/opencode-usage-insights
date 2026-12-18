@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { computeTurn, formatClock, type AssistantMessage, type Totals, type TranscriptMessage } from "../src/core"
-import { lineParts, lineText, sessionTotals, toTranscript, toTranscriptTail, type RuntimeMessage } from "../src/line"
+import { computeTurn, formatClock, type AssistantMessage, type Totals, type TranscriptMessage } from "../gui/lib/core"
+import { lineParts, lineText, sessionTotals, toTranscript, toTranscriptTail, type RuntimeMessage } from "../gui/lib/line"
 
 const BASE = 1_800_000_000_000
 const at = (seconds: number) => BASE + seconds * 1_000

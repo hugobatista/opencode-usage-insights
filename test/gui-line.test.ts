@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test"
-import type { Totals } from "../src/core"
-import { badgeForSession, badgeLabel, lineFor, lineTextFor, toneClass } from "../src/gui/line"
-import type { RuntimeMessage } from "../src/line"
-import { sessionSummaryLines } from "../src/panel-data"
-import type { Overview } from "../src/stats/queries"
+import type { Totals } from "../gui/lib/core"
+import { badgeForSession, badgeLabel, lineFor, lineTextFor } from "../gui/lib/gui-line"
+import type { RuntimeMessage } from "../gui/lib/line"
+import { sessionSummaryLines } from "../gui/lib/panel-data"
+import type { Overview } from "../server/stats/queries"
 
 const MODEL = { providerID: "opencode", id: "deepseek-v4.1-flash" }
 
@@ -208,11 +208,4 @@ describe("the desktop line helpers", () => {
     expect(text).not.toContain("≈")
   })
 
-  test("maps the line tones to the shared CSS classes", () => {
-    expect(toneClass("muted")).toBe("oui-tone-muted")
-    expect(toneClass("warning")).toBe("oui-tone-warning")
-    expect(toneClass("danger")).toBe("oui-tone-danger")
-    expect(toneClass("accent")).toBe("oui-tone-accent")
-    expect(toneClass(undefined)).toBe("oui-tone-base")
-  })
 })

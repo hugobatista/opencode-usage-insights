@@ -1,10 +1,10 @@
 import type { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
-import { createRecorder, type Recorder } from "../src/recorder"
+import { createRecorder, type Recorder } from "../server/recorder"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { openStatsDb, openStatsDbWrite } from "../src/stats/db"
+import { openStatsDb, openStatsDbWrite } from "../server/stats/db"
 
 const NOW = 1_000_000
 

@@ -9,7 +9,7 @@ on:
       - 'package.json'
       - 'bun.lock'
       - '.github/workflows/**'
-      - 'vite.config.ts'
+      - 'gui/**'
       - 'tsconfig*.json'
       - 'test/**'
   pull_request:
@@ -125,7 +125,7 @@ jobs:
       - name: Type check
         run: bun run typecheck
 
-      # The server, TUI, RPC contract, worker and the desktop CommonJS bundle.
+      # The server, TUI, RPC contract, worker and declarations (GUI is zero-build).
       - name: Build
         run: bun run build
 
@@ -142,7 +142,7 @@ jobs:
       - name: Platform check
         run: bun run check:platform
 
-      # The whole suite, rendering tests included: the TUI's native stack
+      # The whole suite, rendering tests included: the TUI native stack
       # (OpenTUI) is here.
       - name: Run tests
         run: bun test
@@ -151,11 +151,11 @@ jobs:
         run: bun run bench --budget
 
   test-min:
-    name: test (minimum host 2.5.0)
+    name: test (minimum host 2.6.3)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      OPENCODE_VERSION: "2.5.0"
+      OPENCODE_VERSION: "2.6.3"
 
     steps:
       - name: Checkout Code

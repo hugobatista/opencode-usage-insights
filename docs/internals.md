@@ -71,17 +71,22 @@ maintenance fails fast with a message instead of stalling the recorder.
 
 The server owns the canonical settings object in the plugin's KV
 (`ctx.storage`, key `settings`). A separate RPC (`usage-insights.settings`)
-provides `get`, a partial `set`, `reset` and an `updated` event. It is
-deliberately independent of the usage-data RPC: a database that cannot open must
-not take the settings editors with it, so the user can still change the line or
-turn the panels off while the panel data itself reports why it is unavailable.
+provides `get`, a partial `set`, `reset`, a read-only `version` and an `updated`
+event. It is deliberately independent of the usage-data RPC: a database that
+cannot open must not take the settings editors with it, so the user can still
+change the line or turn the panels off while the panel data itself reports why
+it is unavailable.
 
-Both clients use `src/settings-client.ts`. A save is optimistic in the UI and
-sends only the changed patch; the server merges it, sanitizes the result, writes
-the full object and emits the canonical envelope. The TUI and the Desktop ignore
-an event while they have an edit in flight and compare their own echo, so a
-remote update cannot overwrite text a user is typing. `server.connected`
-reconnects the event subscription after a server restart.
+The TUI uses `tui/settings-client.ts`; the Desktop GUI has its own sync helper in
+`gui/init.tsx` because Psychoscript cannot import `@opencode/client`. Both keep
+the same behaviour: a save is optimistic in the UI and sends only the changed
+patch; the server merges it, sanitizes the result, writes the full object and
+emits the canonical envelope. Both ignore an event while they have an edit in
+flight and compare their own echo, so a remote update cannot overwrite text a
+user is typing. The Desktop reconnects/reloads on `Server.Connected` and drops
+stale responses with a generation token when the routed session's server
+changes. The settings RPC also returns the installed plugin version for the
+Desktop **About** row, so the GUI never imports `package.json` or `server/version.ts`.
 
 The first `get` is a load barrier. Neither the TUI nor the Desktop starts the Go
 poll against the built-in defaults while the server's value is in flight, and
@@ -105,6 +110,26 @@ server process; change it with the environment and restart. If the database is
 unavailable at startup, the event stream stays alive and the next data request
 retries the open; only events after that open are recorded, because the host
 event stream is not replayed.
+
+## Shared pure kernel
+
+OpenCode 2.6 Desktop loads a Psychoscript plugin only from the folder containing
+`gui/plugin.toml`, and that folder may import only files inside itself (plus
+`@opencode/plugin`, `@opencode/ui` and documented runtime helpers). The
+formatting, validation, settings, quota and view-model modules shared by the
+server, TUI and GUI therefore live in `gui/lib/`. Server and TUI imports point at
+`../gui/lib/*` (or `../../gui/lib/*` from `server/stats/`); there is one source and
+no duplicated copy. `gui/lib` must stay pure: relative imports inside the folder
+only, with no `bun:*`, `node:*`, `@opencode/*`, `@opentui/*`, `solid-js`,
+`effect`, `@opencode/client`, DOM or `process` access. Host-bound bindings
+(`Rpc.define`, worker/service clients, TUI context) stay in `server/` and
+`tui/`; the TUI binds the same pure contracts locally in `tui/bindings.ts`, and
+server and TUI do not import each other. Pure RPC contracts live in
+`gui/lib/contracts.ts`. `test/migration.test.ts`
+and the migration verifier guard the purity rule, the manifest/version sync and
+the no-legacy-GUI boundary. The declarations in `dist/` mirror the source layout:
+`dist/server/index.d.ts`, `dist/server/rpc.d.ts`, `dist/tui/index.d.ts`,
+`dist/server/stats/` and `dist/gui/lib/`.
 
 ## The identity of a step
 
@@ -199,7 +224,7 @@ host's reported charge; the plugin does not recalculate it.
 | Surface | Source |
 | --- | --- |
 | Server recorder and backfill | `ctx.model.list()` → `ModelListOutput.data: ModelInfo[]` |
-| Live line (TUI and Desktop tooltip) | `data.location.model.list(location)` → `ModelInfo[] \| undefined` |
+| Live line (TUI and Desktop tooltip) | TUI: `data.location.model.list(location)`; Desktop: `/api/model` via `Server.RequestAsync` → `ModelInfo[]` |
 | Panel, sidebar, NDJSON, CLI report | stored `steps.list_cost` |
 | Desktop badge | stored `steps.cost` + `usage.cost` and `steps.list_cost`, served over `sessionTotals` |
 | `sess` segment (TUI) | `listCost` from the `sessionTotals` RPC |
@@ -382,7 +407,7 @@ projection beside it (`~113% at reset`) and the same average daily pace the TUI
 shows. If a real trend chart is ever wanted, the clients must record quota
 samples first.
 
-OpenCode 2.5 also has its own **Usage** dialog: Desktop's **View usage** lists
+OpenCode also has its own **Usage** dialog: Desktop's **View usage** lists
 the Go meters and Console budgets; the TUI `/usage` lists Console budgets and
 per-model remaining. The plugin does not duplicate the Console budget section;
 it adds the forecast, the average pace, the exact renewal, the TUI sidebar
@@ -490,13 +515,17 @@ stopped using an index. `bun run bench` checks the budgets on 20k steps,
 ## Testing the clients
 
 The TUI harness is the same one the tests and the documentation images use. The
-Desktop line helpers have their own pure tests (`test/gui-line.test.ts`),
-`test/gui-bundle.test.ts` evaluates the built CJS bundle with the app's shared
-modules, and `test/server.test.ts` drives the real server RPC through the
-worker. `test/limits.test.ts` keeps the client clamps and the RPC schema bounds
-in step, and `test/stats-client.test.ts` covers the worker start/shutdown and
-the separate read/maintenance watchdogs. `bun test` runs through
-`bunfig.toml`, which preloads `test/preload.ts`.
+Desktop line helpers have their own pure tests (`test/gui-line.test.ts`);
+`test/migration.test.ts` checks the Psychoscript folder boundary, shared-kernel
+purity, manifest/version sync and the documented capability/restart notes;
+`test/server.test.ts` drives the real server RPC through the worker.
+`test/limits.test.ts` keeps the client clamps and the RPC schema bounds in step,
+and `test/stats-client.test.ts` covers the worker start/shutdown and the
+separate read/maintenance watchdogs. `bun test` runs through `bunfig.toml`, which
+preloads `test/preload.ts`. The Desktop GUI has no bundle test: `bun run
+typecheck` checks `gui/tsconfig.json` against the host contract, the migration
+verifier covers its static rules, and the Desktop trust prompt/manual checklist
+validates the live window.
 Bun resolves the bare `solid-js` specifier to the package's server build, where
 signals do not track and render effects run once; the host resolves the client
 build (the one `@opentui/solid` uses internally). The preload points the

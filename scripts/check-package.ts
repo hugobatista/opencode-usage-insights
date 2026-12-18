@@ -1,17 +1,19 @@
 /**
  * Package smoke check, run after `bun run build`.
  *
- * It verifies that every published export points at a file, that the desktop
- * bundle is one CommonJS file requiring only modules the app provides, and
- * that the worker was emitted. This is the check CI runs after the build; the
- * Vite preset already refuses an unsupported module, and this catches a stale
- * package manifest or a forgotten build step.
+ * It verifies that every published export points at a file, that the
+ * zero-build Psychoscript GUI folder and its manifest are present, that
+ * `plugin.toml` stays in sync with `package.json`, and that the emitted
+ * server/TUI/RPC/worker outputs and declarations exist. This catches a stale
+ * package manifest or a forgotten build step; `verify-migration.mjs` checks
+ * the GUI static rules.
  */
 import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
 const root = join(import.meta.dir, "..")
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+  version?: string
   exports?: Record<string, unknown>
   files?: string[]
 }
@@ -39,38 +41,32 @@ for (const [name, entry] of Object.entries(pkg.exports ?? {})) {
   if (!existsSync(join(root, file))) fail(`export ${name} points at missing ${file}`)
 }
 
-for (const file of ["dist/gui-experimental.cjs", "dist/stats-worker.js", "dist/rpc.js", "dist/index.js", "dist/tui.js"]) {
-  if (!existsSync(join(root, file))) fail(`missing ${file}`)
-}
+if (!pkg.files?.includes("gui")) fail('package.json "files" must include the GUI manifest folder (gui)')
+if (!existsSync(join(root, "gui", "plugin.toml"))) fail("missing gui/plugin.toml")
+if (!existsSync(join(root, "gui", "init.tsx"))) fail("missing gui/init.tsx")
+if (!existsSync(join(root, "gui", "tsconfig.json"))) fail("missing gui/tsconfig.json")
 
-const gui = readFileSync(join(root, "dist/gui-experimental.cjs"), "utf8")
-if (/\bimport\s*\(/.test(gui)) fail("the GUI bundle contains a dynamic import")
-const required = new Set<string>()
-for (const match of gui.matchAll(/require\("([^"]+)"\)/g)) {
-  const name = match[1]
-  if (name !== undefined) required.add(name)
+const manifest = readFileSync(join(root, "gui", "plugin.toml"), "utf8")
+const version = /^version\s*=\s*"([^"]+)"/m.exec(manifest)?.[1]
+if (version === undefined) fail("gui/plugin.toml has no version")
+if (version !== pkg.version) fail(`gui/plugin.toml version ${version} does not match package.json ${pkg.version}`)
+
+for (const required of [
+  "dist/server/stats-worker.js",
+  "dist/server/rpc.js",
+  "dist/server/index.js",
+  "dist/tui/index.js",
+  "dist/server/index.d.ts",
+  "dist/tui/index.d.ts",
+  "dist/server/rpc.d.ts",
+  "dist/gui/lib/contracts.d.ts",
+]) {
+  if (!existsSync(join(root, required))) fail(`missing ${required}`)
 }
-const allowed = new Set([
-  "effect",
-  "solid-js",
-  "solid-js/web",
-  "solid-js/store",
-  "@opencode/plugin/gui",
-  "@opencode/plugin/gui/main",
-  "@opencode/plugin/gui/file",
-  "@opencode/plugin/gui/review",
-  "@opencode/plugin/gui/browser",
-  "@opencode/plugin/rpc",
-  "@opencode/schema/rpc",
-  "@opencode/client",
-  "@opencode/client/effect",
-  "@opencode/client/solid",
-])
-for (const name of required) {
-  if (!allowed.has(name)) fail(`the GUI bundle requires a module the app does not provide: ${name}`)
-  if (name.startsWith("bun:") || name.startsWith("node:")) fail(`the GUI bundle requires a Node/Bun module: ${name}`)
+if (existsSync(join(root, "dist", "gui-experimental.cjs"))) {
+  fail("legacy dist/gui-experimental.cjs is still present")
 }
 
 console.log(
-  `check:package ok · ${Object.keys(pkg.exports ?? {}).length} exports · gui requires ${[...required].sort().join(", ")}`,
+  `check:package ok · ${Object.keys(pkg.exports ?? {}).length} exports · GUI gui/plugin.toml · version ${version}`,
 )

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { costOf, priceOf, priceTable, type ModelInfoLike } from "../src/pricing"
+import { costOf, priceOf, priceTable, type ModelInfoLike } from "../gui/lib/pricing"
 
 const GO = { providerID: "opencode-go", modelID: "deepseek-v4.1-flash" }
 

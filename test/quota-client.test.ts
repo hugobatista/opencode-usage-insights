@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { fetchGoQuota, normalizeQuota } from "../src/quota-client"
+import { fetchGoQuota, normalizeQuota } from "../tui/quota-client"
 
 const DATA = {
   workspace: { id: "wrk_test", name: "Default", usageURL: "https://opencode.ai/console/wrk_test/activity/overview" },

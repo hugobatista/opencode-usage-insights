@@ -21,6 +21,56 @@ Restart OpenCode and send a prompt: the line appears above the composer.
 window connected to the server. Manual config and local checkout are in
 [docs/configuration.md](docs/configuration.md#install).
 
+### Upgrading from the legacy Desktop GUI (0.6.x / OpenCode 2.5)
+
+**Release notes (0.7.0):** the Desktop GUI is now a zero-build Psychoscript
+folder (`gui/`); the migrated release requires OpenCode `>=2.6.3` (Desktop
+2.6.3+ for the GUI), keeps the existing server, TUI, RPC, settings, debug and
+database formats, and needs a background-service restart after upgrading from
+the legacy bundle.
+
+OpenCode 2.6 Desktop ignores the legacy 2.5 CommonJS GUI bundle and loads the
+zero-build Psychoscript folder `gui/` instead. The migrated release (`0.7.0`)
+requires OpenCode `>=2.6.3` (Desktop 2.6.3+ for the GUI). The last legacy
+release stays frozen for older hosts:
+
+| Host | Install |
+| --- | --- |
+| OpenCode `<2.6` | pin `opencode-usage-insights@0.6.0` (2.5 line, legacy GUI) |
+| OpenCode `>=2.6.3` | current release (`0.7.0`+), zero-build GUI in `gui/` |
+
+OpenCode 2.6.0–2.6.2 are not supported by this release; `0.6.0` still provides
+its server/TUI parts there, without the Desktop GUI. Shared server settings,
+history and database formats are preserved; the legacy Desktop panel's local
+view/sort/filter state is not carried over to the new plain JSON store and
+resets once.
+
+**Restart the background service after upgrading.** OpenCode's background
+service caches package entrypoints from `package.json` at startup. After
+installing a release that changes `exports` or the GUI target (legacy
+`dist/gui-experimental.cjs` → `gui/plugin.toml`), restart the service
+(`opencode service restart`, or stop/start the service/app), not only the
+Desktop window. A stale cache logs `Unsupported ./gui-experimental target` or
+`ignoring invalid ./gui-experimental export` pointing at the old bundle.
+
+## Permissions and trust
+
+The Desktop GUI is a local zero-build Psychoscript folder (`gui/`) loaded from
+the local sidecar only. Its manifest (`gui/plugin.toml`) requests one
+capability:
+
+- `server-write` — allows mutating requests to OpenCode servers, including the
+  settings, debug and usage `Server.RpcAsync` calls and the maintenance actions
+  (`prune`, `wipe`, `vacuum`, `backfill`, `backfillHost`).
+
+OpenCode Desktop's trust prompt lists the manifest folder's provenance and asks
+you to enable the plugin and grant this capability. Approval is tied to the
+SHA-256 hash of the manifest folder's files, so editing any GUI file asks
+again. Disable or remove the plugin in **Settings → Extensions → Plugins** (or
+remove it from `opencode.json(c)`). The server/TUI parts work with remote
+servers; a plugin installed only on a remote server provides its server/TUI
+parts but no Desktop GUI on that remote session.
+
 ## What you get
 
 - **Cost per turn and session.** What the host charged; list-price estimates,
@@ -40,9 +90,10 @@ window connected to the server. Manual config and local checkout are in
   cost to start a session per agent, and up to five selectable recommendations
   with affected items in their detail.
 - **Private by design.** SQLite on your server, no prompts or responses stored,
-  no third-party requests. TUI and Desktop, local or remote. An explicit
-  maintenance action can copy derived agent names, tool names and sizes from
-  OpenCode's own database; never its content.
+  no third-party requests. TUI and server parts work local or remote; the
+  Desktop GUI loads from the local sidecar. An explicit maintenance action can
+  copy derived agent names, tool names and sizes from OpenCode's own database;
+  never its content.
 
 ## See it in action
 
@@ -92,7 +143,8 @@ insights** in the Desktop, or run `/insights-settings` in the TUI. [All settings
 
 ## Requirements
 
-- **OpenCode V2** `>=2.5.0`; OpenCode Desktop 2.5+ for the GUI part.
+- **OpenCode** `>=2.6.3`; OpenCode Desktop 2.6.3+ for the GUI part. Legacy
+  OpenCode `<2.6`: pin `opencode-usage-insights@0.6.0`.
 - **Bun** only for development. SQLite comes from `bun:sqlite`: nothing to
   compile on install.
 - Linux, macOS and Windows. The database lives in the per-user state directory.
@@ -101,21 +153,32 @@ insights** in the Desktop, or run `/insights-settings` in the TUI. [All settings
 
 ```sh
 bun install
-bun run typecheck
-bun run build
+bun run typecheck     # root server/TUI + gui/ Psychoscript program
+bun run build         # server/TUI/RPC/worker + declarations; the GUI is zero-build
 bun test
 bun run check:package
-bun run demo         # print the line and every view from a seeded database
-bun run docs:images  # re-render the TUI screenshots (needs ImageMagick)
+bun run demo          # print the line and every view from a seeded database
+bun run docs:images   # re-render the TUI screenshots (needs ImageMagick)
 bun run docs:annotate # add callouts to the Desktop/sidebar captures (needs Pillow)
-bun run dev:gui      # rebuild the Desktop part on change
 ```
 
-The pure layers (`src/core.ts`, `src/line.ts`, `src/panel-data.ts`, `src/stats/`)
-have no host imports. The recorder is `src/recorder.ts`; the RPC, service and
-worker are `src/rpc*.ts`, `src/service.ts`, `src/stats-worker.ts` and
-`src/stats-client.ts`; the TUI is `src/tui.tsx`, `src/panel.tsx` and
-`src/sidebar.tsx`; the Desktop is `src/gui.tsx` and `src/gui/`.
+The Desktop GUI is zero-build source in `gui/`: `plugin.toml`, `init.tsx`,
+`panels.ts`, `settings-page.ts`, `api.ts`, `ui.ts`, `locales/en.json`,
+`icons/usage.svg` and the shared pure kernel in `gui/lib/`. Reload it directly
+with `opencode-desktop --plugin-dir ./gui --plugin-hot` (or edit and approve the
+new folder hash in Desktop); there is no Vite or CommonJS bundle step.
+`bun run build` still emits the server, TUI, RPC, worker and declaration outputs
+in `dist/`.
+
+The pure layers shared by the server, TUI and GUI live in `gui/lib/` (`core`,
+`line`, `panel-data`, `pricing`, `quota`, `settings`, `fixed-context`,
+`insights-lines`, `text`, `limits`, `types`, `usage`, `contracts`); they have no
+host imports. They live inside the manifest folder because Psychoscript can
+only import files inside that folder. The server side is in `server/`:
+`server/index.ts`, `server/recorder.ts`, `server/rpc.ts`, `server/settings-rpc.ts`,
+`server/debug-rpc.ts`, `server/service.ts`, `server/stats-client.ts`,
+`server/stats-worker.ts` and `server/stats/`; the TUI is `tui/index.tsx`,
+`tui/panel.tsx`, `tui/sidebar.tsx` and its TUI-only clients.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the ground rules and the pre-release
 checklist, and [docs/internals.md](docs/internals.md) for the schema, performance

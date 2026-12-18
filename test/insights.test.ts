@@ -9,7 +9,7 @@ import {
   fixedContextSamples,
   startCost,
   type ContextStats,
-} from "../src/stats/insights"
+} from "../server/stats/insights"
 import {
   openStatsDb,
   recordCompaction,
@@ -17,9 +17,9 @@ import {
   recordPrompt,
   recordStep,
   upsertSession,
-} from "../src/stats/db"
-import { pruneOlderThan, wipeAll } from "../src/stats/maintenance"
-import { migrate } from "../src/stats/migrate"
+} from "../server/stats/db"
+import { pruneOlderThan, wipeAll } from "../server/stats/maintenance"
+import { migrate } from "../server/stats/migrate"
 
 const BASE = 1_800_000_000_000
 const MIN = 60_000

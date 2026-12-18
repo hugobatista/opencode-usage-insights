@@ -3,8 +3,8 @@ import { describe, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { backfillFromHost, hostDataDir, resolveHostDbPath } from "../src/stats/host-backfill"
-import { openStatsDb, recordStep, recordPrompt, upsertSession } from "../src/stats/db"
+import { backfillFromHost, hostDataDir, resolveHostDbPath } from "../server/stats/host-backfill"
+import { openStatsDb, recordStep, recordPrompt, upsertSession } from "../server/stats/db"
 
 function makeHost(path: string): void {
   const host = new Database(path, { create: true })

@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import type { OpenCodeClient } from "@opencode/client"
-import { createSettingsSync } from "../src/settings-client"
+import { createSettingsSync } from "../tui/settings-client"
 import {
   defaultSettingsEnvelope,
   mergeUsageSettings,
   type UsageSettingsEnvelope,
   type UsageSettingsPatch,
-} from "../src/settings"
+} from "../gui/lib/settings"
 
 type EventHandler = (event: { data?: unknown }) => void
 

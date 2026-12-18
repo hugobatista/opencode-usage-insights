@@ -25,16 +25,17 @@ Desktop reads only `opencode.json(c)`. If the plugin is in
 `~/.config/opencode/cli.json`, move that entry to `opencode.json(c)` and remove
 it from `cli.json`; keeping both loads the TUI part twice.
 
-To register a local checkout, point at the package root, not `src/`. The server,
-TUI and RPC exports load `src/` directly, so source edits need no server rebuild;
-after changing them, reload the plugin (or restart the background service with
-`opencode service restart`). The Desktop GUI is still a prebuilt bundle: install
-dependencies and build it once, and rebuild after GUI or RPC changes:
+To register a local checkout, point at the package root, not `server/`, `tui/` or
+`gui/`. The server, TUI and RPC exports load `server/`/`tui/` source directly,
+and the Desktop GUI is the zero-build
+Psychoscript folder `gui/` referenced by `exports["./gui-experimental"]` →
+`gui/plugin.toml`, so GUI source edits need no bundle step. Install dependencies
+once with `bun install`; `bun run build` only regenerates the `dist/` server/TUI/
+RPC/worker outputs and declarations used for packaging.
 
 ```sh
 cd /home/you/code/projects/opencode-usage-insights
 bun install
-bun run build
 ```
 
 ```jsonc
@@ -42,9 +43,21 @@ bun run build
 { "plugins": [{ "package": "/home/you/code/projects/opencode-usage-insights" }] }
 ```
 
-For GUI development, keep `bun run dev:gui` running; each rebuild reloads the
-Desktop bundle in every window. The host's `/usage` command stays the place for
-Console budget details; the plugin command is `/usage-insights`.
+After changing server/TUI/RPC sources, reload the plugin (or restart the
+background service with `opencode service restart`). After changing `exports` or
+the GUI target — including upgrading from the legacy CommonJS bundle — restart
+the background service (`opencode service restart`, or stop/start the
+service/app), not only Desktop, because the service caches package entrypoints
+at startup. Stale logs show `Unsupported ./gui-experimental target` or
+`ignoring invalid ./gui-experimental export` for the old bundle.
+
+For GUI development, reload the folder directly with
+`opencode-desktop --plugin-dir ./gui --plugin-hot` (or edit and approve the new
+folder hash in the Desktop trust prompt). Saving a GUI file reloads it in place
+and asks for trust approval again when the folder's SHA-256 hash changes. The
+Desktop GUI loads from the local sidecar only; remote servers still serve their
+server/TUI parts. The host's `/usage` command stays the place for Console budget
+details; the plugin command is `/usage-insights`.
 
 Restart OpenCode and send a prompt to verify: the line appears above the
 composer, the Desktop badge appears in the session header, and `/usage-insights`

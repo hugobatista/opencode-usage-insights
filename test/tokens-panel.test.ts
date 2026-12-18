@@ -1,13 +1,13 @@
 import type { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
-import { buildPanel, type PanelRequest } from "../src/panel-build"
+import { buildPanel, type PanelRequest } from "../server/panel-build"
 import {
   openStatsDb,
   recordContextItem,
   recordPrompt,
   recordStep,
   upsertSession,
-} from "../src/stats/db"
+} from "../server/stats/db"
 
 const BASE = 1_800_000_000_000
 const MIN = 60_000

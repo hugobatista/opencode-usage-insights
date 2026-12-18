@@ -90,7 +90,7 @@ jobs:
         version="$VERSION"
         mkdir -p release-assets
         # The tarball is what the npm registry serves: the package's own "files"
-        # list, packed by the same toolchain, with dist/stats/ in place.
+        # list, packed by the same toolchain, with dist/server/stats/ in place.
         bun pm pack --ignore-scripts --destination release-assets
         # The zip is the hand-download form.
         zip -r "release-assets/dist-v$version.zip" dist

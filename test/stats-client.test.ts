@@ -2,10 +2,10 @@ import { afterAll, describe, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { DEFAULT_SETTINGS } from "../src/panel-data"
-import { createService } from "../src/service"
-import { openStatsDb, openStatsDbReadOnly, recordStep, upsertSession } from "../src/stats/db"
-import { StatsClient } from "../src/stats-client"
+import { DEFAULT_SETTINGS } from "../gui/lib/panel-data"
+import { createService } from "../server/service"
+import { openStatsDb, openStatsDbReadOnly, recordStep, upsertSession } from "../server/stats/db"
+import { StatsClient } from "../server/stats-client"
 
 const directory = mkdtempSync(join(tmpdir(), "usage-insights-client-"))
 const path = join(directory, "usage.db")

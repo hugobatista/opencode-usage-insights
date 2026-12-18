@@ -141,7 +141,7 @@ reports as p50/p90/p99.
 
 ## OpenCode Go
 
-OpenCode 2.5 already has a native usage dialog. The plugin's `go` view adds the
+OpenCode already has a native usage dialog. The plugin's `go` view adds the
 monthly forecast, the average daily pace, the exact renewal instant, and
 current-versus-forecast bars in the Desktop panel. `/usage` remains the host's
 command; the plugin command is `/usage-insights`.

@@ -1,10 +1,10 @@
 import type { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
-import { buildPanel, detailLabel, type PanelRequest } from "../src/panel-build"
-import { defaultSort, nextSort, sortKeys } from "../src/panel-data"
-import { PANEL_VIEWS, sanitizeSettings, type PanelLine, type PanelView } from "../src/panel-data"
-import { openStatsDb, recordPrompt, recordStep, recordUsage, upsertSession } from "../src/stats/db"
-import { dbInfo, type DbInfo } from "../src/stats/maintenance"
+import { buildPanel, detailLabel, type PanelRequest } from "../server/panel-build"
+import { defaultSort, nextSort, sortKeys } from "../gui/lib/panel-data"
+import { PANEL_VIEWS, sanitizeSettings, type PanelLine, type PanelView } from "../gui/lib/panel-data"
+import { openStatsDb, recordPrompt, recordStep, recordUsage, upsertSession } from "../server/stats/db"
+import { dbInfo, type DbInfo } from "../server/stats/maintenance"
 
 /**
  * Every view, built from a seeded in-memory database. The panel component only

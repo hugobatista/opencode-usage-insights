@@ -4,7 +4,9 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
-    "lib": ["ESNext"],
+    "lib": [
+      "ESNext"
+    ],
     "jsx": "react-jsx",
     "jsxImportSource": "@opentui/solid",
     "strict": true,
@@ -12,8 +14,15 @@
     "noEmit": true,
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
-    "types": ["node", "bun"]
+    "types": [
+      "node",
+      "bun"
+    ]
   },
-  "include": ["src", "test", "scripts"],
-  "exclude": ["src/gui.tsx", "src/gui", "src/debug-section.tsx"]
+  "include": [
+    "server",
+    "tui",
+    "test",
+    "scripts"
+  ]
 }
