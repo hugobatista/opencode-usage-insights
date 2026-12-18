@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
-import { cacheDrop, stepGap, type AssistantMessage } from "../src/core"
-import { openStatsDb, recordCompaction, recordStep, upsertSession, type StepRecord } from "../src/stats/db"
+import { cacheDrop, stepGap, type AssistantMessage } from "../gui/lib/core"
+import { openStatsDb, recordCompaction, recordStep, upsertSession, type StepRecord } from "../server/stats/db"
 import {
   switchesOf,
   stepRows,
@@ -19,8 +19,8 @@ import {
   periodStart,
   periodsOf,
   ttlEvidenceOf,
-} from "../src/stats/aggregates"
-import { filterOptions, modelKey, percentile } from "../src/stats/queries"
+} from "../server/stats/aggregates"
+import { filterOptions, modelKey, percentile } from "../server/stats/queries"
 
 /**
  * What the analysis layer answers, on a database with every awkward case in it:

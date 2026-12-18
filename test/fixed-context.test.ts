@@ -9,8 +9,8 @@ import {
   type FixedContextSample,
   type FixedContextSkillEntry,
   type FixedContextUsage,
-} from "../src/fixed-context"
-import { createFixedContextClient } from "../src/fixed-context-client"
+} from "../gui/lib/fixed-context"
+import { createFixedContextClient } from "../tui/fixed-context-client"
 
 const SAMPLE: FixedContextSample = { agent: "build", directory: "/code/app", sessionID: "ses_1", steps: 8 }
 

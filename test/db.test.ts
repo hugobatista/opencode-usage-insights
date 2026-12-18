@@ -13,7 +13,7 @@ import {
   recordStep,
   recordUsage,
   upsertSession,
-} from "../src/stats/db"
+} from "../server/stats/db"
 
 const POSIX = process.platform !== "win32"
 const BASE = 1_800_000_000_000

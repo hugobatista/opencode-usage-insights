@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { MAX_HISTORY_WIDTH, MAX_PANEL_WIDTH, MAX_TURNS, clampPanelWidth, clampTurnsLimit, panelColumns } from "../src/limits"
-import { UsageInsights } from "../src/rpc"
+import { MAX_HISTORY_WIDTH, MAX_PANEL_WIDTH, MAX_TURNS, clampPanelWidth, clampTurnsLimit, panelColumns } from "../gui/lib/limits"
+import { UsageInsights } from "../server/rpc"
 
 describe("the shared request limits", () => {
   test("match the RPC schemas", () => {

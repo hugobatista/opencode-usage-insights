@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { isToken, sanitizeLabel, sanitizeText, TEXT_LIMIT } from "../src/text"
+import { isToken, sanitizeLabel, sanitizeText, TEXT_LIMIT } from "../gui/lib/text"
 
 /**
  * Text hygiene: the values that come from outside the plugin (a gateway header,

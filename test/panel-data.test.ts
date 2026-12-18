@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { formatClock } from "../src/core"
-import type { TurnUsage } from "../src/stats/queries"
+import { formatClock } from "../gui/lib/core"
+import type { TurnUsage } from "../server/stats/queries"
 import {
   CLIENT_VIEWS,
   DEFAULT_SETTINGS,
@@ -43,10 +43,10 @@ import {
   turnsLines,
   viewBar,
   type PanelLine,
-} from "../src/panel-data"
-import type { LatencyReport } from "../src/stats/aggregates"
-import type { CacheDropRow } from "../src/stats/aggregates"
-import type { ModelUsage, Overview, SessionUsage } from "../src/stats/queries"
+} from "../gui/lib/panel-data"
+import type { LatencyReport } from "../server/stats/aggregates"
+import type { CacheDropRow } from "../server/stats/aggregates"
+import type { ModelUsage, Overview, SessionUsage } from "../server/stats/queries"
 
 const text = (lines: readonly PanelLine[]) => lines.map((line) => line.text).join("\n")
 const find = (lines: readonly PanelLine[], needle: string) => lines.find((line) => line.text.includes(needle))

@@ -9,15 +9,15 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Database } from "bun:sqlite"
-import type { Totals } from "../src/core"
-import type { RuntimeMessage, RuntimeModelRef, RuntimeTokenUsage } from "../src/line"
+import type { Totals } from "../gui/lib/core"
+import type { RuntimeMessage, RuntimeModelRef, RuntimeTokenUsage } from "../gui/lib/line"
 import {
   openStatsDb,
   recordContextItem,
   recordPrompt,
   recordStep,
   upsertSession,
-} from "../src/stats/db"
+} from "../server/stats/db"
 
 /** Monday 12 October 2026, 08:00 UTC — the clock the demo data is built on. */
 const BASE = Date.UTC(2026, 9, 12, 8, 0, 0)

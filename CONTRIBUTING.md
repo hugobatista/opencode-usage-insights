@@ -47,28 +47,40 @@ with the host.
    ```
 5. **Make your changes** and validate before pushing:
    ```bash
-   bun run typecheck && bun run build && bun test && bun run check:package
+   bun run typecheck && bun run build && bun test && bun run check:package && bun run check:tarball
    ```
 6. **Push and open a PR** against the `main` branch, filling in the PR template completely.
 
 ## Ground Rules for This Plugin
 
-- `src/core.ts`, `src/line.ts`, `src/panel-data.ts`, `src/pricing.ts`,
-  `src/stats/` and `src/text.ts` must stay free of host imports
-  (`@opencode/*`, `@opentui/*`, `solid-js`) so they remain unit-testable
-  without a TUI runtime.
-- `src/gui/**` is browser code: no `bun:*`, no `node:*`, no `bun:sqlite` and no
-  `@opencode/ui`/`@opencode/session-ui`. It may import `effect`, `solid-js`,
-  `@opencode/plugin/gui`, `@opencode/plugin/rpc` and `@opencode/client`, which
-  the Desktop provides. Render controls with `ctx.ui` and the app's v2 CSS
-  tokens; `scripts/check-package.ts` fails on a forbidden module in the bundle.
-- The usage RPC (`src/rpc.ts`) is a security boundary. A new method needs a
+- The pure kernel shared by the server, TUI and Desktop lives in `gui/lib/`.
+  Those files must stay self-contained: relative imports inside `gui/lib/` only
+  and no `bun:*`, `node:*`, `@opencode/*`, `@opentui/*`, `solid-js`, `effect`,
+  `@opencode/client`, DOM or `process` access. `test/migration.test.ts` and the
+  migration verifier guard that rule. Server/TUI import the kernel with relative
+  paths; `server/stats/` stays free of host runtime imports so it remains
+  testable without a TUI runtime.
+- `gui/` is a zero-build Psychoscript folder loaded by OpenCode 2.6 Desktop from
+  the local sidecar, not browser code: no npm packages, `@opencode/client`,
+  `effect`, `solid-js`, DOM/CSS, Node/Bun APIs, bundler asset queries or Vite.
+  It may import only `@opencode/plugin`, `@opencode/ui`, `@rune/signal` and local
+  files inside `gui/`. The host-bound `Rpc.define` bindings and worker/TUI
+  clients stay in `server/` and `tui/`; pure contracts live in `gui/lib/contracts.ts`. The
+  manifest declares only capabilities actually used (`server-write` for the
+  plugin RPCs) and the README documents the trust prompt, hash re-approval and
+  how to disable the plugin.
+- `gui/plugin.toml` and `package.json` versions must stay equal; the unused
+  legacy GUI bundle, Vite configs and legacy GUI tsconfigs must not be
+  reintroduced. After changing `exports` or the GUI target, note that OpenCode's
+  background service caches package entrypoints and needs `opencode service
+  restart`.
+- The usage RPC (`server/rpc.ts`) is a security boundary. A new method needs a
   closed JSON Schema, a bounded input, a server-side clamp, and a test for the
   read-only and maintenance paths. Do not add SQL, a filesystem path or an
   import/export operation to the RPC.
 - The worker is the only reader for the panel and the turn history. Server
-  request handlers must not query SQLite directly; go through `src/service.ts`
-  and `src/stats-client.ts`, and keep the worker read-only for queries.
+  request handlers must not query SQLite directly; go through `server/service.ts`
+  and `server/stats-client.ts`, and keep the worker read-only for queries.
 - Every view or line change needs a test at the level it lives at: pure text for
   the view models, the shared harness (`test/harness.ts`) for slots, commands
   and the line, and a render test for anything that changes JSX.
@@ -113,8 +125,11 @@ bun run bench --full  # budgets at 120k steps
 npm pack --dry-run
 ```
 
-Inspect the pack list (`dist/`, `docs/`, `README.md`, `CONTRIBUTING.md`,
-`LICENSE` only). Scan for secrets before `npm publish`.
+Inspect the pack list (`server/`, `tui/`, `gui/`, `dist/`, `docs/`, `README.md`,
+`CONTRIBUTING.md`, `LICENSE` only). Scan for secrets before `npm publish`.
+Do not publish, tag or push a release without explicit authorization; the
+migration's breaking GUI change needs the frozen `0.6.0` pin for OpenCode
+`<2.6` and the background-service restart note in the update notes.
 
 ## Response Time Expectations
 

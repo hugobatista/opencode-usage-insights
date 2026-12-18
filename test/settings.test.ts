@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { DEFAULT_FIELDS, DEFAULT_LABELS } from "../src/core"
-import { UsageInsightsSettings } from "../src/settings-rpc"
+import { DEFAULT_FIELDS, DEFAULT_LABELS } from "../gui/lib/core"
+import { UsageInsightsSettings } from "../server/settings-rpc"
 import {
   DEFAULT_USAGE_SETTINGS,
   MAX_LABEL_LENGTH,
@@ -14,7 +14,7 @@ import {
   sanitizeSettingsEnvelope,
   sanitizeUsageSettings,
   serverPolicy,
-} from "../src/settings"
+} from "../gui/lib/settings"
 
 describe("the shared settings model", () => {
   test("the defaults are fresh objects, not the module constant", () => {

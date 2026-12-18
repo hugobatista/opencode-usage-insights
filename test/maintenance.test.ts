@@ -3,8 +3,8 @@ import { describe, expect, test } from "bun:test"
 import { mkdtempSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { openStatsDb, recordCompaction, recordPrompt, recordStep, recordUsage, upsertSession } from "../src/stats/db"
-import { backfillListCost, dbInfo, pruneOlderThan, vacuum, wipeAll } from "../src/stats/maintenance"
+import { openStatsDb, recordCompaction, recordPrompt, recordStep, recordUsage, upsertSession } from "../server/stats/db"
+import { backfillListCost, dbInfo, pruneOlderThan, vacuum, wipeAll } from "../server/stats/maintenance"
 
 const DAY = 24 * 60 * 60 * 1000
 const NOW = 1_800_000_000_000

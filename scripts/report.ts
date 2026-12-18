@@ -11,8 +11,8 @@
  * and the TUI never drift apart.
  */
 import { existsSync, readFileSync } from "node:fs"
-import { buildPanel, type PanelRequest } from "../src/panel-build"
-import { DIMENSIONS, GRANULARITIES, PANEL_VIEWS, RANGE_KEYS, count, type DimensionKey, type Granularity, type PanelLine, type PanelView, type RangeKey } from "../src/panel-data"
+import { buildPanel, type PanelRequest } from "../server/panel-build"
+import { DIMENSIONS, GRANULARITIES, PANEL_VIEWS, RANGE_KEYS, count, type DimensionKey, type Granularity, type PanelLine, type PanelView, type RangeKey } from "../gui/lib/panel-data"
 import {
   cacheDropsOf,
   cachePairs,
@@ -28,8 +28,8 @@ import {
   stepRows,
   switchesOf,
   ttlEvidenceOf,
-} from "../src/stats/aggregates"
-import { exportNdjson, importNdjson, openStatsDb } from "../src/stats/db"
+} from "../server/stats/aggregates"
+import { exportNdjson, importNdjson, openStatsDb } from "../server/stats/db"
 import {
   agents,
   billedTokens,
@@ -39,10 +39,10 @@ import {
   recommend,
   sourceAttribution,
   startCost,
-} from "../src/stats/insights"
-import { dbInfo, pruneOlderThan, vacuum } from "../src/stats/maintenance"
-import { defaultDbPath, resolveDbPath } from "../src/stats/paths"
-import { models, otherUsage, otherUsageRows, overview, sessions } from "../src/stats/queries"
+} from "../server/stats/insights"
+import { dbInfo, pruneOlderThan, vacuum } from "../server/stats/maintenance"
+import { defaultDbPath, resolveDbPath } from "../server/stats/paths"
+import { models, otherUsage, otherUsageRows, overview, sessions } from "../server/stats/queries"
 
 type Args = {
   view: PanelView | "all"

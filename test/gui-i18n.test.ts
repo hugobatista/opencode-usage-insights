@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import en from "../src/gui/i18n/en"
+import en from "../gui/locales/en.json"
 
 test("the desktop panels use their product names", () => {
   expect(en["panel.title"]).toBe("Usage insights")

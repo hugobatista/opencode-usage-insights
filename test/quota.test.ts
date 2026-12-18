@@ -13,7 +13,7 @@ import {
   formatCountdown,
   type GoMeter,
   type GoQuota,
-} from "../src/quota"
+} from "../gui/lib/quota"
 
 const DAY = 24 * 60 * 60 * 1000
 const END = Date.UTC(2026, 11, 15, 0, 0, 0)

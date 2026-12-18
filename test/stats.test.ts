@@ -14,7 +14,7 @@ import {
   recordUsage,
   upsertSession,
   type StepRecord,
-} from "../src/stats/db"
+} from "../server/stats/db"
 import {
   cacheDropsOf,
   cachePairs,
@@ -24,7 +24,7 @@ import {
   periodsOf,
   stepRows,
   ttlEvidenceOf,
-} from "../src/stats/aggregates"
+} from "../server/stats/aggregates"
 import {
   cacheHitRatio,
   filterOptions,
@@ -39,7 +39,7 @@ import {
   timeline,
   turns,
   type Range,
-} from "../src/stats/queries"
+} from "../server/stats/queries"
 
 function freshDb(): Database {
   return openStatsDb(":memory:")

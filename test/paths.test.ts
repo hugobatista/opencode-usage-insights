@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join, sep } from "node:path"
-import { defaultDbPath, ensureRegularFile, expandHome, resolveDbPath } from "../src/stats/paths"
+import { defaultDbPath, ensureRegularFile, expandHome, resolveDbPath } from "../server/stats/paths"
 
 /**
  * Where the database lives, on every OS, and what the plugin refuses to open.

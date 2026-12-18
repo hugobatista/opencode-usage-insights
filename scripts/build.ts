@@ -1,7 +1,7 @@
 // Build the npm entrypoints: the server, the TUI, the RPC contract and the
-// database worker with Bun, and the desktop GUI as one CommonJS bundle with
-// Vite. Host-provided modules stay external so the plugin uses the host
-// runtime.
+// database worker with Bun, plus their TypeScript declarations. The Desktop GUI
+// is a zero-build Psychoscript folder (`gui/`) and is not bundled here.
+// Host-provided modules stay external so the plugin uses the host runtime.
 import solidPlugin from "@opentui/solid/bun-plugin"
 import { existsSync, renameSync, rmSync } from "node:fs"
 import { join } from "node:path"
@@ -17,7 +17,7 @@ const previous = join(root, ".dist-old")
 rmSync(staging, { recursive: true, force: true })
 
 const result = await Bun.build({
-  entrypoints: ["src/index.ts", "src/tui.tsx", "src/rpc.ts", "src/stats-worker.ts"],
+  entrypoints: ["server/index.ts", "tui/index.tsx", "server/rpc.ts", "server/stats-worker.ts"],
   outdir: staging,
   target: "bun",
   format: "esm",
@@ -30,11 +30,9 @@ const result = await Bun.build({
     "@opencode/plugin/tui",
     "@opencode/plugin/tui/context",
     "@opencode/plugin/rpc",
-    "@opencode/plugin/gui",
     "@opencode/theme",
     "@opentui/core",
     "@opentui/solid",
-    "effect",
     "solid-js",
   ],
 })
@@ -49,6 +47,9 @@ if (!result.success) {
 
 // Run the TypeScript entry directly: `tsc` on PATH depends on node_modules/.bin
 // and resolves to a .cmd shim on Windows, which spawn cannot execute.
+// Declarations are emitted from the repository root so the shared pure kernel
+// in `gui/lib` is included; the layout mirrors the source tree
+// (`dist/server/`, `dist/tui/`, `dist/gui/lib/`).
 const tsc = join(root, "node_modules", "typescript", "lib", "tsc.js")
 const declarations = Bun.spawnSync([process.execPath, tsc, "-p", "tsconfig.build.json", "--outDir", staging], {
   cwd: root,
@@ -56,21 +57,6 @@ const declarations = Bun.spawnSync([process.execPath, tsc, "-p", "tsconfig.build
 })
 if (declarations.exitCode !== 0) {
   console.error("tsc declarations failed")
-  process.exit(1)
-}
-
-// Vite reads vite.config.ts, compiles Solid JSX and writes the single
-// gui-experimental.cjs bundle into the staging directory. The preset keeps the
-// host modules external and does not empty the directory, so the server, TUI
-// and worker outputs survive.
-const vite = join(root, "node_modules", "vite", "bin", "vite.js")
-const gui = Bun.spawnSync([process.execPath, vite, "build"], {
-  cwd: root,
-  stdio: ["ignore", "inherit", "inherit"],
-  env: { ...process.env, OPENCODE_USAGE_INSIGHTS_DIST: staging },
-})
-if (gui.exitCode !== 0) {
-  console.error("vite build failed")
   process.exit(1)
 }
 
@@ -88,4 +74,6 @@ try {
 }
 rmSync(previous, { recursive: true, force: true })
 
-console.log("built dist/index.js + dist/tui.js + dist/rpc.js + dist/stats-worker.js + dist/gui-experimental.cjs + declarations")
+console.log(
+  "built dist/server/index.js + dist/tui/index.js + dist/server/rpc.js + dist/server/stats-worker.js + declarations (zero-build GUI in gui/)",
+)

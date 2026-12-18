@@ -37,9 +37,14 @@ response or tool content, nor skill content or file paths.
 The TUI and the Desktop GUI never open the file. They call the usage RPC; the
 server's worker holds a read-only connection for the panel and the history, so a
 view can never write, migrate or take the recorder's lock. Prune, backfill and
-compact use a separate short-lived writer inside the worker. The server applies
-schema migrations on open; after an upgrade, start it once before opening the
-panel if the file predates the new schema.
+compact use a separate short-lived writer inside the worker. The Desktop GUI is
+a local zero-build Psychoscript folder (`gui/`) whose manifest asks only for
+`server-write`; its host HTTP reads for the Go allowance, transcript tail, model
+catalog and context usage go through the local OpenCode server, never a
+third-party service. The server applies schema migrations on open; after an
+upgrade, start it once before opening the panel if the file predates the new
+schema, and restart the background service after changing `exports` or the GUI
+target.
 
 ## RPC surface
 

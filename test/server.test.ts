@@ -2,10 +2,11 @@ import { afterAll, describe, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { DEFAULT_SETTINGS } from "../src/panel-data"
-import type { PanelInput, PruneInput, SessionTotalsOutput, TurnsInput, WipeInput } from "../src/rpc"
-import { defaultUsageSettings, mergeUsageSettings, type UsageSettings, type UsageSettingsPatch } from "../src/settings"
-import { openStatsDb, recordPrompt, recordStep, upsertSession } from "../src/stats/db"
+import pkg from "../package.json"
+import { DEFAULT_SETTINGS } from "../gui/lib/panel-data"
+import type { PanelInput, PruneInput, SessionTotalsOutput, TurnsInput, WipeInput } from "../server/rpc"
+import { defaultUsageSettings, mergeUsageSettings, type UsageSettings, type UsageSettingsPatch } from "../gui/lib/settings"
+import { openStatsDb, recordPrompt, recordStep, upsertSession } from "../server/stats/db"
 
 const directory = mkdtempSync(join(tmpdir(), "usage-insights-server-"))
 const path = join(directory, "usage.db")
@@ -60,7 +61,7 @@ async function start(config: StartConfig = {}): Promise<{
   settingsEmitted: unknown[]
   storage: Map<string, unknown>
 }> {
-  const mod = await import("../src/index")
+  const mod = await import("../server/index")
   const rpcById = new Map<string, Handlers>()
   const emittedById = new Map<string, unknown[]>()
   const storage = new Map<string, unknown>()
@@ -329,6 +330,16 @@ describe("the usage RPC server", () => {
 })
 
 describe("the shared settings RPC", () => {
+  test("exposes the installed plugin version for the Desktop About row", async () => {
+    const server = await start()
+    try {
+      const result = (await server.settings.version!({})) as { version: string }
+      expect(result.version).toBe(pkg.version)
+    } finally {
+      await server.cleanup()
+    }
+  })
+
   test("returns the defaults and the server policy when nothing is stored", async () => {
     const server = await start()
     try {

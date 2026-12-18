@@ -6,12 +6,12 @@
  *   bun run demo [width]
  */
 import { rmSync } from "node:fs"
-import { computeTurn, formatLine, type Totals, type TurnTotalsView } from "../src/core"
-import { toTranscript, type RuntimeMessage } from "../src/line"
-import { buildPanel, type PanelRequest } from "../src/panel-build"
-import { PANEL_VIEWS, sessionSummaryLines, sidebarLines, type PanelLine } from "../src/panel-data"
-import { dbInfo } from "../src/stats/maintenance"
-import { overview, turns } from "../src/stats/queries"
+import { computeTurn, formatLine, type Totals, type TurnTotalsView } from "../gui/lib/core"
+import { toTranscript, type RuntimeMessage } from "../gui/lib/line"
+import { buildPanel, type PanelRequest } from "../server/panel-build"
+import { PANEL_VIEWS, sessionSummaryLines, sidebarLines, type PanelLine } from "../gui/lib/panel-data"
+import { dbInfo } from "../server/stats/maintenance"
+import { overview, turns } from "../server/stats/queries"
 import {
   DEMO_SESSION_ID,
   DEMO_SIDEBAR_TURNS,

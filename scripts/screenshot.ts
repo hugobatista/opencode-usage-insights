@@ -25,7 +25,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { RGBA, type CapturedFrame } from "@opentui/core"
-import { PANEL_NAME } from "../src/panel-data"
+import { PANEL_NAME } from "../gui/lib/panel-data"
 import { DEMO_SESSION_ID, demoAt, openDemoDatabase, recorderTurn1, recorderTurn2 } from "./demo-seed"
 
 // Dynamic on purpose: both load Solid, which must resolve to the mocked client
