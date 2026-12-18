@@ -257,43 +257,66 @@ export function quotaBar(percent: number, width = 10): string {
   return `[${"#".repeat(filled)}${"-".repeat(cells - filled)}]`
 }
 
+const MONTH_NAMES = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const
+
+function pad2(value: number): string {
+  return value < 10 ? `0${value}` : String(value)
+}
+
+type RenewalParts = {
+  day: string
+  month: string
+  year: string
+  hour: string
+  minute: string
+}
+
+/**
+ * Format a timestamp without relying on the global Intl object: the Desktop
+ * Psychoscript runtime does not expose it, while the TUI and Desktop share
+ * this module. `UTC` selects UTC for deterministic tests; otherwise local time.
+ */
+function renewalParts(at: number, timeZone?: string | undefined): RenewalParts | undefined {
+  if (!finite(at)) return undefined
+  const date = new Date(at)
+  if (!finite(date.getTime())) return undefined
+  const utc = timeZone?.toUpperCase() === "UTC"
+  const month = MONTH_NAMES[utc ? date.getUTCMonth() : date.getMonth()]
+  if (month === undefined) return undefined
+  return {
+    day: pad2(utc ? date.getUTCDate() : date.getDate()),
+    month,
+    year: String(utc ? date.getUTCFullYear() : date.getFullYear()),
+    hour: pad2(utc ? date.getUTCHours() : date.getHours()),
+    minute: pad2(utc ? date.getUTCMinutes() : date.getMinutes()),
+  }
+}
+
 /** `15 Dec 2026 22:06` in the user's local time, or a fixed zone in tests. */
 export function formatRenewal(at: number, timeZone?: string | undefined): string {
-  if (!finite(at)) return "–"
-  try {
-    return new Intl.DateTimeFormat("en-GB", {
-      day: "2-digit",
-      month: "short",
-      year: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-      ...(timeZone !== undefined ? { timeZone } : {}),
-    })
-      .format(new Date(at))
-      .replace(/,/g, "")
-  } catch {
-    return "–"
-  }
+  const parts = renewalParts(at, timeZone)
+  if (parts === undefined) return "–"
+  return `${parts.day} ${parts.month} ${parts.year} ${parts.hour}:${parts.minute}`
 }
 
 /** `15 Dec 22:06` for the narrow sidebar. */
 export function formatRenewalCompact(at: number, timeZone?: string | undefined): string {
-  if (!finite(at)) return "–"
-  try {
-    return new Intl.DateTimeFormat("en-GB", {
-      day: "2-digit",
-      month: "short",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-      ...(timeZone !== undefined ? { timeZone } : {}),
-    })
-      .format(new Date(at))
-      .replace(/,/g, "")
-  } catch {
-    return "–"
-  }
+  const parts = renewalParts(at, timeZone)
+  if (parts === undefined) return "–"
+  return `${parts.day} ${parts.month} ${parts.hour}:${parts.minute}`
 }
 
 /** `in 2d 4h`; a reset in the past reads `due`. */

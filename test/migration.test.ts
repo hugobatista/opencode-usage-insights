@@ -61,7 +61,7 @@ describe("the OpenCode 2.6 migration contract", () => {
         expect(fromLib.startsWith("..") || fromLib === "", `${rel} escapes gui/lib via ${spec}`).toBe(false)
         expect(existsSync(`${resolved}.ts`) || existsSync(resolved), `${rel} has a missing import ${spec}`).toBe(true)
       }
-      expect(text, `${rel} references process/Bun/DOM`).not.toMatch(/\bprocess\.env\b|\bBun\.[A-Za-z]|\b(?:document\.(?:querySelector|querySelectorAll|getElementById|createElement|body|documentElement|addEventListener|dispatchEvent)|window\.(?:location|history|addEventListener|dispatchEvent|requestAnimationFrame|getComputedStyle|document))\b/)
+      expect(text, `${rel} references process/Bun/DOM/Intl`).not.toMatch(/\bprocess\.env\b|\bBun\.[A-Za-z]|\bIntl\s*\.|\b(?:document\.(?:querySelector|querySelectorAll|getElementById|createElement|body|documentElement|addEventListener|dispatchEvent)|window\.(?:location|history|addEventListener|dispatchEvent|requestAnimationFrame|getComputedStyle|document))\b/)
     }
   })
 
@@ -84,6 +84,7 @@ describe("the OpenCode 2.6 migration contract", () => {
       expect(text, `${rel} uses a DOM/browser global`).not.toMatch(
         /\b(?:ResizeObserver|MutationObserver|IntersectionObserver|HTMLElement|XMLHttpRequest|WebSocket|localStorage|sessionStorage)\b/,
       )
+      expect(text, `${rel} uses the global Intl object`).not.toMatch(/\bIntl\s*\./)
       expect(text, `${rel} uses process/Bun globals`).not.toMatch(/\bprocess\.env\b|\bBun\.[A-Za-z]/)
       expect(text, `${rel} uses a bundler asset query`).not.toMatch(/\?(?:inline|raw)\b/)
     }

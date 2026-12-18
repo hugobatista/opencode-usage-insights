@@ -220,6 +220,15 @@ describe("chart and formatting", () => {
     expect(formatRenewal(Number.NaN, "UTC")).toBe("–")
   })
 
+  test("pads the renewal fields and rejects invalid dates", () => {
+    const at = Date.UTC(2026, 0, 5, 0, 7)
+    expect(formatRenewal(at, "UTC")).toBe("05 Jan 2026 00:07")
+    expect(formatRenewalCompact(at, "UTC")).toBe("05 Jan 00:07")
+    expect(formatRenewal(Number.POSITIVE_INFINITY, "UTC")).toBe("–")
+    expect(formatRenewal(8_640_000_000_000_001, "UTC")).toBe("–")
+    expect(formatRenewalCompact(8_640_000_000_000_001, "UTC")).toBe("–")
+  })
+
   test("renders a ten-cell bar and a countdown", () => {
     expect(quotaBar(40, 10)).toBe("[####------]")
     expect(quotaBar(2, 10)).toBe("[#---------]")
