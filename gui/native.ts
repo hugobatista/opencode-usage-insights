@@ -1,0 +1,847 @@
+import ui from "@opencode/ui"
+import {
+  forecastMonthly,
+  formatRenewalCompact,
+  meterSeverity,
+  quotaStatus,
+  type GoMeter,
+  type QuotaFetch,
+  type QuotaSeverity,
+} from "./lib/quota"
+import type { PanelRow } from "./lib/panel-data"
+import type {
+  NativeBand,
+  NativeBlock,
+  NativeLegend,
+  NativeRow,
+  NativeStat,
+  NativeTone,
+  NativeView,
+} from "./lib/view-model"
+
+/**
+ * Native Desktop renderer for the structured view model.
+ *
+ * The Desktop already draws its own Go allowance and Context panels with
+ * `@opencode/ui`; this module gives the plugin's views the same vocabulary:
+ * rounded cards, semantic colours, real spacing and rounded meters/charts.
+ * The TUI keeps the monospace `renderLines` path.
+ */
+
+function textColor(tone: NativeTone | undefined): Color {
+  switch (tone) {
+    case "muted":
+      return "text-muted"
+    case "accent":
+      return "accent"
+    case "success":
+      return "status-success"
+    case "warning":
+      return "status-warning"
+    case "danger":
+      return "status-danger"
+    default:
+      return "text-base"
+  }
+}
+
+function fillColor(tone: NativeTone | undefined): Color {
+  switch (tone) {
+    case "muted":
+      return "surface-4"
+    case "accent":
+      return "accent"
+    case "success":
+      return "status-success"
+    case "warning":
+      return "status-warning"
+    case "danger":
+      return "status-danger"
+    default:
+      return "text-weak"
+  }
+}
+
+function calloutFill(tone: NativeTone | undefined): Color {
+  switch (tone) {
+    case "warning":
+      return "status-warning-bg"
+    case "danger":
+      return "status-danger-bg"
+    case "success":
+      return "status-success-bg"
+    case "accent":
+      return "accent-subtle"
+    default:
+      return "surface-2"
+  }
+}
+
+function clamp01(value: number): number {
+  if (!Number.isFinite(value)) return 0
+  return Math.max(0, Math.min(1, value))
+}
+
+function percentWidth(value: number): `${number}%` {
+  return `${Math.round(clamp01(value) * 1000) / 10}%`
+}
+
+type RenderContext = {
+  readonly onDrill?: ((row: PanelRow) => void) | undefined
+  readonly widthPx: number
+  readonly keyPrefix: string
+}
+
+function meter(ratio: number, tone: NativeTone | undefined, width: number, key: string): UiNode {
+  const value = clamp01(ratio)
+  return ui.box(
+    {
+      key,
+      w: width,
+      h: 6,
+      radius: 999,
+      fill: "surface-3",
+      clip: true,
+      role: "img",
+      label: `${Math.round(value * 100)}%`,
+    },
+    value > 0
+      ? [ui.box({ w: percentWidth(value), h: 6, radius: 999, fill: fillColor(tone ?? "accent") })]
+      : [],
+  )
+}
+
+function bandBar(band: NativeBand, key: string): UiNode {
+  const max = band.max > 0 && Number.isFinite(band.max) ? band.max : 1
+  const p50 = clamp01((band.p50 ?? 0) / max)
+  const p90 = Math.max(p50, clamp01((band.p90 ?? band.p50 ?? 0) / max))
+  const p99 = Math.max(p90, clamp01((band.p99 ?? band.p90 ?? band.p50 ?? 0) / max))
+  const tone = band.tone ?? "accent"
+  const parts: UiNode[] = []
+  if (p50 > 0) parts.push(ui.box({ w: percentWidth(p50), h: 6 }))
+  if (p90 > p50) parts.push(ui.box({ w: percentWidth(p90 - p50), h: 6, fill: fillColor(tone) }))
+  if (p99 > p90) parts.push(ui.box({ w: percentWidth(p99 - p90), h: 6, fill: fillColor(tone), opacity: 0.5 }))
+  if (p50 > 0 && p90 === p50) {
+    parts.push(ui.box({ w: 2, h: 6, fill: fillColor(tone) }))
+  }
+  return ui.box(
+    {
+      key,
+      w: 54,
+      h: 6,
+      radius: 999,
+      fill: "surface-3",
+      clip: true,
+      role: "img",
+      label: `p50 ${band.p50 ?? "–"}, p90 ${band.p90 ?? "–"}, p99 ${band.p99 ?? "–"}`,
+    },
+    [ui.row({ w: "full", h: 6, gap: 0, align: "center" }, parts)],
+  )
+}
+
+function statNode(stat: NativeStat, key: string): UiNode {
+  const children: UiNode[] = [
+    ui.text(stat.label, { size: 10, lineHeight: 14, color: "text-muted", noWrap: true }),
+  ]
+  if (stat.meter !== undefined) {
+    children.push(meter(stat.meter, stat.meterTone ?? stat.tone ?? "accent", 34, `${key}-m`))
+  }
+  if (stat.band !== undefined) children.push(bandBar(stat.band, `${key}-b`))
+  if (stat.text !== "") {
+    children.push(
+      ui.text(stat.text, {
+        size: 11,
+        lineHeight: 14,
+        color: textColor(stat.tone ?? "base"),
+        tabular: true,
+        noWrap: true,
+      }),
+    )
+  }
+  return ui.row(
+    {
+      key,
+      gap: 3,
+      align: "center",
+      minW: 0,
+      ...(stat.help !== undefined ? { help: stat.help } : {}),
+    },
+    children,
+  )
+}
+
+function badgeNode(text: string, tone: NativeTone, key: string): UiNode {
+  return ui.box(
+    {
+      key,
+      px: 2,
+      py: 1,
+      radius: 999,
+      fill: tone === "warning" ? "status-warning-bg" : tone === "danger" ? "status-danger-bg" : tone === "success" ? "status-success-bg" : "surface-2",
+      align: "center",
+    },
+    [ui.text(text, { size: 10, lineHeight: 14, weight: "medium", color: textColor(tone), noWrap: true })],
+  )
+}
+
+function legendNode(
+  items: readonly NativeLegend[],
+  keyPrefix: string,
+): UiNode | undefined {
+  if (items.length === 0) return undefined
+  return ui.row(
+    { w: "full", gap: 10, wrap: true, align: "center" },
+    items.map((item, index) => {
+      const tone = item.tone ?? "accent"
+      return ui.row(
+        { key: `${keyPrefix}-${index}`, gap: 3, align: "center" },
+        item.loss === true
+          ? [ui.text(`⚠ ${item.label}`, { size: 11, lineHeight: 15, color: "status-warning", weight: "medium", noWrap: true })]
+          : [
+              ui.box({ w: 7, h: 7, radius: 999, fill: fillColor(tone) }),
+              ui.text(item.label, { size: 11, lineHeight: 15, color: "text-muted", noWrap: true }),
+            ],
+      )
+    }),
+  )
+}
+
+function rowNode(row: NativeRow, index: number, context: RenderContext): UiNode {
+  const key = `${context.keyPrefix}-r${index}`
+  const titleChildren: UiNode[] = []
+  if (row.swatch !== undefined) {
+    titleChildren.push(ui.box({ w: 8, h: 8, radius: 999, fill: fillColor(row.swatch) }))
+  }
+  titleChildren.push(
+    ui.text(row.title, {
+      size: 12,
+      lineHeight: 16,
+      weight: "medium",
+      color: textColor(row.tone ?? "base"),
+      noWrap: true,
+      truncate: true,
+      grow: 1,
+      minW: 0,
+      help: row.title,
+    }),
+  )
+  if (row.badge !== undefined) {
+    titleChildren.push(badgeNode(row.badge, row.badgeTone ?? "warning", `${key}-badge`))
+  }
+  const children: UiNode[] = [ui.row({ w: "full", gap: 6, align: "center", minW: 0 }, titleChildren)]
+  if (row.subtitle !== undefined && row.subtitle !== "") {
+    children.push(ui.text(row.subtitle, { size: 11, lineHeight: 15, color: "text-muted", wrap: true }))
+  }
+  if (row.stats !== undefined && row.stats.length > 0) {
+    children.push(
+      ui.row(
+        { w: "full", gap: 8, wrap: true, align: "center" },
+        row.stats.map((stat, statIndex) => statNode(stat, `${key}-s${statIndex}`)),
+      ),
+    )
+  }
+  if (row.note !== undefined && row.note !== "") {
+    children.push(
+      ui.text(row.note, {
+        size: 11,
+        lineHeight: 15,
+        color: textColor(row.noteTone ?? "muted"),
+        wrap: true,
+      }),
+    )
+  }
+  const clickable = row.row !== undefined && context.onDrill !== undefined
+  const rowTarget = row.row
+  return ui.col(
+    {
+      key,
+      w: "full",
+      gap: 3,
+      px: 2,
+      py: 2,
+      radius: 5,
+      ...(clickable
+        ? {
+            hover: "surface-hover",
+            press: "surface-press",
+            cursor: "pointer",
+            role: "button",
+            label: row.title,
+            focusable: true,
+            onPress: () => {
+              if (rowTarget !== undefined) context.onDrill?.(rowTarget)
+            },
+          }
+        : {}),
+    },
+    children,
+  )
+}
+
+function chartNode(
+  block: Extract<NativeBlock, { kind: "chart" }>,
+  context: RenderContext,
+  key: string,
+): UiNode {
+  const columns = block.columns
+  const totals = columns.map((column) =>
+    column.value !== undefined
+      ? Math.max(0, column.value)
+      : (column.segments ?? []).reduce((sum, segment) => sum + Math.max(0, segment.value), 0),
+  )
+  const maxValue = block.max !== undefined && block.max > 0 ? block.max : Math.max(1, ...totals)
+  const children: UiNode[] = []
+  if (block.title !== undefined || block.caption !== undefined || (block.lossCount ?? 0) > 0) {
+    const left: UiNode[] = []
+    if (block.title !== undefined) {
+      left.push(ui.text(block.title, { size: 12, lineHeight: 16, weight: "semibold", color: "text-strong", wrap: true }))
+    }
+    if (block.caption !== undefined) {
+      left.push(ui.text(block.caption, { size: 11, lineHeight: 15, color: "text-muted", wrap: true }))
+    }
+    const header: UiNode[] = [ui.col({ gap: 1, grow: 1, minW: 0 }, left)]
+    if ((block.lossCount ?? 0) > 0) {
+      header.push(
+        badgeNode(
+          `⚠ ${block.lossCount} ${block.lossLabel ?? "cache loss"}`,
+          "warning",
+          `${key}-loss`,
+        ),
+      )
+    }
+    children.push(ui.row({ w: "full", gap: 8, align: "center", minW: 0 }, header))
+  }
+  const bars = columns.map((column, index) => {
+    const total = totals[index] ?? 0
+    const fraction = clamp01(total / maxValue)
+    const barHeight = Math.max(2, Math.round(fraction * 44))
+    const columnChildren: UiNode[] = []
+    if (column.loss === true) {
+      columnChildren.push(
+        ui.text("⚠", { size: 9, lineHeight: 11, color: "status-warning", selectable: false }),
+      )
+    }
+    if (column.segments !== undefined && column.segments.length > 0) {
+      const visible = column.segments.filter((segment) => segment.value > 0)
+      if (visible.length === 0 || total <= 0) {
+        columnChildren.push(ui.box({ w: "full", h: 2, radius: 1, fill: "surface-3" }))
+      } else {
+        columnChildren.push(
+          ui.col(
+            { w: "full", h: barHeight, gap: 0, radius: 2, clip: true },
+            visible.map((segment, segmentIndex) =>
+              ui.box({
+                key: `${key}-c${index}-s${segmentIndex}`,
+                w: "full",
+                h: percentWidth(segment.value / total),
+                fill: fillColor(segment.tone ?? "accent"),
+              }),
+            ),
+          ),
+        )
+      }
+    } else if (column.value !== undefined) {
+      columnChildren.push(
+        ui.box({
+          w: "full",
+          h: barHeight,
+          radius: 2,
+          fill: fillColor(column.tone ?? "accent"),
+        }),
+      )
+    }
+    return ui.col(
+      {
+        key: `${key}-c${index}`,
+        grow: 1,
+        minW: 0,
+        h: 56,
+        justify: "end",
+        align: "center",
+        gap: 1,
+        ...(column.label !== undefined ? { help: column.label } : {}),
+      },
+      columnChildren,
+    )
+  })
+  children.push(ui.row({ w: "full", h: 56, gap: 2, align: "end", minW: 0 }, bars))
+  if (block.axis !== undefined && block.axis.length > 0) {
+    const ordered = [...block.axis].sort((left, right) => left.index - right.index)
+    const start = ordered[0]?.text ?? ""
+    const end = ordered.length > 1 ? ordered[ordered.length - 1]!.text : ""
+    const middle = ordered.length > 2 ? ordered[Math.floor(ordered.length / 2)]!.text : ""
+    children.push(
+      ui.row({ w: "full", justify: "between", gap: 4, align: "center" }, [
+        ui.text(start, { size: 10, lineHeight: 14, color: "text-muted", tabular: true, noWrap: true }),
+        ui.text(middle, { size: 10, lineHeight: 14, color: "text-muted", tabular: true, noWrap: true }),
+        ui.text(end, { size: 10, lineHeight: 14, color: "text-muted", tabular: true, noWrap: true }),
+      ]),
+    )
+  }
+  const legend = block.legend === undefined ? undefined : legendNode(block.legend, `${key}-legend`)
+  if (legend !== undefined) children.push(legend)
+  return ui.col(
+    {
+      key,
+      w: "full",
+      gap: 6,
+      pad: 3,
+      radius: 8,
+      fill: "surface-1",
+      border: "border-weak",
+      borderWidth: 1,
+    },
+    children,
+  )
+}
+
+function renderBlock(
+  block: NativeBlock,
+  context: RenderContext,
+  key: string,
+): UiNode | undefined {
+  switch (block.kind) {
+    case "heading":
+      return ui.col(
+        { key, w: "full", gap: 1, px: 1, pt: 1 },
+        [
+          ui.text(block.title, {
+            size: 12,
+            lineHeight: 16,
+            weight: "semibold",
+            color: textColor(block.tone ?? "base"),
+            wrap: true,
+          }),
+          ...(block.caption !== undefined
+            ? [ui.text(block.caption, { size: 11, lineHeight: 15, color: "text-muted", wrap: true })]
+            : []),
+        ],
+      )
+    case "metrics": {
+      const cols = context.widthPx >= 560 ? 4 : context.widthPx >= 380 ? 3 : 2
+      const children: UiNode[] = []
+      if (block.title !== undefined) {
+        children.push(
+          ui.text(block.title, { size: 12, lineHeight: 16, weight: "semibold", color: "text-strong", wrap: true }),
+        )
+      }
+      children.push(
+        ui.box(
+          { w: "full", cols, gap: 8 },
+          block.metrics.map((metric, index) => {
+            const valueNode =
+              metric.value !== undefined
+                ? ui.metric({
+                    value: metric.value,
+                    text: metric.text,
+                    size: 16,
+                    lineHeight: 20,
+                    weight: "semibold",
+                    color: textColor(metric.tone ?? "base"),
+                    ...(metric.help !== undefined ? { help: metric.help } : {}),
+                  })
+                : ui.text(metric.text, {
+                    size: 14,
+                    lineHeight: 20,
+                    weight: "semibold",
+                    color: textColor(metric.tone ?? "base"),
+                    wrap: true,
+                    ...(metric.help !== undefined ? { help: metric.help } : {}),
+                  })
+            return ui.col({ key: `${key}-m${index}`, gap: 1, minW: 0 }, [
+              ui.text(metric.label, { size: 10, lineHeight: 14, color: "text-muted", noWrap: true }),
+              valueNode,
+            ])
+          }),
+        ),
+      )
+      return ui.col(
+        {
+          key,
+          w: "full",
+          gap: 7,
+          pad: 3,
+          radius: 8,
+          fill: "surface-1",
+          border: "border-weak",
+          borderWidth: 1,
+        },
+        children,
+      )
+    }
+    case "composition": {
+      const total = block.segments.reduce((sum, segment) => sum + Math.max(0, segment.value), 0)
+      const children: UiNode[] = []
+      if (block.title !== undefined || block.ratioText !== undefined) {
+        children.push(
+          ui.row({ w: "full", gap: 8, justify: "between", align: "center", wrap: true, minW: 0 }, [
+            ...(block.title !== undefined
+              ? [
+                  ui.text(block.title, {
+                    size: 12,
+                    lineHeight: 16,
+                    weight: "semibold",
+                    color: "text-strong",
+                    grow: 1,
+                    minW: 0,
+                    wrap: true,
+                  }),
+                ]
+              : []),
+            ...(block.ratioText !== undefined
+              ? [
+                  ui.text(block.ratioText, {
+                    size: 12,
+                    lineHeight: 16,
+                    weight: "medium",
+                    color: textColor(block.ratioTone ?? "base"),
+                    tabular: true,
+                    noWrap: true,
+                  }),
+                ]
+              : []),
+          ]),
+        )
+      }
+      children.push(
+        ui.box(
+          {
+            w: "full",
+            h: 10,
+            radius: 999,
+            fill: "surface-3",
+            clip: true,
+            role: "img",
+            label: block.ratioText ?? block.title ?? "composition",
+          },
+          total > 0
+            ? block.segments
+                .filter((segment) => segment.value > 0)
+                .map((segment) =>
+                  ui.box({
+                    w: percentWidth(Math.max(0, segment.value) / total),
+                    h: 10,
+                    fill: fillColor(segment.tone ?? "accent"),
+                  }),
+                )
+            : [],
+        ),
+      )
+      if (block.caption !== undefined) {
+        children.push(ui.text(block.caption, { size: 11, lineHeight: 15, color: "text-muted", wrap: true }))
+      }
+      const legend = block.legend === undefined ? undefined : legendNode(block.legend, `${key}-legend`)
+      if (legend !== undefined) children.push(legend)
+      return ui.col(
+        {
+          key,
+          w: "full",
+          gap: 7,
+          pad: 3,
+          radius: 8,
+          fill: "surface-1",
+          border: "border-weak",
+          borderWidth: 1,
+        },
+        children,
+      )
+    }
+    case "chart":
+      return chartNode(block, context, key)
+    case "rows": {
+      const children: UiNode[] = []
+      if (block.title !== undefined || block.caption !== undefined || block.badge !== undefined) {
+        const header: UiNode[] = []
+        if (block.title !== undefined) {
+          header.push(
+            ui.text(block.title, {
+              size: 12,
+              lineHeight: 16,
+              weight: "semibold",
+              color: "text-strong",
+              grow: 1,
+              minW: 0,
+              wrap: true,
+            }),
+          )
+        }
+        if (block.badge !== undefined) {
+          header.push(badgeNode(block.badge, block.badgeTone ?? "warning", `${key}-badge`))
+        }
+        children.push(ui.col({ w: "full", gap: 2, px: 1, pt: 1 }, [
+          ui.row({ w: "full", gap: 8, align: "center", minW: 0 }, header),
+          ...(block.caption !== undefined
+            ? [ui.text(block.caption, { size: 11, lineHeight: 15, color: "text-muted", wrap: true })]
+            : []),
+        ]))
+      }
+      if (block.items.length === 0) {
+        if (block.empty !== undefined) {
+          children.push(
+            ui.text(block.empty, {
+              size: 11,
+              lineHeight: 16,
+              color: "text-muted",
+              wrap: true,
+              px: 1,
+              py: 1,
+            }),
+          )
+        }
+      } else {
+        children.push(
+          ui.col(
+            { w: "full", gap: 1, px: 1, py: 1 },
+            block.items.map((row, index) => rowNode(row, index, { ...context, keyPrefix: `${key}-r${index}` })),
+          ),
+        )
+      }
+      if (block.more !== undefined) {
+        children.push(ui.text(block.more, { size: 11, lineHeight: 15, color: "text-muted", wrap: true, px: 1 }))
+      }
+      return ui.col(
+        {
+          key,
+          w: "full",
+          gap: 2,
+          pad: 1,
+          radius: 8,
+          fill: "surface-1",
+          border: "border-weak",
+          borderWidth: 1,
+        },
+        children,
+      )
+    }
+    case "kv": {
+      const children: UiNode[] = []
+      if (block.title !== undefined) {
+        children.push(
+          ui.text(block.title, { size: 12, lineHeight: 16, weight: "semibold", color: "text-strong", wrap: true }),
+        )
+      }
+      if (block.pairs.length > 0) {
+        children.push(
+          ui.row(
+            { w: "full", gap: 10, wrap: true, align: "center" },
+            block.pairs.map((pair, index) =>
+              ui.row({ key: `${key}-p${index}`, gap: 3, align: "center" }, [
+                ui.text(pair.label, { size: 10, lineHeight: 15, color: "text-muted", noWrap: true }),
+                ui.text(pair.value, {
+                  size: 11,
+                  lineHeight: 15,
+                  color: textColor(pair.tone ?? "base"),
+                  tabular: true,
+                  wrap: true,
+                }),
+              ]),
+            ),
+          ),
+        )
+      }
+      return ui.col(
+        {
+          key,
+          w: "full",
+          gap: 5,
+          pad: 3,
+          radius: 8,
+          fill: "surface-1",
+          border: "border-weak",
+          borderWidth: 1,
+        },
+        children,
+      )
+    }
+    case "text":
+      return ui.text(block.text, {
+        key,
+        w: "full",
+        px: 1,
+        size: 11,
+        lineHeight: 16,
+        color: textColor(block.tone ?? "muted"),
+        wrap: true,
+      })
+    case "callout": {
+      const tone = block.tone ?? "warning"
+      const marker = tone === "warning" || tone === "danger" ? "⚠" : "•"
+      const children: UiNode[] = []
+      if (block.title !== undefined) {
+        children.push(
+          ui.text(block.title, { size: 12, lineHeight: 16, weight: "semibold", color: textColor(tone), wrap: true }),
+        )
+      }
+      children.push(ui.text(block.text, { size: 11, lineHeight: 16, color: textColor(tone), wrap: true }))
+      return ui.row(
+        {
+          key,
+          w: "full",
+          gap: 6,
+          pad: 2,
+          radius: 6,
+          fill: calloutFill(tone),
+          border: textColor(tone),
+          borderWidth: 1,
+          align: "start",
+        },
+        [
+          ui.text(marker, { size: 11, lineHeight: 16, color: textColor(tone), noWrap: true }),
+          ui.col({ gap: 1, grow: 1, minW: 0 }, children),
+        ],
+      )
+    }
+    case "slot":
+      return undefined
+  }
+}
+
+export type NativeRenderOptions = {
+  readonly onDrill?: ((row: PanelRow) => void) | undefined
+  readonly widthPx?: number | undefined
+  readonly keyPrefix?: string | undefined
+  /** Client-owned nodes shown before the server blocks (for example Go quota). */
+  readonly leading?: readonly UiNode[] | undefined
+}
+
+export function renderNativeView(view: NativeView, options: NativeRenderOptions = {}): UiNode {
+  const context: RenderContext = {
+    ...(options.onDrill !== undefined ? { onDrill: options.onDrill } : {}),
+    widthPx: options.widthPx ?? 360,
+    keyPrefix: options.keyPrefix ?? "native",
+  }
+  const blocks: UiNode[] = []
+  view.blocks.forEach((block, index) => {
+    const node = renderBlock(block, context, `${context.keyPrefix}-b${index}`)
+    if (node !== undefined) blocks.push(node)
+  })
+  return ui.col(
+    { w: "full", grow: 1, minH: 0, gap: 10, px: 3, py: 2, scrollY: true },
+    [...(options.leading ?? []), ...blocks],
+  )
+}
+
+function severityColor(severity: QuotaSeverity): NativeTone {
+  if (severity === "danger") return "danger"
+  if (severity === "warning") return "warning"
+  return "accent"
+}
+
+function goMeterNode(label: string, meter: GoMeter, key: string): UiNode {
+  const percent = Math.min(100, Math.max(0, Math.round(Number.isFinite(meter.percent) ? meter.percent : 0)))
+  const tone = severityColor(meterSeverity(meter))
+  return ui.col(
+    { key, w: "full", gap: 2 },
+    [
+      ui.row({ w: "full", gap: 6, justify: "between", align: "center" }, [
+        ui.text(label, { size: 11, lineHeight: 14, color: "text-muted", noWrap: true }),
+        ui.text(`${percent}%`, {
+          size: 11,
+          lineHeight: 14,
+          color: textColor(tone === "accent" ? "base" : tone),
+          tabular: true,
+          noWrap: true,
+        }),
+      ]),
+      ui.box(
+        {
+          w: "full",
+          h: 6,
+          radius: 999,
+          fill: "surface-3",
+          clip: true,
+          role: "img",
+          label: `${label}: ${percent}% used`,
+        },
+        [ui.box({ w: `${percent}%`, h: 6, radius: 999, fill: fillColor(tone) })],
+      ),
+    ],
+  )
+}
+
+/**
+ * Compact native Go allowance card for the Desktop Turns insights sidebar.
+ * Mirrors `goSidebarLines` without characters: meters, forecast and renewal.
+ */
+export function renderGoCompactView(options: {
+  state: QuotaFetch | undefined
+  loading: boolean
+  error?: string | undefined
+  name: string
+  now: number
+}): UiNode | undefined {
+  if (options.state?.kind !== "ok") return undefined
+  const quota = options.state.quota
+  const forecast = forecastMonthly(quota.monthly, options.now)
+  const status = quotaStatus(quota)
+  let forecastText = "forecast too early"
+  let forecastTone: NativeTone = "muted"
+  if (forecast.reached || quota.monthly.limited) {
+    forecastText = "monthly limit reached"
+    forecastTone = "danger"
+  } else if (forecast.available && quota.monthly.percent > 0) {
+    forecastText = `~${Math.min(999, Math.round(forecast.projectedPercent))}% at reset · ${forecast.ratePerDay.toFixed(1)}%/day`
+    forecastTone = forecast.severity === "normal" ? "muted" : forecast.severity === "danger" ? "danger" : "warning"
+  } else if (forecast.available && quota.monthly.percent === 0) {
+    forecastText = "forecast no usage yet"
+  }
+  const workspace = quota.workspace?.name ?? quota.workspace?.id ?? "workspace"
+  return ui.col(
+    {
+      w: "full",
+      gap: 7,
+      pad: 3,
+      radius: 8,
+      fill: "surface-1",
+      border: "border-weak",
+      borderWidth: 1,
+    },
+    [
+      ui.row({ w: "full", gap: 8, align: "center", justify: "between", minW: 0 }, [
+        ui.row({ gap: 5, align: "center", grow: 1, minW: 0 }, [
+          ui.text(options.name, { size: 12, lineHeight: 16, weight: "semibold", color: "accent", noWrap: true }),
+          ui.text(`· ${workspace}`, { size: 11, lineHeight: 15, color: "text-muted", truncate: true, grow: 1, minW: 0 }),
+        ]),
+        ui.box({ px: 2, py: 1, radius: 999, fill: "surface-2" }, [
+          ui.text(status, {
+            size: 10,
+            lineHeight: 14,
+            color: status === "active" ? "text-muted" : "status-danger",
+            noWrap: true,
+          }),
+        ]),
+      ]),
+      ui.col({ w: "full", gap: 6 }, [
+        goMeterNode("5h", quota.rolling, "go-rolling"),
+        goMeterNode("weekly", quota.weekly, "go-weekly"),
+        goMeterNode("monthly", quota.monthly, "go-monthly"),
+      ]),
+      ui.text(forecastText, {
+        size: 11,
+        lineHeight: 15,
+        color: textColor(forecastTone),
+        weight: "medium",
+        wrap: true,
+      }),
+      ui.text(`renews ${formatRenewalCompact(quota.monthly.resetsAt)}`, {
+        size: 10,
+        lineHeight: 14,
+        color: "text-muted",
+        wrap: true,
+      }),
+      ...(options.loading
+        ? [ui.text("refreshing…", { size: 10, lineHeight: 14, color: "text-muted" })]
+        : []),
+      ...(options.error !== undefined && options.error !== ""
+        ? [
+            ui.text(`quota refresh failed: ${options.error}`, {
+              size: 10,
+              lineHeight: 14,
+              color: "status-warning",
+              wrap: true,
+            }),
+          ]
+        : []),
+    ],
+  )
+}

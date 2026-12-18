@@ -625,6 +625,14 @@ export function aggregateFixedContext(
   }
 }
 
+export function fixedContextRowExplanation(key: FixedContextRowKey): string {
+  return ROW_EXPLANATION[key] ?? ""
+}
+
+export function fixedContextCategoryTone(key: FixedContextRowKey): PanelTone {
+  return CATEGORY_TONE[key]
+}
+
 const ROW_EXPLANATION: Record<FixedContextRowKey, string> = {
   shell: "shell tool output and commands in the live context",
   reasoning: "model thinking kept in the live context (hidden reasoning blocks)",

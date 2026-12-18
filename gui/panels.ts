@@ -42,8 +42,12 @@ import {
   fixedContextRowDetailLines,
   type FixedContextMeasurement,
   type FixedContextRowKey,
+  type FixedContextState as FixedContextViewState,
 } from "./lib/fixed-context"
 import { renderGoQuotaView, renderLines, statusMessage, toolButton } from "./ui"
+import { renderGoCompactView, renderNativeView } from "./native"
+import { contextBlocks, contextRowDetailView } from "./lib/context-view"
+import { replaceContextSlot, type NativeView } from "./lib/view-model"
 
 const WIDTH_SETTLE_SECONDS = 0.3
 const LINE_GUTTER = 24
@@ -599,24 +603,26 @@ export function createPanels(deps: PanelsDeps) {
     runFixedContext(state, samples, sessionSample, clear, directory)
   }
 
-  function panelLinesFor(state: UsagePanelState, view: PanelView, detail: PanelRow | undefined, columns: number, maintenance: boolean): PanelLine[] {
+  function fixedContextStateOf(state: UsagePanelState): FixedContextViewState {
     const current = state.fixedContext
+    return {
+      measurements: current.measurements,
+      ...(current.sessionMeasurement !== undefined ? { sessionMeasurement: current.sessionMeasurement } : {}),
+      totalSteps: state.latest?.fixedContextSteps ?? 0,
+      loading: current.loading,
+      unavailable: current.unavailable,
+      error: current.error,
+      ...(state.latest?.contextGrowth !== undefined ? { growth: state.latest.contextGrowth } : {}),
+      ...(state.latest?.contextGrowthTruncated !== undefined
+        ? { growthTruncated: state.latest.contextGrowthTruncated }
+        : {}),
+    }
+  }
+
+  function panelLinesFor(state: UsagePanelState, view: PanelView, detail: PanelRow | undefined, columns: number, maintenance: boolean): PanelLine[] {
     const width = columns > 0 ? columns : FALLBACK_COLUMNS
     if (view === "tokens" && detail?.kind === "fixedContextRow") {
-      return fixedContextRowDetailLines(
-        {
-          measurements: current.measurements,
-          ...(current.sessionMeasurement !== undefined ? { sessionMeasurement: current.sessionMeasurement } : {}),
-          totalSteps: state.latest?.fixedContextSteps ?? 0,
-          loading: current.loading,
-          unavailable: current.unavailable,
-          error: current.error,
-          ...(state.latest?.contextGrowth !== undefined ? { growth: state.latest.contextGrowth } : {}),
-          ...(state.latest?.contextGrowthTruncated !== undefined ? { growthTruncated: state.latest.contextGrowthTruncated } : {}),
-        },
-        detail.value as FixedContextRowKey,
-        width,
-      )
+      return fixedContextRowDetailLines(fixedContextStateOf(state), detail.value as FixedContextRowKey, width)
     }
     const shown = (state.latest?.lines ?? []).filter(
       (line) =>
@@ -629,19 +635,7 @@ export function createPanels(deps: PanelsDeps) {
             line.row?.kind !== "backfillHost")),
     )
     if (!shown.some((line) => line.slot === "fixedContext")) return shown
-    const replacement = fixedContextLines(
-      {
-        measurements: current.measurements,
-        ...(current.sessionMeasurement !== undefined ? { sessionMeasurement: current.sessionMeasurement } : {}),
-        totalSteps: state.latest?.fixedContextSteps ?? 0,
-        loading: current.loading,
-        unavailable: current.unavailable,
-        error: current.error,
-        ...(state.latest?.contextGrowth !== undefined ? { growth: state.latest.contextGrowth } : {}),
-        ...(state.latest?.contextGrowthTruncated !== undefined ? { growthTruncated: state.latest.contextGrowthTruncated } : {}),
-      },
-      width,
-    )
+    const replacement = fixedContextLines(fixedContextStateOf(state), width)
     return shown.flatMap((line) => (line.slot === "fixedContext" ? replacement : line.slot === "contextGrowth" ? [] : [line]))
   }
 
@@ -1085,6 +1079,7 @@ export function createPanels(deps: PanelsDeps) {
           ...(detail !== undefined && detail.kind !== "fixedContextRow" ? { detail } : {}),
           width: columns,
           busy: state.busy,
+          native: true,
         }
         requestKey = `${refreshKey}|${JSON.stringify(input)}`
         scheduleUsagePanel(state, input, requestKey, props.directory)
@@ -1121,7 +1116,20 @@ export function createPanels(deps: PanelsDeps) {
       const header = ui.col({ w: "full", gap: 8, px: 3, pt: 3, pb: 2 }, [titleRow, controls])
 
       const lines = panelLinesFor(state, viewName, detail, columns, policy.maintenance)
-      const detailTitle = lines[0]?.text ?? ""
+      const nativeBody: NativeView | undefined =
+        viewName === QUOTA_VIEW || state.latest === undefined
+          ? undefined
+          : detail !== undefined && detail.kind === "fixedContextRow"
+            ? contextRowDetailView(fixedContextStateOf(state), detail.value as FixedContextRowKey)
+            : state.latest.view !== undefined
+              ? detail === undefined && viewName === "tokens"
+                ? {
+                    ...state.latest.view,
+                    blocks: replaceContextSlot(state.latest.view.blocks, contextBlocks(fixedContextStateOf(state))),
+                  }
+                : state.latest.view
+              : undefined
+      const detailTitle = detail === undefined ? (lines[0]?.text ?? "") : (nativeBody?.title ?? lines[0]?.text ?? "")
       const bodyLines = detail === undefined ? lines : lines.slice(1)
       const detailHead =
         detail === undefined
@@ -1157,6 +1165,15 @@ export function createPanels(deps: PanelsDeps) {
             ? statusMessage(t("panel.unavailable"), "danger", errorMessage(state.error))
             : statusMessage(t("panel.loading"))
         body = ui.col({ w: "full", grow: 1, minH: 0, scrollY: true }, [message])
+      } else if (nativeBody !== undefined) {
+        body =
+          nativeBody.blocks.length === 0
+            ? ui.col({ w: "full", grow: 1, minH: 0, scrollY: true }, [statusMessage(t("panel.empty"))])
+            : renderNativeView(nativeBody, {
+                onDrill: (row) => drillRow(state, row, props.directory),
+                widthPx: state.widthPx,
+                keyPrefix: `usage-${viewName}${detail !== undefined ? `-${detail.kind}-${detail.value}` : ""}`,
+              })
       } else if (lines.length === 0) {
         body = ui.col({ w: "full", grow: 1, minH: 0, scrollY: true }, [statusMessage(t("panel.empty"))])
       } else {
@@ -1330,7 +1347,12 @@ export function createPanels(deps: PanelsDeps) {
       const refreshKey = String(deps.refreshToken())
       let requestKey: string | undefined
       if (props.active && historyWidth > 0) {
-        const input: TurnsInput = { sessionID: props.sessionId, limit: resolved.sidebarTurns, width: historyWidth }
+        const input: TurnsInput = {
+          sessionID: props.sessionId,
+          limit: resolved.sidebarTurns,
+          width: historyWidth,
+          native: true,
+        }
         requestKey = `${refreshKey}|${JSON.stringify(input)}`
         scheduleTurns(state, input, requestKey, props.directory)
       }
@@ -1339,15 +1361,55 @@ export function createPanels(deps: PanelsDeps) {
         quotaEnabled && props.active ? ensureQuota(props.directory, quotaEnabled, false, props.sessionId) : undefined
       const now = deps.system.Now()
       const quotaName = deps.getQuotaName()
-      const quotaLines = quotaEntry?.state === undefined ? [] : goSidebarLines(quotaEntry.state, now, columns > 0 ? columns : FALLBACK_COLUMNS, quotaName)
-      const lines: PanelLine[] = []
-      if (quotaLines.length > 0) lines.push(...quotaLines)
       const latest = state.latest
-      if (latest === undefined) {
-        if (lines.length > 0) lines.push({ text: "", tone: "muted" })
-        if (state.error !== undefined) lines.push({ text: t("panel.unavailable"), tone: "warning" })
-        else lines.push({ text: t("panel.loading"), tone: "muted" })
+      const quotaCard =
+        quotaEntry?.state?.kind === "ok"
+          ? renderGoCompactView({
+              state: quotaEntry.state,
+              loading: quotaEntry.loading,
+              error: quotaEntry.error,
+              name: quotaName,
+              now,
+            })
+          : undefined
+
+      const header = ui.col({ w: "full", gap: 8, px: 3, pt: 3, pb: 2 }, [
+        ui.row({ w: "full", gap: 8, justify: "between", align: "center", minW: 0 }, [
+          ui.text(t("panel.turns"), { size: 13, lineHeight: 18, weight: "semibold", noWrap: true }),
+          ui.text(state.loading ? "…" : "", { size: 11, lineHeight: 16, color: "text-muted", grow: 1, minW: 0 }),
+        ]),
+      ])
+      let body: UiNode
+      if (latest?.view !== undefined) {
+        body = renderNativeView(latest.view, {
+          widthPx: state.widthPx,
+          keyPrefix: `turns-${props.sessionId}`,
+          ...(quotaCard !== undefined ? { leading: [quotaCard] } : {}),
+        })
+      } else if (latest === undefined) {
+        body = renderNativeView(
+          {
+            blocks: [
+              {
+                kind: "rows",
+                items: [],
+                empty: state.error !== undefined ? t("panel.unavailable") : t("panel.loading"),
+              },
+            ],
+          },
+          {
+            widthPx: state.widthPx,
+            keyPrefix: `turns-loading-${props.sessionId}`,
+            ...(quotaCard !== undefined ? { leading: [quotaCard] } : {}),
+          },
+        )
       } else {
+        // Older server without a native view: keep the line renderer.
+        const quotaLines =
+          quotaEntry?.state === undefined
+            ? []
+            : goSidebarLines(quotaEntry.state, now, columns > 0 ? columns : FALLBACK_COLUMNS, quotaName)
+        const lines: PanelLine[] = [...quotaLines]
         const summary = latest.summary.filter((line) => line.hint !== true)
         const history = latest.history.filter((line) => line.hint !== true)
         if (lines.length > 0) lines.push({ text: "", tone: "muted" })
@@ -1359,20 +1421,13 @@ export function createPanels(deps: PanelsDeps) {
           lines.push({ text: "", tone: "muted" })
           lines.push({ text: t("panel.noTurns"), tone: "muted" })
         }
+        body = renderLines(
+          lines,
+          `${revision}|${latest.history.length}|${latest.summary.length}|${quotaLines.length}`,
+          undefined,
+          "turns",
+        )
       }
-
-      const header = ui.col({ w: "full", gap: 8, px: 3, pt: 3, pb: 2 }, [
-        ui.row({ w: "full", gap: 8, justify: "between", align: "center", minW: 0 }, [
-          ui.text(t("panel.turns"), { size: 13, lineHeight: 18, weight: "semibold", noWrap: true }),
-          ui.text(state.loading ? "…" : "", { size: 11, lineHeight: 16, color: "text-muted", grow: 1, minW: 0 }),
-        ]),
-      ])
-      const body = renderLines(
-        lines,
-        `${revision}|${latest?.history.length ?? 0}|${latest?.summary.length ?? 0}|${quotaLines.length}`,
-        undefined,
-        "turns",
-      )
       const footer = ui.col({ w: "full", gap: 0 }, [
         ui.divider({ w: "full", mx: 0, my: 0 }),
         ui.row({ w: "full", gap: 6, pad: 3, wrap: true, align: "center" }, [

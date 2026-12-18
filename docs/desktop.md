@@ -16,10 +16,21 @@ maintenance actions. Desktop's trust prompt shows the manifest folder provenance
 and asks again when any file in the folder changes, because approval is tied to
 the folder's SHA-256 hash. Disable or remove the plugin in **Settings →
 Extensions → Plugins**. The panel measures the pane width from the host's
-`PanelProps.width` with an estimated 0.6em monospace cell, replacing the legacy
-DOM glyph measurement; column counts can differ slightly from the old bundle.
-The Go forecast bars are native `ui.box` tracks and fills with the same severity
-bands rather than CSS gradients.
+`PanelProps.width` with an estimated 0.6em monospace cell for the shared report
+layout; the native Desktop grid also uses `widthPx` for its responsive metric
+columns.
+
+Both panels render natively. When the Desktop requests the panel or turn
+history it sends `native: true`; the server builds the monospace `lines` and a
+structured `view` model in the same query pass. The Desktop draws `view` with
+`@opencode/ui` nodes — rounded cards, semantic-colour composition bars, native
+stacked column charts, metric grids, list rows with drill-down, warning badges
+and the shared `⚠ cache loss` marker — while the TUI and older servers keep the
+line renderer (and any response without `view` falls back to it). All
+drill-down details are native too, except the client-only fixed-context rows
+which the Desktop builds from the same live measurement. The Go forecast bars
+are native `ui.box` tracks and fills with the same severity bands rather than
+CSS gradients; the compact Go block in Turns insights is native as well.
 
 ![Annotated Usage insights in OpenCode Desktop](images/desktop-overview-annotated.png)
 
@@ -64,13 +75,15 @@ block in Turns insights colours each of the three meter values independently.
 
 ![The tokens view in OpenCode Desktop: merged Context section, live host categories, Setup & rules per request and growth/re-read, start cost and advice](images/desktop-tokens.png)
 
-**Turns insights** shows the current session's history in the compact graphical
-layout: the Go block, the session summary (same totals as the header badge),
-a tokens-per-turn chart with the shared `⚠ cache loss` marker and one compact
-card per turn (header, composition bar, tokens, rates, Δ and any cache warning).
-`/usage-insights turns` opens the same history inside Usage insights, where the
-session/all-sessions scope is available. Both panels link to each other: **Open turns insights** in the Usage
-insights footer, **Open usage insights** in Turns insights.
+**Turns insights** shows the current session's history in the native layout:
+the Go block, the session summary (same totals as the header badge), a native
+tokens-per-turn chart with the shared `⚠ cache loss` marker and one compact
+native card per turn (header, hit bar, tokens, rates, Δ and any
+`⚠ cache expired` warning). `/usage-insights turns` opens the same native
+history inside Usage insights, where the session/all-sessions scope is
+available and turn rows open their details. Both panels link to each other:
+**Open turns insights** in the Usage insights footer, **Open usage insights**
+in Turns insights.
 
 | Where | What it shows |
 | --- | --- |

@@ -1,7 +1,9 @@
 import type { Database } from "bun:sqlite"
 import { basename } from "node:path"
 import { clampPanelWidth, clampTurnsLimit, MAX_HISTORY_WIDTH } from "../gui/lib/limits"
-import { buildPanel, type PanelRequest } from "./panel-build"
+import { buildPanel, buildPanelView, type PanelRequest } from "./panel-build"
+import { turnsInsightsView } from "../gui/lib/view-build"
+import { cleanNativeView } from "../gui/lib/view-model"
 import {
   defaultSort,
   sessionSummaryLines,
@@ -162,6 +164,7 @@ export function createService(db: () => Database, options: ServiceOptions) {
       ...(input.detail !== undefined ? { detail: input.detail } : {}),
       ...(database !== undefined ? { database } : {}),
       busy: input.busy === true,
+      maintenance: options.maintenance,
       width,
     }
     const tokensRange = rangeFor(settings.range, now, sessionStartAt)
@@ -194,8 +197,10 @@ export function createService(db: () => Database, options: ServiceOptions) {
       contextGrowth = [...grouped.values()].sort((left, right) => right.reread - left.reread)
       contextGrowthTruncated = attribution.truncated
     }
+    const built = input.native === true ? buildPanelView(request) : undefined
     return {
-      lines: buildPanel(request),
+      lines: built?.lines ?? buildPanel(request),
+      ...(built !== undefined ? { view: built.view } : {}),
       ...(database !== undefined ? { database } : {}),
       ...(fixedContext !== undefined ? { fixedContext } : {}),
       ...(fixedContextSteps !== undefined ? { fixedContextSteps } : {}),
@@ -211,8 +216,9 @@ export function createService(db: () => Database, options: ServiceOptions) {
     const limit = clampTurnsLimit(input.limit)
     const rows = turns(handle, { sessionID: input.sessionID, limit })
     const chart = turnsChartLines(rows, width)
+    const usage = overview(handle, undefined, { sessionID: input.sessionID })
     const summary = [
-      ...sessionSummaryLines(overview(handle, undefined, { sessionID: input.sessionID }), width, options.pricing, rows),
+      ...sessionSummaryLines(usage, width, options.pricing, rows),
       ...(chart[0]?.text === "" ? chart.slice(1) : chart),
     ]
     const history = sidebarLines(rows, {
@@ -220,7 +226,17 @@ export function createService(db: () => Database, options: ServiceOptions) {
       estimates: options.pricing,
       budget: width,
     })
-    return { summary, history }
+    return {
+      summary,
+      history,
+      ...(input.native === true
+        ? {
+            view: cleanNativeView(
+              turnsInsightsView(usage, rows, { ...options.format, estimates: options.pricing }),
+            ),
+          }
+        : {}),
+    }
   }
 
   function sessionTotals(input: SessionTotalsInput): SessionTotalsOutput {

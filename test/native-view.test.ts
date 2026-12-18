@@ -1,0 +1,725 @@
+import type { Database } from "bun:sqlite"
+import { describe, expect, test } from "bun:test"
+import { usageContract } from "../gui/lib/contracts"
+import { DEFAULT_SETTINGS, PANEL_VIEWS, type PanelView } from "../gui/lib/panel-data"
+import { LOSS_BADGE, replaceContextSlot, type NativeBlock, type NativeView } from "../gui/lib/view-model"
+import { cacheView, turnsView } from "../gui/lib/view-build"
+import { contextBlocks, contextRowDetailView } from "../gui/lib/context-view"
+import {
+  fixedContextOfSample,
+  type FixedContextSample,
+  type FixedContextSkillEntry,
+  type FixedContextState,
+  type FixedContextUsage,
+} from "../gui/lib/fixed-context"
+import { recommendationDetailView, type RecommendationDetailData } from "../gui/lib/recommendation-view"
+import { createService } from "../server/service"
+import { buildPanel, buildPanelView, detailLabel, type PanelRequest } from "../server/panel-build"
+import { openStatsDb, recordPrompt, recordStep, upsertSession } from "../server/stats/db"
+import { dbInfo } from "../server/stats/maintenance"
+import type { TurnUsage } from "../gui/lib/types"
+
+const BASE = 1_800_000_000_000
+const MIN = 60_000
+const NOW = BASE + 90 * MIN
+const DAY = 24 * 60 * MIN
+
+function seed(db: Database = openStatsDb(":memory:")): Database {
+  upsertSession(db, { sessionID: "s1", title: "Main session", directory: "/code/app", startedAt: BASE })
+  upsertSession(db, { sessionID: "s2", parentID: "s1", title: "Subagent", directory: "/code/app", startedAt: BASE + MIN })
+  upsertSession(db, { sessionID: "s3", title: "Docs pass", directory: "/code/docs", startedAt: BASE + 2 * MIN })
+  const steps = [
+    { messageID: "m1", sessionID: "s1", providerID: "opencode", modelID: "model-a", createdAt: BASE, streamedAt: BASE + 1_000, completedAt: BASE + 30_000, input: 1_000, cacheRead: 100_000, cacheWrite: 500, output: 300, cost: 0.10, finish: "stop" },
+    { messageID: "m2", sessionID: "s1", providerID: "opencode-go", modelID: "model-a", createdAt: BASE + 5 * MIN, streamedAt: BASE + 5 * MIN + 1_000, completedAt: BASE + 5 * MIN + 20_000, input: 1_200, cacheRead: 90_000, output: 200, cost: 0.08, finish: "stop" },
+    { messageID: "m3", sessionID: "s1", providerID: "anthropic", modelID: "model-b", createdAt: BASE + 40 * MIN, streamedAt: BASE + 40 * MIN + 2_000, completedAt: BASE + 41 * MIN, input: 12_000, cacheRead: 0, cacheWrite: 9_000, output: 900, reasoning: 400, cost: 1.20, finish: "stop" },
+    { messageID: "m4", sessionID: "s2", providerID: "opencode", modelID: "model-a", createdAt: BASE + 2 * MIN, streamedAt: BASE + 2 * MIN + 800, completedAt: BASE + 2 * MIN + 8_000, input: 500, cacheRead: 40_000, output: 100, cost: 0.02, finish: "stop" },
+    { messageID: "m5", sessionID: "s3", providerID: "opencode", modelID: "model-a", createdAt: BASE + 70 * MIN, streamedAt: BASE + 70 * MIN + 900, completedAt: BASE + 70 * MIN + 15_000, input: 800, cacheRead: 60_000, cacheWrite: 200, output: 250, cost: 0.05, finish: "stop" },
+  ]
+  for (const step of steps) recordStep(db, step as never)
+  recordPrompt(db, { sessionID: "s1", messageID: "p1", createdAt: BASE - 1_000 })
+  recordPrompt(db, { sessionID: "s1", messageID: "p2", createdAt: BASE + 5 * MIN - 1_000 })
+  recordStep(db, {
+    messageID: "m6",
+    sessionID: "s1",
+    providerID: "opencode",
+    modelID: "model-a",
+    createdAt: BASE + 80 * MIN,
+    streamedAt: BASE + 80 * MIN + 1_000,
+    completedAt: BASE + 80 * MIN + 10_000,
+    input: 700,
+    cacheRead: 61_000,
+    output: 120,
+    cost: 0.04,
+    finish: "tool-calls",
+  })
+  recordStep(db, {
+    messageID: "m7",
+    sessionID: "s2",
+    providerID: "opencode",
+    modelID: "model-a",
+    createdAt: BASE + 6 * MIN,
+    streamedAt: BASE + 6 * MIN + 400,
+    completedAt: BASE + 6 * MIN + 9_000,
+    input: 600,
+    cacheRead: 40_500,
+    output: 110,
+    cost: 0.003,
+    finish: "stop",
+  })
+  return db
+}
+
+function request(db: Database, overrides: Partial<PanelRequest> = {}): PanelRequest {
+  return {
+    db,
+    view: "overview",
+    range: "all",
+    filters: {},
+    granularity: "day",
+    turnsScope: "session",
+    sort: "",
+    sortDesc: true,
+    sessionID: "s1",
+    sessionStart: BASE,
+    now: NOW,
+    width: 120,
+    ...overrides,
+  }
+}
+
+const viewSchema = (usageContract.methods.panel.output.properties as unknown as Record<string, unknown>).view as Record<string, unknown>
+
+/** Small recursive checker for the subset of JSON Schema the contract uses. */
+function assertSchema(value: unknown, schema: Record<string, unknown>, path = "$"): void {
+  const type = schema.type
+  if (type === "object") {
+    expect(value !== null && typeof value === "object" && !Array.isArray(value), `${path} is object`).toBe(true)
+    const object = value as Record<string, unknown>
+    for (const key of (schema.required as string[] | undefined) ?? []) {
+      expect(object[key] !== undefined, `${path}.${key} is required`).toBe(true)
+    }
+    const properties = (schema.properties as Record<string, Record<string, unknown>> | undefined) ?? {}
+    if (schema.additionalProperties === false) {
+      for (const key of Object.keys(object)) {
+        expect(key in properties, `${path}.${key} is allowed`).toBe(true)
+      }
+    }
+    for (const [key, child] of Object.entries(properties)) {
+      if (object[key] !== undefined) assertSchema(object[key], child, `${path}.${key}`)
+    }
+    return
+  }
+  if (type === "array") {
+    expect(Array.isArray(value), `${path} is array`).toBe(true)
+    for (const [index, entry] of (value as unknown[]).entries()) {
+      assertSchema(entry, schema.items as Record<string, unknown>, `${path}[${index}]`)
+    }
+    return
+  }
+  if (type === "string") {
+    expect(typeof value, `${path} is string`).toBe("string")
+    if (Array.isArray(schema.enum)) expect(schema.enum, `${path} enum`).toContain(value)
+    return
+  }
+  if (type === "number") {
+    expect(typeof value === "number" && Number.isFinite(value), `${path} is number`).toBe(true)
+    return
+  }
+  if (type === "boolean") {
+    expect(typeof value, `${path} is boolean`).toBe("boolean")
+  }
+}
+
+function blocksOf<K extends NativeBlock["kind"]>(view: NativeView, kind: K): Extract<NativeBlock, { kind: K }>[] {
+  return view.blocks.filter((block): block is Extract<NativeBlock, { kind: K }> => block.kind === kind)
+}
+
+function blockTitles(view: NativeView): string[] {
+  return view.blocks.flatMap((block) => {
+    if (block.kind === "rows" || block.kind === "metrics" || block.kind === "kv" || block.kind === "heading" || block.kind === "composition" || block.kind === "chart" || block.kind === "callout") {
+      return "title" in block && block.title !== undefined ? [block.title] : []
+    }
+    return []
+  })
+}
+
+function textsOf(view: NativeView): string {
+  return JSON.stringify(view)
+}
+
+describe("native view models", () => {
+  test("every view builds from the same query pass as its lines and matches the contract schema", () => {
+    const db = seed()
+    for (const view of PANEL_VIEWS) {
+      const req = request(db, {
+        view: view as PanelView,
+        ...(view === "db" ? { database: dbInfo(db, ":memory:", NOW) } : {}),
+      })
+      const built = buildPanelView(req)
+      expect(built.lines).toEqual(buildPanel(req))
+      expect(built.lines.length).toBeGreaterThan(0)
+      expect(built.view.blocks.length).toBeGreaterThan(0)
+      assertSchema(built.view, viewSchema)
+      // Every nested block must also validate on its own.
+      const blockSchema = ((viewSchema.properties as Record<string, Record<string, unknown>>).blocks!.items) as Record<string, unknown>
+      for (const block of built.view.blocks) assertSchema(block, blockSchema)
+    }
+    const go = buildPanelView(request(db, { view: "go" }))
+    expect(go.view.blocks[0]!.kind).toBe("text")
+    assertSchema(go.view, viewSchema)
+    db.close()
+  })
+
+  test("overview renders composition, metrics, activity and coverage natively", () => {
+    const db = seed()
+    const { view } = buildPanelView(request(db, { view: "overview" }))
+    const composition = blocksOf(view, "composition")
+    expect(composition[0]?.ratioText).toContain("cache hit")
+    expect(composition[0]?.legend?.map((item) => item.label).join(" ")).toContain("cached")
+    const metrics = blocksOf(view, "metrics")
+    expect(metrics[0]?.metrics.map((metric) => metric.label)).toEqual(expect.arrayContaining(["prompt", "cost", "steps", "sessions"]))
+    expect(blocksOf(view, "chart")[0]?.title).toBe("Activity")
+    expect(blocksOf(view, "rows")[0]?.title).toBe("Data coverage")
+    expect(blockTitles(view)).toContain("This session")
+    db.close()
+  })
+
+  test("models renders a share composition and drillable rows for each dimension", () => {
+    const db = seed()
+    const models = buildPanelView(request(db, { view: "models" })).view
+    expect(blocksOf(models, "composition")[0]?.title).toBe("Share of prompt tokens")
+    const rows = blocksOf(models, "rows")[0]!
+    expect(rows.items.length).toBeGreaterThan(0)
+    expect(rows.items.every((item) => item.row?.kind === "model")).toBe(true)
+    assertSchema(models, viewSchema)
+
+    const providers = buildPanelView(request(db, { view: "models", dimension: "provider" })).view
+    expect(blocksOf(providers, "rows")[0]?.title).toBe("Providers")
+    expect(blocksOf(providers, "rows")[0]?.items.every((item) => item.row?.kind === "provider")).toBe(true)
+
+    const agents = buildPanelView(request(db, { view: "models", dimension: "agent" })).view
+    expect(blocksOf(agents, "rows")[0]?.title).toBe("Agents")
+    assertSchema(agents, viewSchema)
+    db.close()
+  })
+
+  test("tokens leaves a context slot, then start cost and recommendations", () => {
+    const db = seed()
+    const { view } = buildPanelView(request(db, { view: "tokens" }))
+    const slot = view.blocks.find((block) => block.kind === "slot")
+    expect(slot).toEqual({ kind: "slot", slot: "fixedContext" })
+    expect(blocksOf(view, "metrics")[0]?.title).toBe("Tokens")
+    expect(blocksOf(view, "rows").map((block) => block.title)).toEqual(
+      expect.arrayContaining(["Cost to start a session", "What to do"]),
+    )
+    db.close()
+  })
+
+  test("cache shows losses with the shared warning markers and the per-step chart", () => {
+    const db = seed()
+    const { view } = buildPanelView(request(db, { view: "cache" }))
+    expect(blocksOf(view, "composition")[0]?.title).toBe("Cache")
+    expect(blocksOf(view, "chart")[0]?.title).toBe("Cache hit rate")
+    expect(blocksOf(view, "rows").map((block) => block.title)).toEqual(
+      expect.arrayContaining(["Reuse losses", "Reuse by model", "Observed cache TTL bounds"]),
+    )
+    db.close()
+
+    const crafted = cacheView({
+      drops: [
+        {
+          sessionID: "s1",
+          messageID: "m1",
+          providerID: "opencode",
+          modelID: "model-a",
+          variant: undefined,
+          at: NOW,
+          tokens: 1_200,
+          gapMs: 3_600_000,
+          prevCached: 2_000,
+          reason: "expired",
+        },
+      ],
+      evidence: [],
+      gap: undefined,
+      models: [],
+      summary: undefined,
+      series: [
+        { at: 1, hit: 0.9, prompt: 100, cached: 90, fresh: 10, write: 0, loss: false },
+        { at: 2, hit: 0.2, prompt: 100, cached: 20, fresh: 80, write: 0, loss: true },
+      ],
+    })
+    assertSchema(crafted, viewSchema)
+    const losses = blocksOf(crafted, "rows").find((block) => block.title === "Reuse losses")!
+    expect(losses.badge).toBe(LOSS_BADGE)
+    expect(losses.items[0]?.badge).toBe("⚠ expired")
+    expect(losses.items[0]?.loss).toBe(true)
+    const recent = blocksOf(crafted, "rows").find((block) => block.title === "Recent losses")!
+    expect(recent.badge).toBe(LOSS_BADGE)
+    expect(recent.items[0]?.title).toBe("opencode/model-a")
+    expect(recent.items[0]?.badge).toBe("⚠ expired")
+    expect(recent.items[0]?.loss).toBe(true)
+    const chart = blocksOf(crafted, "chart")[0]!
+    expect(chart.lossCount).toBe(1)
+    expect(chart.columns?.[1]?.loss).toBe(true)
+    expect(chart.legend?.some((item) => item.loss === true && item.label === "cache loss")).toBe(true)
+  })
+
+  test("periods, latency, sessions, turns and db present their data natively", () => {
+    const db = seed()
+    const periodsDb = openStatsDb(":memory:")
+    recordStep(periodsDb, {
+      messageID: "d1",
+      sessionID: "s1",
+      providerID: "opencode",
+      modelID: "model-a",
+      input: 100,
+      cacheRead: 900,
+      createdAt: BASE,
+      completedAt: BASE + 1_000,
+      finish: "stop",
+    })
+    recordStep(periodsDb, {
+      messageID: "d2",
+      sessionID: "s1",
+      providerID: "opencode",
+      modelID: "model-a",
+      input: 200,
+      cacheRead: 800,
+      createdAt: BASE + DAY,
+      completedAt: BASE + DAY + 1_000,
+      finish: "stop",
+    })
+    const periods = buildPanelView(request(periodsDb, { view: "periods", granularity: "day", now: BASE + 2 * DAY })).view
+    expect(blocksOf(periods, "chart")[0]?.title).toBe("Tokens per period")
+    const periodRows = blocksOf(periods, "rows")[0]!
+    expect(periodRows.items.some((item) => item.title === "Total" && item.tone === "accent")).toBe(true)
+    expect(periodRows.items.some((item) => item.row?.kind === "period")).toBe(true)
+    periodsDb.close()
+
+    const latency = buildPanelView(request(db, { view: "latency" })).view
+    const latencyRows = blocksOf(latency, "rows")
+    expect(latencyRows[0]?.items.map((item) => item.title)).toEqual(["wall", "stream", "ttft", "tps", "rtps"])
+    expect(latencyRows[0]?.items[0]?.stats?.some((stat) => stat.band !== undefined)).toBe(true)
+    expect(latencyRows.some((block) => block.title === "By group")).toBe(true)
+
+    const sessions = buildPanelView(request(db, { view: "sessions" })).view
+    expect(blocksOf(sessions, "rows").map((block) => block.title)).toEqual(
+      expect.arrayContaining(["Sessions", "Largest conversations"]),
+    )
+    expect(textsOf(sessions)).toContain("↳ Subagent")
+
+    const turns = buildPanelView(request(db, { view: "turns" })).view
+    expect(blocksOf(turns, "heading")[0]?.title).toBe("Turns")
+    expect(blocksOf(turns, "rows").length).toBeGreaterThan(0)
+    const turnCharts = blocksOf(turns, "chart")
+    if (turnCharts.length > 0) expect(turnCharts[0]?.title).toBe("Tokens per turn")
+
+    const dbView = buildPanelView(request(db, { view: "db", database: dbInfo(db, ":memory:", NOW) })).view
+    expect(blocksOf(dbView, "kv")[0]?.title).toBe("Database")
+    const dbTitles = blocksOf(dbView, "rows").map((block) => block.title)
+    expect(dbTitles).toEqual(expect.arrayContaining(["What it holds", "Retention", "Maintenance"]))
+    const maintenance = blocksOf(dbView, "rows").find((block) => block.title === "Maintenance")!
+    expect(maintenance.items.map((item) => item.row?.kind)).toEqual(["backfill", "backfillHost", "vacuum", "wipe"])
+    const noMaintenance = buildPanelView(
+      request(db, { view: "db", database: dbInfo(db, ":memory:", NOW), maintenance: false }),
+    ).view
+    expect(blocksOf(noMaintenance, "rows").some((block) => block.title === "Maintenance")).toBe(false)
+    db.close()
+  })
+
+  test("every drill-down row has a native detail view matching the contract", () => {
+    const db = seed()
+    const rows: Array<{ view: PanelView; row: NonNullable<Extract<NativeBlock, { kind: "rows" }>["items"][number]["row"]> }> = []
+    for (const view of PANEL_VIEWS) {
+      const built = buildPanelView(
+        request(db, { view, ...(view === "db" ? { database: dbInfo(db, ":memory:", NOW) } : {}) }),
+      ).view
+      for (const block of blocksOf(built, "rows")) {
+        for (const item of block.items) {
+          if (
+            item.row !== undefined &&
+            !["prune", "wipe", "backfill", "vacuum", "backfillHost"].includes(item.row.kind)
+          ) {
+            rows.push({ view, row: item.row })
+          }
+        }
+      }
+    }
+    const seen = new Set<string>()
+    let checked = 0
+    for (const entry of rows) {
+      const key = `${entry.row.kind}:${entry.row.value}:${entry.row.variant ?? ""}:${entry.view}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      const detail = buildPanelView(request(db, { view: entry.view, detail: entry.row })).view
+      expect(detail.title).toBe(detailLabel(entry.row))
+      expect(detail.blocks.length).toBeGreaterThan(0)
+      assertSchema(detail, viewSchema)
+      checked += 1
+    }
+    expect(checked).toBeGreaterThan(0)
+    // Recommendation detail is built even when the seed triggers no recommendation row.
+    const recommendation = buildPanelView(
+      request(db, { view: "tokens", detail: { kind: "recommendation", value: "long-context" } }),
+    ).view
+    expect(recommendation.title).toBe("recommendation · long-context")
+    expect(textsOf(recommendation)).toContain("threshold")
+    assertSchema(recommendation, viewSchema)
+    db.close()
+  })
+
+  test("turns insights cards show the shared cache-loss badge and schema-valid history", () => {
+    const usage = { steps: 2, input: 1000, cached: 3000, cacheWrite: 100, output: 200, reasoning: 0, cost: 0.2, listCost: 0.3 }
+    const turn = (endAt: number, drop: boolean): TurnUsage => ({
+      sessionID: "s1",
+      promptAt: endAt - 5_000,
+      endAt,
+      durationMs: 4_000,
+      promptGapMs: 60_000,
+      providerID: "opencode",
+      modelID: "model-a",
+      variant: "high",
+      providerChanged: false,
+      modelChanged: false,
+      steps: 1,
+      latest: { steps: 1, input: 500, cached: 1500, cacheWrite: 50, output: 100, reasoning: 0, cost: 0.1, listCost: 0.15 },
+      totals: { steps: 1, input: 500, cached: 1500, cacheWrite: 50, output: 100, reasoning: 0, cost: 0.1, listCost: 0.15 },
+      drops: drop ? [{ messageID: "m1", tokens: 900, gapMs: 120_000 }] : [],
+      finish: "stop",
+      tps: 40,
+      requestTps: 30,
+      ttft: 400,
+    })
+    const view = turnsView([turn(NOW, false), turn(NOW + 60_000, true)])
+    assertSchema(view, viewSchema)
+    const chart = blocksOf(view, "chart")[0]!
+    expect(chart.lossCount).toBe(1)
+    expect(chart.legend?.some((item) => item.loss === true && item.label === "cache loss")).toBe(true)
+    const rows = blocksOf(view, "rows")[0]!
+    const warned = rows.items.find((item) => item.loss === true)!
+    expect(warned.badge).toBe("⚠ cache expired")
+    expect(warned.badgeTone).toBe("warning")
+    expect(warned.note).toContain("−900")
+    expect(warned.subtitle).toContain("stop")
+    expect(warned.stats?.some((stat) => stat.label === "tps" && stat.text === "40")).toBe(true)
+
+    const insights = turnsView([turn(NOW, false), turn(NOW + 60_000, true)], {})
+    assertSchema(insights, viewSchema)
+  })
+
+  test("each recommendation rule has a native detail view", () => {
+    const cases: Array<{ rule: string; data: RecommendationDetailData; expected: string }> = [
+      {
+        rule: "long-context",
+        data: { rule: "long-context", stats: { steps: 10, maxContext: 400_000, meanContext: 320_000, stepsOver300k: 4 } },
+        expected: "400k",
+      },
+      {
+        rule: "shell-output",
+        data: { rule: "shell-output", attribution: { truncated: false, rows: [{ key: "shell", count: 2, growth: 5_000, downstream: 20_000 }] } },
+        expected: "shell",
+      },
+      {
+        rule: "subagent-reports",
+        data: { rule: "subagent-reports", attribution: { truncated: false, rows: [{ key: "subagent result", count: 1, growth: 1_000, downstream: 4_000 }] } },
+        expected: "sub-agent results",
+      },
+      {
+        rule: "unused-skill",
+        data: { rule: "unused-skill", attribution: { truncated: false, rows: [{ key: "skill:frontend", count: 4, growth: 1_000, downstream: 100 }, { key: "skill", count: 1, growth: 200, downstream: 50 }] } },
+        expected: "frontend",
+      },
+      {
+        rule: "heavy-start",
+        data: { rule: "heavy-start", start: [{ agent: "build", median: 50_000, samples: 3 }] },
+        expected: "above 40k",
+      },
+      {
+        rule: "long-conversation",
+        data: {
+          rule: "long-conversation",
+          conversations: [
+            {
+              rootID: "root-1",
+              title: "Long task",
+              directory: "/code/app",
+              sessions: 2,
+              subagents: 0,
+              agents: ["build"],
+              usage: { steps: 5, input: 1_000, cached: 2_000, cacheWrite: 0, output: 100, reasoning: 0, cost: 0.1, listCost: 0.2 },
+              firstAt: 0,
+              lastAt: 90_000_000,
+              spanMs: 90_000_000,
+            },
+          ],
+        },
+        expected: "Long task",
+      },
+    ]
+    for (const entry of cases) {
+      const view = recommendationDetailView("recommendation", entry.rule, entry.data, true)
+      expect(view.title).toBe("recommendation")
+      expect(blocksOf(view, "text").length).toBeGreaterThan(0)
+      expect(textsOf(view)).toContain(entry.expected)
+      assertSchema(view, viewSchema)
+    }
+    const missing = recommendationDetailView("recommendation", "unknown-rule", undefined, true)
+    expect(textsOf(missing)).toContain("no detail is available")
+    assertSchema(missing, viewSchema)
+  })
+})
+
+describe("native service integration", () => {
+  test("panel and turn history return a view only when native is requested", () => {
+    const db = seed()
+    const service = createService(() => db, {
+      path: ":memory:",
+      pricing: true,
+      maintenance: true,
+      exposePaths: true,
+      format: {},
+    })
+    const settings = { ...DEFAULT_SETTINGS, view: "overview" as const }
+    const base = { sessionID: "s1", settings, width: 100 }
+    const native = service.panel({ ...base, native: true })
+    expect(native.view?.blocks.length).toBeGreaterThan(0)
+    assertSchema(native.view, viewSchema)
+    const plain = service.panel(base)
+    expect("view" in plain).toBe(false)
+    expect(plain.lines).toEqual(native.lines)
+
+    const tokens = service.panel({ ...base, settings: { ...settings, view: "tokens" }, native: true })
+    expect(tokens.view?.blocks.some((block) => block.kind === "slot")).toBe(true)
+    expect(tokens.fixedContextSteps).toBeGreaterThan(0)
+
+    const turnsNative = service.turnHistory({ sessionID: "s1", limit: 5, width: 80, native: true })
+    expect(turnsNative.view?.blocks.length).toBeGreaterThan(0)
+    assertSchema(turnsNative.view, viewSchema)
+    expect(JSON.stringify(turnsNative.view)).not.toContain("⚠ cache loss")
+    const turnsPlain = service.turnHistory({ sessionID: "s1", limit: 5, width: 80 })
+    expect("view" in turnsPlain).toBe(false)
+    expect(turnsPlain.history).toEqual(turnsNative.history)
+    db.close()
+  })
+})
+
+const CONTEXT_SAMPLE: FixedContextSample = { agent: "build", directory: "/code/app", sessionID: "ses_1", steps: 8 }
+
+const CONTEXT_USAGE: FixedContextUsage = {
+  prompt: {
+    source: "live",
+    system: [
+      { label: "base prompt", source: "core/system", tokens: 4_000 },
+      { label: "/code/app/AGENTS.md", source: "core/instructions", tokens: 300 },
+    ],
+    tools: [
+      { label: "shell", source: "tool", tokens: 3_000 },
+      { label: "read", source: "tool", tokens: 1_000 },
+    ],
+  },
+  window: {
+    measured: 12_000,
+    limit: 200_000,
+    compactionTrigger: 160_000,
+    reserve: 20_000,
+    lastOutput: 1_200,
+    lastReasoning: 300,
+    model: { id: "deepseek-v4.1-flash", providerID: "opencode-go" },
+  } as unknown as Record<string, unknown>,
+  cache: {
+    last: { input: 2_000, cacheRead: 10_000, cacheWrite: 500 },
+    session: { input: 4_000, cacheRead: 38_000, cacheWrite: 1_000 },
+    misses: 2,
+  },
+  media: { count: 1, bytes: 2_048 },
+  buckets: [
+    {
+      id: "shell",
+      tokens: 3_000,
+      count: 2,
+      items: [
+        { label: "bash · npm test", tokens: 2_000, ref: { kind: "part", toolName: "bash" } },
+        { label: "bash · tsc", tokens: 1_000 },
+      ],
+    },
+    { id: "reasoning", tokens: 1_500, count: 1, items: [{ label: "reasoning · step 3", tokens: 1_500 }] },
+    { id: "files", tokens: 1_000, count: 1, items: [{ label: "/code/app/a.ts", tokens: 1_000 }] },
+    {
+      id: "cm_catalog",
+      tokens: 4_000,
+      count: 2,
+      items: [
+        { label: "shell", tokens: 3_000 },
+        { label: "read", tokens: 1_000 },
+      ],
+    },
+    { id: "skills", tokens: 500, count: 1, items: [{ label: "frontend", tokens: 500 }] },
+    { id: "mcp", tokens: 800, count: 1, items: [{ label: "fs instructions", tokens: 800 }] },
+    { id: "baseline", tokens: 4_000, count: 1, items: [{ label: "base prompt", tokens: 4_000 }] },
+    { id: "agents_local", tokens: 300, count: 1, items: [{ label: "/code/app/AGENTS.md", tokens: 300 }] },
+  ],
+  steps: [
+    { seq: 1, prompt: 6_000, input: 1_000, output: 0, reasoning: 0, cacheRead: 5_000, cacheWrite: 0, delta: 6_000, primary: "baseline", label: "system" },
+    { seq: 2, prompt: 9_000, input: 2_000, output: 0, reasoning: 0, cacheRead: 7_000, cacheWrite: 0, delta: 3_000, primary: "shell", label: "bash" },
+    { seq: 3, prompt: 12_000, input: 2_000, output: 0, reasoning: 0, cacheRead: 10_000, cacheWrite: 0, delta: 3_000, primary: "files", label: "read" },
+  ],
+  throughSeq: 42,
+  compacted: false,
+  compactionCount: 0,
+  estimatedTotal: 12_000,
+}
+
+const CONTEXT_SKILLS: FixedContextSkillEntry[] = [
+  { id: "frontend", name: "frontend", description: "Build web frontends", autoinvoke: true },
+]
+
+function contextState(overrides: Partial<FixedContextState> = {}): FixedContextState {
+  const measurement = fixedContextOfSample(CONTEXT_SAMPLE, CONTEXT_USAGE, CONTEXT_SKILLS)
+  return {
+    measurements: [measurement],
+    sessionMeasurement: measurement,
+    totalSteps: 10,
+    loading: false,
+    unavailable: false,
+    growth: [
+      { category: "shell", count: 2, entered: 5_000, reread: 20_000 },
+      { category: "skills", count: 1, entered: 1_000, reread: 3_000 },
+    ],
+    growthTruncated: false,
+    ...overrides,
+  }
+}
+
+describe("native Context view", () => {
+  test("renders the merged live snapshot, setup rows, Added over time and growth notes", () => {
+    const blocks = contextBlocks(contextState())
+    const view: NativeView = { title: "tokens", blocks }
+    assertSchema(view, viewSchema)
+    const composition = blocksOf(view, "composition")[0]!
+    expect(composition.title).toBe("Live context")
+    expect(composition.ratioText).toContain("6% of window")
+    expect(composition.ratioText).toContain("12k / 200k")
+    expect(composition.legend?.[0]?.label).toBe("cache hit 88.37%")
+    expect(composition.legend?.[0]?.tone).toBe("success")
+    expect(composition.segments?.some((segment) => segment.tone === "muted")).toBe(true)
+
+    const meta = blocksOf(view, "kv")[0]!
+    expect(meta.pairs.map((pair) => pair.label)).toEqual(
+      expect.arrayContaining(["trigger", "reserve", "compacted", "through", "model"]),
+    )
+    expect(blocksOf(view, "chart")[0]?.title).toBe("Added over time")
+    expect(blocksOf(view, "chart")[0]?.caption).toContain("peak +6k")
+
+    const rows = blocksOf(view, "rows")
+    const contextRows = rows.find((block) => block.title === "Context")!
+    expect(contextRows.items.find((item) => item.title === "Shell")).toMatchObject({
+      swatch: "success",
+      row: { kind: "fixedContextRow", value: "shell" },
+    })
+    const shell = contextRows.items.find((item) => item.title === "Shell")!
+    expect(shell.stats?.map((stat) => stat.text)).toEqual(expect.arrayContaining(["3k", "≈5k", "≈20k"]))
+    const setupRows = rows.find((block) => block.title === "Setup & rules")!
+    expect(setupRows.items.some((item) => item.title === "Tool catalog")).toBe(true)
+    expect(setupRows.items.some((item) => item.title === "Skills")).toBe(true)
+    expect(setupRows.items.every((item) => item.row?.kind === "fixedContextRow")).toBe(true)
+
+    const samples = blocksOf(view, "metrics").find((block) => block.title === "Setup samples")!
+    expect(samples.metrics.map((metric) => metric.label)).toEqual(["agents", "coverage", "per request"])
+    expect(textsOf(view)).toContain("in period ≈ = growth")
+  })
+
+  test("replaces the tokens view slot with native context blocks", () => {
+    const tokens = { title: "tokens", blocks: [{ kind: "metrics", metrics: [{ label: "tokens", text: "1k" }] }, { kind: "slot", slot: "fixedContext" }] } satisfies NativeView
+    const blocks = replaceContextSlot(tokens.blocks, contextBlocks(contextState()))
+    expect(blocks.some((block) => block.kind === "slot")).toBe(false)
+    expect(blocks.some((block) => block.kind === "composition")).toBe(true)
+    assertSchema({ blocks }, viewSchema)
+  })
+
+  test("renders setup-only samples without a live snapshot", () => {
+    const view: NativeView = {
+      title: "tokens",
+      blocks: contextBlocks(contextState({ sessionMeasurement: undefined })),
+    }
+    assertSchema(view, viewSchema)
+    expect(blocksOf(view, "composition")).toHaveLength(0)
+    const rows = blocksOf(view, "rows")
+    expect(rows.some((block) => block.title === "Setup & rules")).toBe(true)
+    const kv = blocksOf(view, "kv").find((block) => block.pairs.some((pair) => pair.label === "context window"))
+    expect(kv?.pairs[0]?.value).toContain("12k / 200k")
+    expect(kv?.pairs[0]?.value).toContain("compaction trigger 160k")
+  })
+
+  test("shows loading, unavailable and empty states natively", () => {
+    const loading: NativeView = {
+      blocks: contextBlocks({ measurements: [], totalSteps: 0, loading: true, unavailable: false }),
+    }
+    expect(blocksOf(loading, "rows")[0]?.empty).toBe("measuring…")
+    const unavailable: NativeView = {
+      blocks: contextBlocks({ measurements: [], totalSteps: 4, loading: false, unavailable: true }),
+    }
+    expect(blocksOf(unavailable, "rows")[0]?.empty).toContain("not available")
+    const failed: NativeView = {
+      blocks: contextBlocks({ measurements: [], totalSteps: 4, loading: false, unavailable: false, error: "boom" }),
+    }
+    expect(blocksOf(failed, "rows")[0]?.empty).toContain("fixed context unavailable: boom")
+    assertSchema(loading, viewSchema)
+    assertSchema(unavailable, viewSchema)
+    assertSchema(failed, viewSchema)
+  })
+
+  test("context row details list the items with tokens, share and refs", () => {
+    const state = contextState()
+    const shell = contextRowDetailView(state, "shell")
+    expect(shell.title).toBe("context · Shell")
+    expect(shell.blocks[0]).toMatchObject({ kind: "text" })
+    const metrics = blocksOf(shell, "metrics")[0]!
+    expect(metrics.metrics.map((metric) => metric.label)).toEqual(
+      expect.arrayContaining(["tokens", "of live context", "items"]),
+    )
+    const items = blocksOf(shell, "rows")[0]!
+    expect(items.title).toBe("Items")
+    expect(items.items.map((item) => item.title)).toEqual(["bash · npm test", "bash · tsc"])
+    expect(items.items[0]?.stats?.map((stat) => stat.label)).toEqual(expect.arrayContaining(["tokens", "share", "ref"]))
+    expect(textsOf(shell)).toContain("measured through step sequence #42")
+    assertSchema(shell, viewSchema)
+
+    const setup = contextRowDetailView(state, "cm_catalog")
+    expect(setup.title).toBe("context · Tool catalog")
+    const setupMetrics = blocksOf(setup, "metrics")[0]!
+    expect(setupMetrics.metrics.map((metric) => metric.label)).toEqual(
+      expect.arrayContaining(["per request", "in period", "of setup", "items"]),
+    )
+    const setupItems = blocksOf(setup, "rows")[0]!
+    expect(setupItems.items.map((item) => item.title)).toEqual(["shell", "read"])
+    expect(setupItems.items[0]?.stats?.map((stat) => stat.label)).toEqual(
+      expect.arrayContaining(["per request", "in period", "share"]),
+    )
+    assertSchema(setup, viewSchema)
+  })
+
+  test("context row detail covers the live fallback and missing data states", () => {
+    const liveOnly = contextRowDetailView(
+      { measurements: [], sessionMeasurement: contextState().sessionMeasurement, totalSteps: 10, loading: false, unavailable: false },
+      "cm_catalog",
+    )
+    expect(blocksOf(liveOnly, "metrics")[0]?.metrics[0]?.label).toBe("tokens per request")
+    expect(blocksOf(liveOnly, "rows")[0]?.items.map((item) => item.title)).toEqual(["shell", "read"])
+    assertSchema(liveOnly, viewSchema)
+
+    const missing = contextRowDetailView(
+      { measurements: [], totalSteps: 10, loading: false, unavailable: false },
+      "shell",
+    )
+    expect(textsOf(missing)).toContain("no live context snapshot")
+    assertSchema(missing, viewSchema)
+
+    const loading = contextRowDetailView(
+      { measurements: [], totalSteps: 10, loading: true, unavailable: false },
+      "shell",
+    )
+    expect(textsOf(loading)).toContain("measuring the live context snapshot")
+    assertSchema(loading, viewSchema)
+  })
+})
