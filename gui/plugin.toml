@@ -1,7 +1,7 @@
 #:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
 id = "usage-insights"
 name = "Usage insights"
-version = "0.7.0"
+version = "0.7.1"
 contract = "1.21"
 description = "Per-turn and per-session cost, tokens, cache reuse, latency and OpenCode Go allowance in the Desktop GUI."
 entry = "init.tsx"
