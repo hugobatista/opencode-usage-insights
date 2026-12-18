@@ -1,13 +1,20 @@
 import { formatCost, formatMoney, formatTokens } from "./core"
+import { barCell, richLine, textOf } from "./graph"
 import {
   count,
   fitTable,
+  fitRichTable,
   formatCount,
   formatPercent,
   formatTableRow,
+  hitBarCell,
+  richTable,
+  richTableRow,
+  shareBarCell,
   truncate,
   type PanelLine,
   type PanelTone,
+  type RichTableColumn,
 } from "./panel-data"
 import { billedTokens } from "./usage"
 import type {
@@ -30,71 +37,45 @@ function promptOf(usage: { input: number; cached: number; cacheWrite: number }):
   return usage.input + usage.cached + usage.cacheWrite
 }
 
-function hitOf(usage: { input: number; cached: number; cacheWrite: number }): string {
-  const prompt = promptOf(usage)
-  return prompt > 0 ? formatPercent(usage.cached / prompt, 0) : "–"
-}
-
 export function agentsLines(rows: readonly AgentUsage[], width: number, limit = 40, estimates = true): PanelLine[] {
-  type View = {
-    agent: string
-    steps: string
-    sessions: string
-    prompt: string
-    cached: string
-    hit: string
-    output: string
-    cost: string
-  }
-  const columns = fitTable<View>(
+  const totalPrompt = rows.reduce((sum, row) => sum + promptOf(row.usage), 0)
+  return richTable(
+    rows,
     [
       { header: "agent", width: 12, max: 32, cell: (row) => row.agent },
-      { header: "steps", width: 6, align: "right", cell: (row) => row.steps },
-      { header: "sess", width: 5, align: "right", priority: 5, cell: (row) => row.sessions },
-      { header: "prompt", width: 7, max: 10, align: "right", priority: 2, cell: (row) => row.prompt },
-      { header: "cached", width: 7, max: 10, align: "right", priority: 3, cell: (row) => row.cached },
-      { header: "hit", width: 6, max: 7, align: "right", priority: 4, cell: (row) => row.hit },
-      { header: "out", width: 7, max: 9, align: "right", priority: 6, cell: (row) => row.output },
-      { header: "cost", width: 8, max: 9, align: "right", priority: 1, cell: (row) => row.cost },
+      { header: "steps", width: 6, align: "right", cell: (row) => formatCount(row.usage.steps) },
+      { header: "sess", width: 5, align: "right", priority: 5, cell: (row) => formatCount(row.sessions) },
+      { header: "prompt", width: 7, max: 10, align: "right", priority: 2, cell: (row) => formatTokens(promptOf(row.usage)) },
+      { header: "cached", width: 7, max: 10, align: "right", priority: 3, cell: (row) => formatTokens(row.usage.cached) },
+      {
+        header: "hit",
+        width: 12,
+        max: 15,
+        align: "right",
+        priority: 4,
+        cell: (row, column) => {
+          const prompt = promptOf(row.usage)
+          return hitBarCell(prompt > 0 ? row.usage.cached / prompt : undefined, column)
+        },
+      },
+      { header: "out", width: 7, max: 9, align: "right", priority: 6, cell: (row) => formatTokens(row.usage.output + row.usage.reasoning) },
+      { header: "cost", width: 8, max: 9, align: "right", priority: 1, cell: (row) => money(row.usage, estimates) },
+      {
+        header: "share",
+        width: 11,
+        max: 13,
+        align: "right",
+        priority: 7,
+        cell: (row, column) => shareBarCell(totalPrompt > 0 ? promptOf(row.usage) / totalPrompt : undefined, column),
+      },
     ],
     width,
-  )
-  if (columns.length === 0) return [{ text: truncate("no room for a table at this width", width), tone: "muted" }]
-  const lines: PanelLine[] = [
     {
-      text: formatTableRow(
-        columns.map((column) => column.header),
-        columns.map((column) => column.width),
-        columns.map((column) => column.align),
-      ),
-      tone: HEADER,
+      limit,
+      empty: "no usage recorded for this range",
+      more: (remaining) => `… ${count(remaining, "more agent")} · narrow the range`,
     },
-  ]
-  for (const row of rows.slice(0, limit)) {
-    const view: View = {
-      agent: row.agent,
-      steps: formatCount(row.usage.steps),
-      sessions: formatCount(row.sessions),
-      prompt: formatTokens(promptOf(row.usage)),
-      cached: formatTokens(row.usage.cached),
-      hit: hitOf(row.usage),
-      output: formatTokens(row.usage.output + row.usage.reasoning),
-      cost: money(row.usage, estimates),
-    }
-    lines.push({
-      text: formatTableRow(
-        columns.map((column) => column.cell(view)),
-        columns.map((column) => column.width),
-        columns.map((column) => column.align),
-      ),
-      tone: "base",
-    })
-  }
-  if (rows.length > limit) {
-    lines.push({ text: truncate(`… ${count(rows.length - limit, "more agent")} · narrow the range`, width), tone: "muted" })
-  }
-  if (rows.length === 0) lines.push({ text: truncate("no usage recorded for this range", width), tone: "muted" })
-  return lines
+  )
 }
 
 function basename(path: string): string {
@@ -125,53 +106,60 @@ export function conversationLines(
     sessions: string
     agents: string
     tokens: string
-    share: string
+    share: number | undefined
+    shareText: string
     cost: string
   }
-  const columns = fitTable<View>(
-    [
-      { header: "title", width: 14, max: 36, cell: (row) => row.title },
-      { header: "folder", width: 10, max: 20, priority: 4, cell: (row) => row.dir },
-      { header: "sess", width: 5, align: "right", priority: 5, cell: (row) => row.sessions },
-      { header: "agents", width: 10, max: 18, priority: 3, cell: (row) => row.agents },
-      { header: "tokens", width: 7, max: 10, align: "right", cell: (row) => row.tokens },
-      { header: "share", width: 6, align: "right", priority: 2, cell: (row) => row.share },
-      { header: "cost", width: 8, max: 9, align: "right", priority: 1, cell: (row) => row.cost },
-    ],
-    width,
-  )
-  if (columns.length === 0) {
-    lines.push({ text: truncate("no room for a table at this width", width), tone: "muted" })
-    return lines
-  }
-  lines.push({
-    text: formatTableRow(
-      columns.map((column) => column.header),
-      columns.map((column) => column.width),
-      columns.map((column) => column.align),
-    ),
-    tone: HEADER,
-  })
-  for (const row of rows.slice(0, limit)) {
+  const viewOf = (row: ConversationUsage): View => {
     const tokens = billedTokens(row.usage)
-    const view: View = {
+    const share = options.totalTokens > 0 ? tokens / options.totalTokens : undefined
+    return {
       title: titleOf(row.title),
       dir: basename(row.directory),
       sessions: row.subagents > 0 ? `${row.sessions} (${row.subagents} sub)` : formatCount(row.sessions),
       agents: row.agents.join(", "),
       tokens: formatTokens(tokens),
-      share: formatPercent(options.totalTokens > 0 ? tokens / options.totalTokens : undefined, 0),
+      share,
+      shareText: formatPercent(share, 0),
       cost: money(row.usage, estimates),
     }
-    lines.push({
-      text: formatTableRow(
-        columns.map((column) => column.cell(view)),
-        columns.map((column) => column.width),
-        columns.map((column) => column.align),
-      ),
-      tone: "base",
-      row: { kind: "conversation", value: row.rootID },
-    })
+  }
+  const columns: readonly RichTableColumn<View>[] = [
+    { header: "title", width: 14, max: 36, cell: (row) => row.title },
+    { header: "folder", width: 10, max: 20, priority: 4, cell: (row) => row.dir },
+    { header: "sess", width: 5, align: "right", priority: 5, cell: (row) => row.sessions },
+    { header: "agents", width: 10, max: 18, priority: 3, cell: (row) => row.agents },
+    { header: "tokens", width: 7, max: 10, align: "right", cell: (row) => row.tokens },
+    {
+      header: "share",
+      width: 11,
+      max: 13,
+      align: "right",
+      priority: 2,
+      cell: (row, column) => shareBarCell(row.share, column),
+    },
+    { header: "cost", width: 8, max: 9, align: "right", priority: 1, cell: (row) => row.cost },
+  ]
+  const fitted = fitRichTable(columns, width)
+  if (fitted.length === 0) {
+    lines.push({ text: truncate("no room for a table at this width", width), tone: "muted" })
+    return lines
+  }
+  lines.push({
+    text: formatTableRow(
+      fitted.map((column) => column.header),
+      fitted.map((column) => column.width),
+      fitted.map((column) => column.align),
+    ),
+    tone: HEADER,
+  })
+  for (const row of rows.slice(0, limit)) {
+    lines.push(
+      richLine(richTableRow(fitted, viewOf(row)), {
+        tone: "base",
+        row: { kind: "conversation", value: row.rootID },
+      }),
+    )
   }
   if (rows.length > limit) lines.push({ text: truncate(`… ${count(rows.length - limit, "more conversation")}`, width), tone: "muted" })
   return lines
@@ -251,39 +239,27 @@ export function startCostLines(rows: readonly StartCostRow[], width: number): Pa
     lines.push({ text: truncate("no session started in this period", width), tone: "muted" })
     return lines
   }
-  type View = { agent: string; median: string; samples: string }
-  const columns = fitTable<View>(
-    [
-      { header: "agent", width: 14, max: 32, cell: (row) => row.agent },
-      { header: "median tokens", width: 13, align: "right", cell: (row) => row.median },
-      { header: "new sessions", width: 12, align: "right", priority: 1, cell: (row) => row.samples },
-    ],
-    width,
-  )
-  if (columns.length === 0) return [...lines, { text: truncate("no room for a table at this width", width), tone: "muted" }]
-  lines.push({
-    text: formatTableRow(
-      columns.map((column) => column.header),
-      columns.map((column) => column.width),
-      columns.map((column) => column.align),
+  const maxMedian = Math.max(0, ...rows.map((row) => row.median))
+  lines.push(
+    ...richTable(
+      rows,
+      [
+        { header: "agent", width: 14, max: 32, cell: (row) => row.agent },
+        {
+          header: "median tokens",
+          width: 16,
+          max: 22,
+          align: "right",
+          cell: (row, column) => {
+            const parts = barCell(maxMedian > 0 ? row.median / maxMedian : undefined, formatTokens(row.median), column, "accent")
+            return { text: textOf(parts), parts }
+          },
+        },
+        { header: "new sessions", width: 12, align: "right", priority: 1, cell: (row) => formatCount(row.samples) },
+      ],
+      width,
     ),
-    tone: HEADER,
-  })
-  for (const row of rows) {
-    const view: View = {
-      agent: row.agent,
-      median: formatTokens(row.median),
-      samples: formatCount(row.samples),
-    }
-    lines.push({
-      text: formatTableRow(
-        columns.map((column) => column.cell(view)),
-        columns.map((column) => column.width),
-        columns.map((column) => column.align),
-      ),
-      tone: "base",
-    })
-  }
+  )
   return lines
 }
 

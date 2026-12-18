@@ -5,6 +5,7 @@ import { buildPanel, type PanelRequest } from "./panel-build"
 import {
   defaultSort,
   sessionSummaryLines,
+  turnsChartLines,
   sidebarLines,
   sanitizeSettings,
   type LineFormatOptions,
@@ -13,7 +14,8 @@ import {
 import { costOf, type PriceTable } from "../gui/lib/pricing"
 import { openStatsDbWrite } from "./stats/db"
 import { backfillFromHost, resolveHostDbPath } from "./stats/host-backfill"
-import { fixedContextSamples } from "./stats/insights"
+import { fixedContextSamples, fixedContextSessionSample, sourceAttribution } from "./stats/insights"
+import { contextCategoryOfSource, type ContextGrowthRow } from "../gui/lib/fixed-context"
 import {
   backfillListCost,
   dbInfo,
@@ -171,11 +173,35 @@ export function createService(db: () => Database, options: ServiceOptions) {
       settings.view === "tokens"
         ? fixedContextSamples(db(), tokensRange, tokensSession, tokensSession === undefined ? input.sessionID : undefined)
         : undefined
+    const fixedContextSession =
+      settings.view === "tokens" && input.sessionID !== "" ? fixedContextSessionSample(db(), input.sessionID) : undefined
+    let contextGrowth: ContextGrowthRow[] | undefined
+    let contextGrowthTruncated: boolean | undefined
+    if (settings.view === "tokens") {
+      const attribution = sourceAttribution(db(), tokensRange, tokensFilter)
+      const grouped = new Map<string, ContextGrowthRow>()
+      for (const row of attribution.rows) {
+        const category = contextCategoryOfSource(row.key)
+        const current = grouped.get(category)
+        if (current === undefined) {
+          grouped.set(category, { category, count: row.count, entered: row.growth, reread: row.downstream })
+        } else {
+          current.count += row.count
+          current.entered += row.growth
+          current.reread += row.downstream
+        }
+      }
+      contextGrowth = [...grouped.values()].sort((left, right) => right.reread - left.reread)
+      contextGrowthTruncated = attribution.truncated
+    }
     return {
       lines: buildPanel(request),
       ...(database !== undefined ? { database } : {}),
       ...(fixedContext !== undefined ? { fixedContext } : {}),
       ...(fixedContextSteps !== undefined ? { fixedContextSteps } : {}),
+      ...(fixedContextSession !== undefined ? { fixedContextSession } : {}),
+      ...(contextGrowth !== undefined ? { contextGrowth } : {}),
+      ...(contextGrowthTruncated !== undefined ? { contextGrowthTruncated } : {}),
     }
   }
 
@@ -183,8 +209,13 @@ export function createService(db: () => Database, options: ServiceOptions) {
     const handle = db()
     const width = clamp(input.width, 20, MAX_HISTORY_WIDTH)
     const limit = clampTurnsLimit(input.limit)
-    const summary = sessionSummaryLines(overview(handle, undefined, { sessionID: input.sessionID }), width, options.pricing)
-    const history = sidebarLines(turns(handle, { sessionID: input.sessionID, limit }), {
+    const rows = turns(handle, { sessionID: input.sessionID, limit })
+    const chart = turnsChartLines(rows, width)
+    const summary = [
+      ...sessionSummaryLines(overview(handle, undefined, { sessionID: input.sessionID }), width, options.pricing, rows),
+      ...(chart[0]?.text === "" ? chart.slice(1) : chart),
+    ]
+    const history = sidebarLines(rows, {
       ...options.format,
       estimates: options.pricing,
       budget: width,

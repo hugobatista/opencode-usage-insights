@@ -50,6 +50,7 @@ const THEME = {
   muted: RGBA.fromHex("#8b93a1"),
   warning: RGBA.fromHex("#e5c07b"),
   accent: RGBA.fromHex("#61afef"),
+  success: RGBA.fromHex("#7fc784"),
 }
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -121,7 +122,7 @@ const harness = createHarness({
     },
   ],
   theme: {
-    text: { base: THEME.base, muted: THEME.muted, feedback: { warning: { base: THEME.warning }, info: { base: THEME.accent } } },
+    text: { base: THEME.base, muted: THEME.muted, feedback: { warning: { base: THEME.warning }, info: { base: THEME.accent }, success: { base: THEME.success } } },
     background: { base: THEME.background, raised: { base: THEME.raised, high: THEME.raisedHigh } },
   },
 })

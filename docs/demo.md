@@ -25,9 +25,9 @@ mockups of the same demo dataset (including the tokens view in
 
 ![The /usage-insights models view with the provider breakdown](images/panel-models-provider.png)
 
-![The /usage-insights tokens view: context sources, fixed context per request, start cost and advice](images/panel-tokens.png)
+![The /usage-insights tokens view: merged Context section, Setup & rules per request, growth/re-read, start cost and advice](images/panel-tokens.png)
 
-![The /usage-insights cache view](images/panel-cache.png)
+![The /usage-insights cache view: hit-rate chart with loss markers, grouped losses and reuse by model](images/panel-cache.png)
 
 ![The help overlay, including the TPS, request TPS and TTFT definitions](images/panel-help.png)
 

@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite"
 import { formatCost, formatMoney, formatTokens } from "../gui/lib/core"
+import { textOf, truncateRich } from "../gui/lib/graph"
 import { clampPanelWidth } from "../gui/lib/limits"
 import {
   cacheDropsOf,
@@ -62,6 +63,7 @@ import {
   tokensSummaryLines,
 } from "../gui/lib/insights-lines"
 import {
+  cacheChartLines,
   cacheLines,
   dbLines,
   formatCount,
@@ -77,6 +79,9 @@ import {
   sessionsLines,
   truncate,
   turnsLines,
+  turnsViewLines,
+  type ActivityPoint,
+  type CacheSeriesPoint,
   type CacheModelRow,
   type DimensionKey,
   type Granularity,
@@ -163,9 +168,14 @@ export function buildPanel(request: PanelRequest): PanelLine[] {
     // The view formatters fit their tables, but a note or a detail line can
     // still be wider than a very narrow panel. This is the last line of
     // defence: nothing reaches a renderer wider than the width it asked for.
-    return build({ ...request, width }).map((line) =>
-      line.text.length <= width ? line : { ...line, text: truncate(line.text, width) },
-    )
+    return build({ ...request, width }).map((line) => {
+      if (line.text.length <= width) return line
+      if (line.parts !== undefined) {
+        const parts = truncateRich(line.parts, width)
+        return { ...line, text: textOf(parts), parts }
+      }
+      return { ...line, text: truncate(line.text, width) }
+    })
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     return [{ text: truncate(`stats query failed: ${message}`, width), tone: "warning" }]
@@ -273,7 +283,7 @@ function build(request: PanelRequest): PanelLine[] {
         }),
         contextRowNote(context, width),
         { text: "", tone: "muted" },
-        ...sourceLines(sources, width),
+        ...sourceLines(sources, width).map((line) => ({ ...line, slot: "contextGrowth" as const })),
         { text: "", tone: "muted" },
         fixedContextSlotLine(),
         { text: "", tone: "muted" },
@@ -286,12 +296,31 @@ function build(request: PanelRequest): PanelLine[] {
       // One read of the pairs serves the losses, the TTL bounds and the
       // survival buckets: they are three views of the same comparison.
       const pairs = cachePairs(db, { range, filters })
+      const drops = cacheDropsOf(db, pairs)
+      const steps = stepRows(db, { range, filters })
+      const lossKeys = new Set(drops.map((drop) => `${drop.sessionID}:${drop.messageID}`))
+      const series: CacheSeriesPoint[] = [...steps]
+        .sort((left, right) => left.at - right.at)
+        .map((step) => {
+          const prompt = step.input + step.cached + step.cacheWrite
+          return {
+            at: step.at,
+            prompt,
+            cached: step.cached,
+            fresh: step.input,
+            write: step.cacheWrite,
+            hit: prompt > 0 ? step.cached / prompt : undefined,
+            loss: lossKeys.has(`${step.sessionID}:${step.messageID}`),
+          }
+        })
       return cacheLines(
         {
-          drops: cacheDropsOf(db, pairs),
+          drops,
           evidence: ttlEvidenceOf(pairs),
           gap: gapReportOf(pairs),
           models: topCacheModels(pairs),
+          summary: cacheStatsOf(db, { range, filters }),
+          series,
         },
         width,
       )
@@ -363,7 +392,7 @@ function build(request: PanelRequest): PanelLine[] {
         scope === "all"
           ? new Map(sessions(db, { range, filters, limit: 200 }).map((row) => [row.sessionID, row.title ?? row.sessionID]))
           : undefined
-      return turnsLines(rows.slice(0, 60), width, { ...request.format, estimates, sessionTitles: titles })
+      return turnsViewLines(rows, width, { ...request.format, estimates, sessionTitles: titles })
     }
   }
 }
@@ -481,9 +510,28 @@ function buildDetail(
     const to =
       period === undefined ? 0 : Math.min(periodEnd(period.at, request.granularity), range?.to ?? Number.POSITIVE_INFINITY)
     const steps = period === undefined ? [] : stepRows(db, { range: { from, to }, filters })
+    const periodPairs = cachePairs(db, { range: { from, to }, filters })
+    const periodDrops = cacheDropsOf(db, periodPairs)
+    const lossKeys = new Set(periodDrops.map((drop) => `${drop.sessionID}:${drop.messageID}`))
+    const series = [...steps]
+      .sort((left, right) => left.at - right.at)
+      .map((step) => {
+        const prompt = step.input + step.cached + step.cacheWrite
+        return {
+          at: step.at,
+          prompt,
+          cached: step.cached,
+          fresh: step.input,
+          write: step.cacheWrite,
+          hit: prompt > 0 ? step.cached / prompt : undefined,
+          loss: lossKeys.has(`${step.sessionID}:${step.messageID}`),
+        }
+      })
+    const hitChart = cacheChartLines(series, width)
     return [
       head,
       { text: `${formatCount(period?.steps ?? 0)} steps`, tone: "muted" },
+      ...(hitChart.length > 0 ? [{ text: "", tone: "muted" } as PanelLine, ...hitChart] : []),
       { text: "", tone: "muted" },
       ...providerSummaryLines(providerSummaryOf(steps), width, 40, estimates),
       { text: "", tone: "muted" },
@@ -783,7 +831,7 @@ function activityOf(
   range: { from?: number | undefined; to?: number | undefined } | undefined,
   filters: Filters | undefined,
   now: number,
-): number[] {
+): ActivityPoint[] {
   // The sparkline is part of the filtered overview: a session or model view
   // must not draw the activity of every other session. The range and filters
   // are the same ones the step aggregates use.
@@ -800,17 +848,29 @@ function activityOf(
   const bucket = ladder.find((size) => span / size <= 48) ?? ladder[ladder.length - 1]!
   const rows = db
     .query(
-      `SELECT CAST(${STEP_TIME} / ? AS INTEGER) AS bucket, COUNT(*) AS steps
+      `SELECT CAST(${STEP_TIME} / ? AS INTEGER) AS bucket,
+              COUNT(*) AS steps,
+              COALESCE(SUM(input_tokens), 0) AS fresh,
+              COALESCE(SUM(cache_read), 0) AS cached,
+              COALESCE(SUM(cache_write), 0) AS write
          FROM steps ${filter.where}
         GROUP BY bucket ORDER BY bucket`,
     )
-    .all(bucket, ...filter.params) as { bucket: number; steps: number }[]
+    .all(bucket, ...filter.params) as Array<{ bucket: number; steps: number; fresh: number; cached: number; write: number }>
   if (rows.length === 0) return []
   const first = Math.floor(from / bucket)
   const last = rows[rows.length - 1]!.bucket
-  const series: number[] = []
+  const series: ActivityPoint[] = []
   for (let index = first; index <= last; index += 1) {
-    series.push(rows.find((row) => row.bucket === index)?.steps ?? 0)
+    const row = rows.find((entry) => entry.bucket === index)
+    series.push({
+      at: index * bucket,
+      bucketMs: bucket,
+      steps: row?.steps ?? 0,
+      fresh: row?.fresh ?? 0,
+      cached: row?.cached ?? 0,
+      write: row?.write ?? 0,
+    })
   }
   return series
 }

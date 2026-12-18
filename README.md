@@ -82,13 +82,15 @@ parts but no Desktop GUI on that remote session.
 - **OpenCode Go allowance.** 5-hour, weekly and monthly meters, a monthly
   forecast with the average daily pace and the exact renewal time.
 - **Ten views, five ranges.** Overview, models (by model, provider or agent),
-  tokens (context composition, fixed context per request, start cost and advice), cache,
+  tokens (merged live Context section with host categories, Setup & rules per
+  request, growth/re-read, start cost and advice), cache with a hit-rate chart,
   periods, latency, sessions (with the largest conversations), turns, database
   and Go — with drill-downs and filters.
-- **Tokens view.** What entered the context between steps, the fixed context
-  every request carries (measured live by the host, with row drill-downs), the
-  cost to start a session per agent, and up to five selectable recommendations
-  with affected items in their detail.
+- **Tokens view.** A merged Context section: the host's live categories and
+  composition, Setup & rules weighted per request across agent/project samples,
+  growth/re-read in the range, Added over time, the cost to start a session per
+  agent, and up to five selectable recommendations with affected items in their
+  detail. Every Context row opens its items and refs.
 - **Private by design.** SQLite on your server, no prompts or responses stored,
   no third-party requests. TUI and server parts work local or remote; the
   Desktop GUI loads from the local sidecar. An explicit maintenance action can
@@ -99,16 +101,15 @@ parts but no Desktop GUI on that remote session.
 
 ![Annotated Turns insights: Go forecast and renewal, request TPS/TTFT/spend and one line per turn](docs/images/desktop-turns-go-annotated.png)
 
-*Turns insights: the Go forecast and renewal, the session rates, then one line
-per turn with tokens, cache hit, TPS, RTPS, TTFT and cost.*
+*Turns insights: the Go forecast and renewal, the session summary, the tokens-per-turn chart and one compact card per turn with tokens, cache hit, TPS, RTPS, TTFT and cost.*
 
 ![The TUI overview: steps, tokens, cache hit rate, TPS, TTFT and cost](docs/images/panel-overview.png)
 
 *The TUI overview: cost, cache and rates at a glance.*
 
-![The tokens view in OpenCode Desktop: what entered the context, fixed context, start cost and advice](docs/images/desktop-tokens.png)
+![The tokens view in OpenCode Desktop: merged Context section, Setup & rules and growth/re-read, start cost and advice](docs/images/desktop-tokens.png)
 
-*The tokens view: context sources, the fixed context every request carries, start cost and advice.*
+*The tokens view: live host Context composition, the Setup & rules prefix every request carries, growth/re-read, start cost and advice.*
 
 [More screenshots →](docs/demo.md)
 

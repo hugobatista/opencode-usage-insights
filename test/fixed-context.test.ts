@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
+  CONTEXT_TOP_ITEMS,
   aggregateFixedContext,
   normalizeSkills,
   fixedContextLines,
@@ -18,18 +19,65 @@ const USAGE: FixedContextUsage = {
   prompt: {
     source: "live",
     system: [
-      { label: "Agent prompt: build", source: "agent/build", tokens: 1_000 },
-      { label: "/code/app/AGENTS.md", source: "core/instructions", tokens: 2_000 },
-      { label: "skills guidance", source: "core/skill-guidance", tokens: 500 },
       { label: "base prompt", source: "core/system", tokens: 4_000 },
-      { label: "misc", source: "core/other", tokens: 500 },
+      { label: "/code/app/AGENTS.md", source: "core/instructions", tokens: 300 },
     ],
     tools: [
       { label: "shell", source: "tool", tokens: 3_000 },
       { label: "read", source: "tool", tokens: 1_000 },
     ],
   },
-  window: { measured: 12_000, limit: 200_000, compactionTrigger: 160_000 },
+  window: {
+    measured: 12_000,
+    limit: 200_000,
+    compactionTrigger: 160_000,
+    reserve: 20_000,
+    lastOutput: 1_200,
+    lastReasoning: 300,
+    model: { id: "deepseek-v4.1-flash", providerID: "opencode-go" },
+  } as unknown as Record<string, unknown>,
+  cache: {
+    last: { input: 2_000, cacheRead: 10_000, cacheWrite: 500 },
+    session: { input: 4_000, cacheRead: 38_000, cacheWrite: 1_000 },
+    misses: 2,
+  },
+  media: { count: 1, bytes: 2_048 },
+  buckets: [
+    {
+      id: "shell",
+      tokens: 3_000,
+      count: 2,
+      items: [
+        { id: "t1", label: "bash · npm test", tokens: 2_000, chars: 8_000, ref: { kind: "part", toolName: "bash", messageID: "m1" } },
+        { label: "bash · tsc", tokens: 1_000, chars: 4_000 },
+      ],
+    },
+    { id: "reasoning", tokens: 1_500, count: 1, items: [{ label: "reasoning · step 3", tokens: 1_500 }] },
+    { id: "files", tokens: 1_000, count: 1, items: [{ label: "/code/app/a.ts", tokens: 1_000 }] },
+    {
+      id: "cm_catalog",
+      tokens: 4_000,
+      count: 2,
+      items: [
+        { label: "shell", tokens: 3_000 },
+        { label: "read", tokens: 1_000 },
+      ],
+    },
+    { id: "skills", tokens: 500, count: 1, items: [{ label: "frontend", tokens: 500 }] },
+    { id: "mcp", tokens: 800, count: 1, items: [{ label: "fs instructions", tokens: 800 }] },
+    { id: "baseline", tokens: 4_000, count: 1, items: [{ label: "base prompt", tokens: 4_000 }] },
+    { id: "agents_global", tokens: 200, count: 1, items: [{ label: "~/.config/opencode/AGENTS.md", tokens: 200 }] },
+    { id: "agents_local", tokens: 300, count: 1, items: [{ label: "/code/app/AGENTS.md", tokens: 300 }] },
+  ],
+  steps: [
+    { seq: 1, prompt: 6_000, input: 1_000, output: 0, reasoning: 0, cacheRead: 5_000, cacheWrite: 0, delta: 6_000, primary: "baseline", label: "system" },
+    { seq: 2, prompt: 9_000, input: 2_000, output: 0, reasoning: 0, cacheRead: 7_000, cacheWrite: 0, delta: 3_000, primary: "shell", label: "bash" },
+    { seq: 3, prompt: 12_000, input: 2_000, output: 0, reasoning: 0, cacheRead: 10_000, cacheWrite: 0, delta: 3_000, primary: "files", label: "read" },
+  ],
+  throughSeq: 42,
+  compacted: false,
+  compactionCount: 0,
+  estimatedTotal: 12_000,
 }
 
 const SKILLS: FixedContextSkillEntry[] = [
@@ -38,23 +86,69 @@ const SKILLS: FixedContextSkillEntry[] = [
   { id: "nodesc", name: "nodesc" },
 ]
 
+const text = (lines: readonly { text: string }[]): string => lines.map((line) => line.text).join("\n")
+
 describe("fixed-context normalisation", () => {
-  test("maps host prompt parts into the six rows and splits skills by catalog size", () => {
+  test("maps the host buckets into the native categories with counts, items and window fields", () => {
     const measurement = fixedContextOfSample(SAMPLE, USAGE, SKILLS)
-    expect(measurement.rows).toEqual({
-      agentPrompt: 1_000,
-      instructions: 2_000,
-      tools: 4_000,
-      skills: 500,
-      codemode: 4_000,
-      other: 500,
+    expect(measurement.rows.shell).toBe(3_000)
+    expect(measurement.rows.reasoning).toBe(1_500)
+    expect(measurement.rows.files).toBe(1_000)
+    expect(measurement.rows.cm_catalog).toBe(4_000)
+    expect(measurement.rows.skills).toBe(500)
+    expect(measurement.rows.mcp).toBe(800)
+    expect(measurement.rows.baseline).toBe(4_000)
+    expect(measurement.rows.agents_global).toBe(200)
+    expect(measurement.rows.agents_local).toBe(300)
+    expect(measurement.rows.chat).toBe(0)
+    expect(measurement.counts.shell).toBe(2)
+    expect(measurement.names.shell?.[0]).toMatchObject({ label: "bash · npm test", tokens: 2_000, refKind: "part", toolName: "bash" })
+    expect(measurement.window).toMatchObject({
+      measured: 12_000,
+      limit: 200_000,
+      compactionTrigger: 160_000,
+      reserve: 20_000,
+      lastOutput: 1_200,
+      lastReasoning: 300,
+      model: "opencode-go/deepseek-v4.1-flash",
     })
-    expect(measurement.toolsCount).toBe(2)
-    expect(measurement.skillsCount).toBe(1)
+    expect(measurement.cache?.session).toEqual({ input: 4_000, cacheRead: 38_000, cacheWrite: 1_000 })
+    expect(measurement.cache?.misses).toBe(2)
+    expect(measurement.media).toEqual({ count: 1, bytes: 2_048 })
+    expect(measurement.stepsDetail).toHaveLength(3)
+    expect(measurement.stepsDetail?.[1]).toMatchObject({ seq: 2, primary: "shell", delta: 3_000 })
+    expect(measurement.throughSeq).toBe(42)
+    expect(measurement.compacted).toBe(false)
+    expect(measurement.compactionCount).toBe(0)
+    expect(measurement.estimatedTotal).toBe(12_000)
     expect(measurement.promptSource).toBe("live")
-    expect(measurement.names.skills?.[0]?.label).toBe("frontend")
-    expect(measurement.names.skills?.[0]?.tokens).toBeCloseTo(108.5, 0)
-    expect(measurement.window).toEqual({ measured: 12_000, limit: 200_000, compactionTrigger: 160_000 })
+  })
+
+  test("falls back to prompt system/tools without buckets and maps them to the new categories", () => {
+    const legacy: FixedContextUsage = {
+      prompt: {
+        source: "live",
+        system: [
+          { label: "Agent prompt: build", source: "agent/build", tokens: 1_000 },
+          { label: "/code/app/AGENTS.md", source: "core/instructions", tokens: 2_000 },
+          { label: "skills guidance", source: "core/skill-guidance", tokens: 500 },
+          { label: "mcp guidance", source: "core/mcp-guidance", tokens: 400 },
+          { label: "base prompt", source: "core/system", tokens: 4_000 },
+        ],
+        tools: [
+          { label: "shell", source: "tool", tokens: 3_000 },
+          { label: "read", source: "tool", tokens: 1_000 },
+        ],
+      },
+    }
+    const measurement = fixedContextOfSample(SAMPLE, legacy, SKILLS)
+    expect(measurement.rows.baseline).toBe(5_000)
+    expect(measurement.rows.agents_local).toBe(2_000)
+    expect(measurement.rows.mcp).toBe(400)
+    expect(measurement.rows.cm_catalog).toBe(4_000)
+    expect(measurement.rows.skills).toBe(500)
+    expect(measurement.names.skills?.map((entry) => entry.label)).toEqual(["frontend"])
+    expect(measurement.window).toBeUndefined()
   })
 
   test("marks a non-live prompt source as estimated and tolerates an envelope", () => {
@@ -63,13 +157,17 @@ describe("fixed-context normalisation", () => {
     expect(usage.prompt?.source).toBe("estimated")
     const measurement = fixedContextOfSample(SAMPLE, usage)
     expect(measurement.promptSource).toBe("estimated")
-    expect(measurement.rows).toEqual({ agentPrompt: 0, instructions: 0, tools: 0, skills: 0, codemode: 0, other: 0 })
+    expect(Object.values(measurement.rows).every((value) => value === 0)).toBe(true)
   })
 
-  test("tolerates malformed prompt arrays without throwing", () => {
-    const broken = { prompt: { source: "live", system: "nope", tools: { bad: true } } } as unknown as FixedContextUsage
+  test("tolerates malformed prompt arrays and buckets without throwing", () => {
+    const broken = {
+      prompt: { source: "live", system: "nope", tools: { bad: true } },
+      buckets: [null, { id: "not-a-category", tokens: 10 }, { id: "shell", tokens: "bad", items: [null, { label: "ok", tokens: 5 }] }],
+    } as unknown as FixedContextUsage
     const measurement = fixedContextOfSample(SAMPLE, broken)
-    expect(measurement.rows).toEqual({ agentPrompt: 0, instructions: 0, tools: 0, skills: 0, codemode: 0, other: 0 })
+    expect(measurement.rows.shell).toBe(5)
+    expect(Object.values(measurement.rows).reduce((sum, value) => sum + value, 0)).toBe(5)
   })
 
   test("normalises skills and drops entries without an id or name", () => {
@@ -86,111 +184,118 @@ describe("fixed-context normalisation", () => {
 })
 
 describe("fixed-context aggregation and lines", () => {
-  test("weights per-request and in-period figures by the steps of each sample", () => {
+  test("weights setup categories by steps, ignores live session categories and marks estimates", () => {
     const one = fixedContextOfSample({ ...SAMPLE, steps: 8 }, USAGE, SKILLS)
     const two = fixedContextOfSample(
       { agent: "plan", directory: "/code/app", sessionID: "ses_2", steps: 2 },
-      { prompt: { source: "live", system: [{ label: "p", source: "core/system", tokens: 20 }], tools: [] } },
+      { prompt: { source: "live", system: [] }, buckets: [{ id: "baseline", tokens: 1_000, count: 1, items: [{ label: "base", tokens: 1_000 }] }] },
     )
     const table = aggregateFixedContext([one, two], 10)
     expect(table.agents).toBe(2)
     expect(table.coveredSteps).toBe(10)
-    expect(table.perRequest).toBeCloseTo((12_000 * 8 + 20 * 2) / 10, 6)
-    expect(table.inPeriod).toBeCloseTo(12_000 * 8 + 20 * 2, 6)
+    expect(table.rows.find((row) => row.key === "shell")).toBeUndefined()
+    expect(table.rows.find((row) => row.key === "cm_catalog")?.perRequest).toBeCloseTo((4_000 * 8) / 10, 6)
+    expect(table.rows.find((row) => row.key === "baseline")?.inPeriod).toBeCloseTo(4_000 * 8 + 1_000 * 2, 6)
     expect(table.estimated).toBe(false)
-    expect(table.rows.find((row) => row.key === "tools")?.perRequest).toBeCloseTo((4_000 * 8) / 10, 6)
+    const estimated = fixedContextOfSample(SAMPLE, { prompt: { source: "estimated", system: [], tools: [] } })
+    expect(aggregateFixedContext([estimated], 8).estimated).toBe(true)
   })
 
-  test("formats the live table, marks estimates and makes each row selectable", () => {
+  test("renders the merged Context section with the live snapshot, setup rows, growth/re-read and Added over time", () => {
+    const measurement = fixedContextOfSample(SAMPLE, USAGE, SKILLS)
+    const lines = fixedContextLines(
+      {
+        measurements: [measurement],
+        sessionMeasurement: measurement,
+        totalSteps: 10,
+        loading: false,
+        unavailable: false,
+        growth: [
+          { category: "shell", count: 2, entered: 5_000, reread: 20_000 },
+          { category: "skills", count: 1, entered: 1_000, reread: 3_000 },
+        ],
+        growthTruncated: false,
+      },
+      100,
+    )
+    expect(lines[0]!.text).toBe("context")
+    const body = text(lines)
+    expect(body).toContain("6%")
+    expect(body).toContain("12k / 200k")
+    expect(body).toContain("cache hit 88.37%")
+    expect(body).toContain("trigger 160k")
+    expect(body).toContain("reserve 20k")
+    expect(body).toContain("compacted 0×")
+    expect(body).toContain("through #42")
+    expect(body).toContain("Added over time")
+    expect(body).toContain("peak +6k")
+    expect(body).toContain("setup & rules")
+    expect(lines.find((line) => line.row?.kind === "fixedContextRow" && line.row.value === "shell")).toBeDefined()
+    expect(lines.find((line) => line.row?.kind === "fixedContextRow" && line.row.value === "cm_catalog")).toBeDefined()
+    expect(lines.find((line) => line.row?.kind === "fixedContextRow" && line.row.value === "skills")).toBeDefined()
+    const shell = lines.find((line) => line.text.includes("Shell") && line.row?.value === "shell")!
+    expect(shell.text).toContain("3k")
+    expect(shell.text).toContain("≈5k")
+    expect(shell.text).toContain("≈20k")
+    const skills = lines.find((line) => line.text.includes("Skills") && line.row?.value === "skills")!
+    expect(skills.text).toContain("≈5k")
+    expect(skills.text).toContain("≈3k")
+    for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(100)
+  })
+
+  test("renders the setup table and window when there is no live session snapshot", () => {
     const measurement = fixedContextOfSample(SAMPLE, USAGE, SKILLS)
     const lines = fixedContextLines(
       { measurements: [measurement], totalSteps: 10, loading: false, unavailable: false },
       100,
     )
-    const text = lines.map((line) => line.text).join("\n")
-    expect(text).toContain("what every request carries")
-    expect(text).toContain("fixed context: agent prompt")
-    expect(text).toContain("measured now on 1 agent covering 80% of the steps")
-    expect(text).toContain("Tools (2)")
-    expect(text).toContain("context window 12k / 200k")
-    expect(text).toContain("AGENTS.md")
-    expect(lines.find((line) => line.row?.kind === "fixedContextRow" && line.row.value === "tools")).toBeDefined()
-    expect(lines.find((line) => line.row?.kind === "fixedContextRow" && line.row.value === "skills")).toBeDefined()
-    // Nested items align with the parent columns and carry all three figures.
-    const shell = lines.find((line) => line.text.includes("shell"))!
-    const header = lines.find((line) => line.text.startsWith("part"))!
-    // Values are right-aligned under the same column headings as their parent row.
-    expect(shell.text.indexOf("3k") + "3k".length).toBe(
-      header.text.indexOf("per request") + "per request".length,
-    )
-    expect(shell.text.indexOf("25.0%") + "25.0%".length).toBe(header.text.indexOf("share") + "share".length)
+    const body = text(lines)
+    expect(body).toContain("Tool catalog")
+    expect(body).toContain("context window 12k / 200k")
+    expect(body).toContain("setup & rules measured on 1 agent covering 80% of the steps")
+    expect(body).toContain("≈ 9.8k tokens per request before your message")
+    expect(body).not.toContain("Added over time")
+    expect(body).not.toContain("cache hit")
   })
 
-  test("row detail lists every tool and skill with per-request and period figures", () => {
-    const tools = Array.from({ length: 6 }, (_, index) => ({
-      label: `tool_${index + 1}`,
-      source: "tool",
-      tokens: 1_000 - index * 100,
-    }))
-    const skills = Array.from({ length: 5 }, (_, index) => ({
-      id: `skill_${index + 1}`,
-      name: `skill_${index + 1}`,
-      description: `Skill number ${index + 1}`,
-      autoinvoke: true,
-    }))
-    const measurement = fixedContextOfSample(
-      SAMPLE,
-      {
-        prompt: {
-          source: "live",
-          system: [{ label: "skills guidance", source: "core/skill-guidance", tokens: 2_000 }],
-          tools,
-        },
-      },
-      skills,
-    )
-    const state = { measurements: [measurement], totalSteps: 8, loading: false, unavailable: false }
-    const main = fixedContextLines(state, 110).map((line) => line.text).join("\n")
-    expect(main).toContain("Tools (6)")
-    expect(main).toContain("open this row to see all")
-    const detail = fixedContextRowDetailLines(state, "tools", 110).map((line) => line.text).join("\n")
-    for (const tool of tools) expect(detail).toContain(tool.label)
-    expect(detail).toContain("6 items")
-    const skillDetail = fixedContextRowDetailLines(state, "skills", 110).map((line) => line.text).join("\n")
-    for (const skill of skills) expect(skillDetail).toContain(skill.id)
-    expect(skillDetail).toContain("estimated from the size")
-  })
-
-  test("the detail table uses one share meaning and explains loading while a new period is measured", () => {
+  test("row detail lists session items and setup items with their figures", () => {
     const measurement = fixedContextOfSample(SAMPLE, USAGE, SKILLS)
-    const detail = fixedContextRowDetailLines(
-      { measurements: [measurement], totalSteps: 8, loading: false, unavailable: false },
-      "tools",
-      110,
-    )
-      .map((line) => line.text)
-      .join("\n")
-    expect(detail).toContain("share is of the total fixed context")
-    const shellLine = detail.split("\n").find((line) => line.includes("shell"))!
-    // shell = 3k per request × 8 steps = 24k of 96k total fixed context = 25.0%
-    expect(shellLine).toContain("25.0%")
-    const loading = fixedContextRowDetailLines(
-      { measurements: [], totalSteps: 8, loading: true, unavailable: false },
-      "tools",
-      110,
-    )
-      .map((line) => line.text)
-      .join("\n")
+    const state = {
+      measurements: [measurement],
+      sessionMeasurement: measurement,
+      totalSteps: 10,
+      loading: false,
+      unavailable: false,
+    }
+    const shell = text(fixedContextRowDetailLines(state, "shell", 110))
+    expect(shell).toContain("context · Shell")
+    expect(shell).toContain("3k tokens")
+    expect(shell).toContain("2 items")
+    expect(shell).toContain("bash · npm test")
+    expect(shell).toContain("bash · tsc")
+    expect(shell).toContain("part bash")
+    const catalog = text(fixedContextRowDetailLines(state, "cm_catalog", 110))
+    expect(catalog).toContain("context · Tool catalog")
+    expect(catalog).toContain("4k per request")
+    expect(catalog).toContain("32k in period")
+    expect(catalog).toContain("shell")
+    expect(catalog).toContain("read")
+    expect(catalog).toContain("measured on 1 agent covering 80% of steps in this range")
+    const loading = text(fixedContextRowDetailLines({ measurements: [], totalSteps: 8, loading: true, unavailable: false }, "cm_catalog", 110))
     expect(loading).toContain("measuring fixed context for this period")
+    const noSession = text(fixedContextRowDetailLines({ measurements: [], totalSteps: 8, loading: false, unavailable: false }, "shell", 110))
+    expect(noSession).toContain("no live context snapshot for this session")
   })
 
   test("explains empty, unavailable and error states instead of throwing", () => {
-    const empty = fixedContextLines({ measurements: [], totalSteps: 0, loading: false, unavailable: false }, 80)
-    expect(empty.map((line) => line.text).join("\n")).toContain("no steps in this period")
-    const unavailable = fixedContextLines({ measurements: [], totalSteps: 5, loading: false, unavailable: true }, 80)
-    expect(unavailable.map((line) => line.text).join("\n")).toContain("not available on this version of OpenCode")
-    const loading = fixedContextLines({ measurements: [], totalSteps: 5, loading: true, unavailable: false }, 80)
-    expect(loading.map((line) => line.text).join("\n")).toContain("measuring")
+    const empty = text(fixedContextLines({ measurements: [], totalSteps: 0, loading: false, unavailable: false }, 80))
+    expect(empty).toContain("no steps in this period")
+    const unavailable = text(fixedContextLines({ measurements: [], totalSteps: 5, loading: false, unavailable: true }, 80))
+    expect(unavailable).toContain("not available on this version of OpenCode")
+    const loading = text(fixedContextLines({ measurements: [], totalSteps: 5, loading: true, unavailable: false }, 80))
+    expect(loading).toContain("measuring")
+    const failed = text(fixedContextLines({ measurements: [], totalSteps: 5, loading: false, unavailable: false, error: "boom" }, 80))
+    expect(failed).toContain("fixed context unavailable: boom")
   })
 })
 
@@ -219,16 +324,33 @@ describe("fixed-context client", () => {
     return { client: client as never, usageCalls, skillCalls }
   }
 
-  test("measures with topItems 1 and never sends includeText", async () => {
+  test("measures with topItems and includeText false and separates the live session sample", async () => {
     const fake = fakeClient()
     const fixedContext = createFixedContextClient(fake.client)
-    const result = await fixedContext.measure([SAMPLE])
+    const sessionSample: FixedContextSample = { agent: "build", directory: "/code/app", sessionID: "ses_live", steps: 0 }
+    const result = await fixedContext.measure([SAMPLE], sessionSample)
     expect(result.unavailable).toBe(false)
     expect(result.measurements).toHaveLength(1)
+    expect(result.measurements[0]!.sessionID).toBe("ses_1")
+    expect(result.sessionMeasurement?.sessionID).toBe("ses_live")
+    expect(fake.usageCalls).toHaveLength(2)
+    expect(fake.usageCalls[0]).toEqual({
+      input: { sessionID: "ses_1", topItems: CONTEXT_TOP_ITEMS, includeText: false },
+      request: { signal: expect.any(AbortSignal) },
+    })
+    expect(fake.skillCalls[0]).toEqual({
+      input: { location: { directory: "/code/app" } },
+      request: { signal: expect.any(AbortSignal) },
+    })
+  })
+
+  test("reuses a measurement when the live session is already a range sample", async () => {
+    const fake = fakeClient()
+    const fixedContext = createFixedContextClient(fake.client)
+    const result = await fixedContext.measure([SAMPLE], SAMPLE)
     expect(fake.usageCalls).toHaveLength(1)
-    expect(fake.usageCalls[0]).toEqual({ input: { sessionID: "ses_1", topItems: 1 }, request: { signal: expect.any(AbortSignal) } })
-    expect(JSON.stringify(fake.usageCalls)).not.toContain("includeText")
-    expect(fake.skillCalls[0]).toEqual({ input: { location: { directory: "/code/app" } }, request: { signal: expect.any(AbortSignal) } })
+    expect(result.measurements).toHaveLength(1)
+    expect(result.sessionMeasurement).toBe(result.measurements[0])
   })
 
   test("reports unavailable when the host lacks the experimental method", async () => {

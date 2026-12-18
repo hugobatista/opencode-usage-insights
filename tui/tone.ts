@@ -16,6 +16,8 @@ export function panelToneColor(theme: ResolvedTheme, tone: PanelTone | undefined
       return theme.text.feedback.error.base
     case "accent":
       return theme.text.feedback.info.base
+    case "success":
+      return theme.text.feedback.success?.base ?? theme.text.base
     default:
       return theme.text.base
   }

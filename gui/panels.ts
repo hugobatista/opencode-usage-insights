@@ -114,6 +114,7 @@ type WidthState = {
 
 type FixedContextState = {
   measurements: FixedContextMeasurement[]
+  sessionMeasurement?: FixedContextMeasurement | undefined
   loading: boolean
   unavailable: boolean
   error?: string
@@ -529,6 +530,7 @@ export function createPanels(deps: PanelsDeps) {
   function runFixedContext(
     state: UsagePanelState,
     samples: NonNullable<PanelOutput["fixedContext"]>,
+    sessionSample: NonNullable<PanelOutput["fixedContextSession"]> | undefined,
     clear: boolean,
     directory: string,
   ): void {
@@ -536,11 +538,15 @@ export function createPanels(deps: PanelsDeps) {
     state.fixedContext.loading = true
     state.fixedContext.unavailable = false
     state.fixedContext.error = undefined
-    if (clear) state.fixedContext.measurements = []
+    if (clear) {
+      state.fixedContext.measurements = []
+      state.fixedContext.sessionMeasurement = undefined
+    }
     task.defer(() => {
       void measureFixedContextGui(
         deps.server,
         samples,
+        sessionSample,
         requestOptions(state.sessionID, directory),
       )
         .then((result) => {
@@ -548,6 +554,7 @@ export function createPanels(deps: PanelsDeps) {
           state.fixedContext = {
             ...state.fixedContext,
             measurements: result.measurements,
+            ...(result.sessionMeasurement !== undefined ? { sessionMeasurement: result.sessionMeasurement } : {}),
             loading: false,
             unavailable: result.unavailable,
             error: result.error,
@@ -580,13 +587,16 @@ export function createPanels(deps: PanelsDeps) {
     const latest = state.latest
     const samples = latest?.fixedContext
     if (samples === undefined) return
-    const scope = `${JSON.stringify(samples)}|${range}|${sessionID}`
+    const sessionSample =
+      latest?.fixedContextSession ??
+      (sessionID !== "" ? { agent: "(session)", directory, sessionID, steps: 0 } : undefined)
+    const scope = `${JSON.stringify(samples)}|${JSON.stringify(sessionSample ?? null)}|${range}|${sessionID}`
     const key = `${scope}|${state.fixedContext.refresh}`
     if (key === state.fixedContext.key || state.fixedContext.loading) return
     const clear = scope !== state.fixedContext.scope
     state.fixedContext.scope = scope
     state.fixedContext.key = key
-    runFixedContext(state, samples, clear, directory)
+    runFixedContext(state, samples, sessionSample, clear, directory)
   }
 
   function panelLinesFor(state: UsagePanelState, view: PanelView, detail: PanelRow | undefined, columns: number, maintenance: boolean): PanelLine[] {
@@ -596,10 +606,13 @@ export function createPanels(deps: PanelsDeps) {
       return fixedContextRowDetailLines(
         {
           measurements: current.measurements,
+          ...(current.sessionMeasurement !== undefined ? { sessionMeasurement: current.sessionMeasurement } : {}),
           totalSteps: state.latest?.fixedContextSteps ?? 0,
           loading: current.loading,
           unavailable: current.unavailable,
           error: current.error,
+          ...(state.latest?.contextGrowth !== undefined ? { growth: state.latest.contextGrowth } : {}),
+          ...(state.latest?.contextGrowthTruncated !== undefined ? { growthTruncated: state.latest.contextGrowthTruncated } : {}),
         },
         detail.value as FixedContextRowKey,
         width,
@@ -619,14 +632,17 @@ export function createPanels(deps: PanelsDeps) {
     const replacement = fixedContextLines(
       {
         measurements: current.measurements,
+        ...(current.sessionMeasurement !== undefined ? { sessionMeasurement: current.sessionMeasurement } : {}),
         totalSteps: state.latest?.fixedContextSteps ?? 0,
         loading: current.loading,
         unavailable: current.unavailable,
         error: current.error,
+        ...(state.latest?.contextGrowth !== undefined ? { growth: state.latest.contextGrowth } : {}),
+        ...(state.latest?.contextGrowthTruncated !== undefined ? { growthTruncated: state.latest.contextGrowthTruncated } : {}),
       },
       width,
     )
-    return shown.flatMap((line) => (line.slot === "fixedContext" ? replacement : [line]))
+    return shown.flatMap((line) => (line.slot === "fixedContext" ? replacement : line.slot === "contextGrowth" ? [] : [line]))
   }
 
   function updatePanel(mutation: (draft: PanelSettings) => void): void {
@@ -1052,6 +1068,8 @@ export function createPanels(deps: PanelsDeps) {
       state.detail?.kind ?? "",
       state.detail?.value ?? "",
       JSON.stringify(panelSettings),
+      JSON.stringify(state.latest?.contextGrowth ?? []),
+      state.fixedContext.sessionMeasurement?.sessionID ?? "",
     ].join("|")
 
     return view.Memo(`usage-panel:${props.sessionId}:${props.instance ?? ""}`, revision, () => {

@@ -9,7 +9,7 @@
 import { MAX_HISTORY_WIDTH, MAX_PANEL_WIDTH, MAX_TURNS } from "./limits"
 import type { LineFormatOptions, PanelLine, PanelRow, PanelSettings } from "./panel-data"
 import type { DbInfo, FilterOption } from "./types"
-import type { FixedContextSample } from "./fixed-context"
+import type { ContextGrowthRow, FixedContextSample } from "./fixed-context"
 import { MAX_LABEL_LENGTH, MAX_QUOTA_NAME_LENGTH } from "./settings"
 
 export type PanelInput = {
@@ -27,6 +27,11 @@ export type PanelOutput = {
   fixedContext?: FixedContextSample[] | undefined
   /** Total steps in the period the samples cover. */
   fixedContextSteps?: number | undefined
+  /** The open session, measured live separately from the range samples. */
+  fixedContextSession?: FixedContextSample | undefined
+  /** Growth/re-read attribution rolled up to the native context categories. */
+  contextGrowth?: ContextGrowthRow[] | undefined
+  contextGrowthTruncated?: boolean | undefined
 }
 
 
@@ -97,7 +102,7 @@ export type RecordedEvent = {
 
 export type UsageFormat = LineFormatOptions
 
-const Tone = { type: "string", enum: ["base", "muted", "warning", "danger", "accent"] } as const
+const Tone = { type: "string", enum: ["base", "muted", "warning", "danger", "accent", "success"] } as const
 
 const PanelRowSchema = {
   type: "object",
@@ -127,14 +132,25 @@ const PanelRowSchema = {
   additionalProperties: false,
 } as const
 
+const PanelPartSchema = {
+  type: "object",
+  properties: {
+    text: { type: "string" },
+    tone: Tone,
+  },
+  required: ["text"],
+  additionalProperties: false,
+} as const
+
 const PanelLineSchema = {
   type: "object",
   properties: {
     text: { type: "string" },
     tone: Tone,
+    parts: { type: "array", items: PanelPartSchema },
     hint: { type: "boolean" },
     row: PanelRowSchema,
-    slot: { type: "string", enum: ["fixedContext"] },
+    slot: { type: "string", enum: ["fixedContext", "contextGrowth"] },
   },
   required: ["text"],
   additionalProperties: false,
@@ -308,6 +324,22 @@ export const usageContract = {
           database: DbInfoSchema,
           fixedContext: { type: "array", items: FixedContextSampleSchema },
           fixedContextSteps: { type: "number" },
+          fixedContextSession: FixedContextSampleSchema,
+          contextGrowth: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                category: { type: "string", maxLength: 40 },
+                count: { type: "number" },
+                entered: { type: "number" },
+                reread: { type: "number" },
+              },
+              required: ["category", "count", "entered", "reread"],
+              additionalProperties: false,
+            },
+          },
+          contextGrowthTruncated: { type: "boolean" },
         },
         required: ["lines"],
         additionalProperties: false,

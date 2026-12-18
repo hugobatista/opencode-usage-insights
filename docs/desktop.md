@@ -45,10 +45,13 @@ runs).
 region. It has the same ten views, five ranges, drill-downs, sorting and filters
 as the TUI, plus the database view's maintenance buttons. The `models` view has
 a breakdown selector (model / provider / agent); the `tokens` view runs the same
-live fixed-context measurement against the session's server, shows the same
-recommendations, and makes fixed-context rows and recommendations clickable for
-the same details as the TUI. Live fixed context is client-side in both clients;
-the CLI report shows every database-backed section but cannot measure it live.
+live host `contextUsage` measurement (the open session snapshot and the
+range-weighted Setup & rules samples) against the session's server, shows the
+same merged Context section with native categories, growth/re-read and Added
+over time, the same recommendations, and makes Context rows and recommendations
+clickable for the same details as the TUI. Live context is client-side in both
+clients; the CLI report shows every database-backed section but cannot measure
+it live.
 The database view offers the same maintenance actions as the TUI, as buttons in
 the same order. The view menu lists
 **OpenCode Go** immediately after **Overview**. In the `go` view each meter's
@@ -59,18 +62,20 @@ the limit (`~113% at reset`), the cycle's average pace (`Averaging 3.5% a day`)
 and, when the allowance runs out early, the exhaustion instant. The compact Go
 block in Turns insights colours each of the three meter values independently.
 
-![The tokens view in OpenCode Desktop: context sources, fixed context per request, start cost and advice](images/desktop-tokens.png)
+![The tokens view in OpenCode Desktop: merged Context section, live host categories, Setup & rules per request and growth/re-read, start cost and advice](images/desktop-tokens.png)
 
-**Turns insights** shows the current session's history; its session block reads
-the same totals as the header badge. `/usage-insights turns` opens the same
-history inside Usage insights, where the session/all-sessions scope is
-available. Both panels link to each other: **Open turns insights** in the Usage
+**Turns insights** shows the current session's history in the compact graphical
+layout: the Go block, the session summary (same totals as the header badge),
+a tokens-per-turn chart with the shared `⚠ cache loss` marker and one compact
+card per turn (header, composition bar, tokens, rates, Δ and any cache warning).
+`/usage-insights turns` opens the same history inside Usage insights, where the
+session/all-sessions scope is available. Both panels link to each other: **Open turns insights** in the Usage
 insights footer, **Open usage insights** in Turns insights.
 
 | Where | What it shows |
 | --- | --- |
 | Session header badge | The session spend and the full line on hover; click opens Turns insights. |
-| Turns insights tab | The current session's complete history, with the same compact Go forecast block as the TUI sidebar. `/usage-insights turns` adds the session/all-sessions scope. |
+| Turns insights tab | The current session's complete history — graphical summary, tokens-per-turn chart and compact turn cards — with the same compact Go forecast block as the TUI sidebar. `/usage-insights turns` adds the session/all-sessions scope. |
 | Side panel `+` menu | **Usage insights** and **Turns insights** launchers. |
 
 The TUI's always-visible sidebar has no Desktop slot. Panel state is stored

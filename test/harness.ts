@@ -61,7 +61,7 @@ export type HarnessTheme = {
   text: {
     base: RGBA
     muted: RGBA
-    feedback: { warning: { base: RGBA }; info: { base: RGBA } }
+    feedback: { warning: { base: RGBA }; info: { base: RGBA }; success: { base: RGBA } }
   }
   background: {
     base: RGBA
@@ -76,6 +76,7 @@ export const DEFAULT_HARNESS_THEME: HarnessTheme = {
     feedback: {
       warning: { base: RGBA.fromInts(255, 200, 0, 255) },
       info: { base: RGBA.fromInts(80, 160, 255, 255) },
+      success: { base: RGBA.fromInts(120, 200, 120, 255) },
     },
   },
   background: {
@@ -89,7 +90,7 @@ export type HarnessThemeOverrides = {
   text?: {
     base?: RGBA
     muted?: RGBA
-    feedback?: { warning?: { base?: RGBA }; info?: { base?: RGBA } }
+    feedback?: { warning?: { base?: RGBA }; info?: { base?: RGBA }; success?: { base?: RGBA } }
   }
   background?: {
     base?: RGBA
@@ -434,6 +435,7 @@ function mergeTheme(base: HarnessTheme, overrides: HarnessThemeOverrides | undef
       feedback: {
         warning: { base: overrides.text?.feedback?.warning?.base ?? base.text.feedback.warning.base },
         info: { base: overrides.text?.feedback?.info?.base ?? base.text.feedback.info.base },
+        success: { base: overrides.text?.feedback?.success?.base ?? base.text.feedback.success.base },
       },
     },
     background: {

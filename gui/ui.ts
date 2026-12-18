@@ -16,6 +16,7 @@ export function toneColor(tone: PanelTone | undefined): Color {
   if (tone === "warning") return "status-warning"
   if (tone === "danger") return "status-danger"
   if (tone === "accent") return "accent"
+  if (tone === "success") return "status-success"
   return "text-base"
 }
 

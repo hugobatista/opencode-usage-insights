@@ -29,6 +29,7 @@ import type { RuntimeMessage } from "./lib/line"
 import type { QuotaFetch } from "./lib/quota"
 import { normalizeQuota } from "./lib/quota"
 import type { FixedContextMeasurement, FixedContextSample, FixedContextSkillEntry } from "./lib/fixed-context"
+import { CONTEXT_TOP_ITEMS } from "./lib/fixed-context"
 import { fixedContextOfSample, fixedContextUsageOf, normalizeSkills } from "./lib/fixed-context"
 import type { UsageSettingsEnvelope, UsageSettingsPatch } from "./lib/settings"
 import { sanitizeSettingsEnvelope } from "./lib/settings"
@@ -291,6 +292,7 @@ async function skillsFor(server: ServerService, directory: string, options?: Rpc
 
 export type FixedContextResult = {
   measurements: FixedContextMeasurement[]
+  sessionMeasurement?: FixedContextMeasurement | undefined
   unavailable: boolean
   error?: string | undefined
 }
@@ -303,43 +305,60 @@ export type FixedContextResult = {
 export async function measureFixedContextGui(
   server: ServerService,
   samples: readonly FixedContextSample[],
+  sessionSample: FixedContextSample | undefined,
   options?: RpcOptions,
 ): Promise<FixedContextResult> {
-  if (samples.length === 0) return { measurements: [], unavailable: false }
-  const results = await Promise.all(
-    samples.map(async (sample): Promise<{ measurement?: FixedContextMeasurement; error?: string }> => {
+  if (samples.length === 0 && sessionSample === undefined) return { measurements: [], unavailable: false }
+  const keyOf = (sample: FixedContextSample): string => `${sample.agent}|${sample.directory}|${sample.sessionID}`
+  const targets = new Map<string, FixedContextSample>()
+  for (const sample of samples) targets.set(keyOf(sample), sample)
+  if (sessionSample !== undefined) targets.set(keyOf(sessionSample), sessionSample)
+  const sessionKey = sessionSample === undefined ? undefined : keyOf(sessionSample)
+  const measured = new Map<string, FixedContextMeasurement>()
+  const errors: string[] = []
+  await Promise.all(
+    [...targets.entries()].map(async ([key, sample]) => {
       try {
         const raw = await httpJson<unknown>(
           server,
           "GET",
-          `/api/experimental/session/${encodeURIComponent(sample.sessionID)}/context/usage?topItems=1`,
+          `/api/experimental/session/${encodeURIComponent(sample.sessionID)}/context/usage?topItems=${CONTEXT_TOP_ITEMS}&includeText=false`,
           {
             ...(options?.server !== undefined ? { server: options.server } : {}),
             timeout: options?.timeout ?? 15,
           },
         )
         const usage = fixedContextUsageOf(raw)
-        if (usage === undefined) return { error: "unexpected context response" as string }
+        if (usage === undefined) {
+          errors.push("unexpected context response")
+          return
+        }
         const skills = await skillsFor(server, sample.directory, options)
-        return { measurement: fixedContextOfSample(sample, usage, skills) }
+        measured.set(key, fixedContextOfSample(sample, usage, skills))
       } catch (cause) {
-        return { error: errorMessage(cause) }
+        errors.push(errorMessage(cause))
       }
     }),
   )
   const measurements: FixedContextMeasurement[] = []
-  const errors: string[] = []
-  for (const result of results) {
-    if (result.measurement !== undefined) measurements.push(result.measurement)
-    else if (result.error !== undefined) errors.push(result.error)
+  const seen = new Set<string>()
+  for (const sample of samples) {
+    const key = keyOf(sample)
+    if (seen.has(key)) continue
+    seen.add(key)
+    const measurement = measured.get(key)
+    if (measurement !== undefined) measurements.push(measurement)
   }
+  const sessionMeasurement = sessionKey === undefined ? undefined : measured.get(sessionKey)
   const error = errors[0]
   const unavailable =
     measurements.length === 0 &&
+    sessionMeasurement === undefined &&
     errors.length > 0 &&
     errors.every((entry) => /\b(404|405|not found|not supported|unsupported)\b/i.test(entry))
   return {
     measurements,
+    ...(sessionMeasurement !== undefined ? { sessionMeasurement } : {}),
     unavailable,
     ...(error !== undefined && !unavailable ? { error } : {}),
   }

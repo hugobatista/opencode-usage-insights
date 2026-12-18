@@ -85,10 +85,14 @@ export function Panel(props: {
   const [error, setError] = createSignal<string | undefined>(undefined)
   const [fixedContext, setFixedContext] = createSignal<{
     measurements: FixedContextMeasurement[]
+    sessionMeasurement?: FixedContextMeasurement | undefined
     loading: boolean
     unavailable: boolean
     error?: string | undefined
   }>({ measurements: [], loading: false, unavailable: false })
+  const [fixedContextSession, setFixedContextSession] = createSignal<FixedContextSample | undefined>(undefined)
+  const [contextGrowth, setContextGrowth] = createSignal<NonNullable<import("../gui/lib/contracts").PanelOutput["contextGrowth"]>>([])
+  const [contextGrowthTruncated, setContextGrowthTruncated] = createSignal(false)
   const [fixedContextSteps, setFixedContextSteps] = createSignal(0)
   const [fixedContextRefresh, setFixedContextRefresh] = createSignal(0)
   const [fixedContextDetailKey, setFixedContextDetailKey] = createSignal<FixedContextRowKey | undefined>(undefined)
@@ -111,21 +115,27 @@ export function Panel(props: {
   const api = () => usageApi(props.ctx.client, props.ctx.location)
   const fixedContextClient = createFixedContextClient(props.ctx.client)
 
-  function runFixedContext(samples: readonly FixedContextSample[], clear: boolean): void {
+  function runFixedContext(
+    samples: readonly FixedContextSample[],
+    sessionSample: FixedContextSample | undefined,
+    clear: boolean,
+  ): void {
     const current = ++fixedContextGeneration
     fixedContextAbort?.abort()
     const controller = new AbortController()
     fixedContextAbort = controller
     setFixedContext((previous) => ({
       measurements: clear ? [] : previous.measurements,
+      ...(clear ? {} : previous.sessionMeasurement !== undefined ? { sessionMeasurement: previous.sessionMeasurement } : {}),
       loading: true,
       unavailable: false,
       error: undefined,
     }))
-    void fixedContextClient.measure(samples, controller.signal).then((result) => {
+    void fixedContextClient.measure(samples, sessionSample, controller.signal).then((result) => {
       if (current !== fixedContextGeneration) return
       setFixedContext({
         measurements: result.measurements,
+        ...(result.sessionMeasurement !== undefined ? { sessionMeasurement: result.sessionMeasurement } : {}),
         loading: false,
         unavailable: result.unavailable,
         error: result.error,
@@ -133,15 +143,24 @@ export function Panel(props: {
     })
   }
 
-  function maybeMeasureFixedContext(samples: readonly FixedContextSample[] | undefined, input: UsagePanelInput): void {
+  function maybeMeasureFixedContext(
+    samples: readonly FixedContextSample[] | undefined,
+    input: UsagePanelInput,
+    explicitSession?: FixedContextSample | undefined,
+  ): void {
     if (input.settings.view !== "tokens" || input.detail !== undefined || samples === undefined) return
-    const scope = `${JSON.stringify(samples)}|${input.settings.range}|${input.sessionID}`
+    const sessionSample =
+      explicitSession ??
+      (input.sessionID !== ""
+        ? { agent: "(session)", directory: samples[0]?.directory ?? "", sessionID: input.sessionID, steps: 0 }
+        : undefined)
+    const scope = `${JSON.stringify(samples)}|${JSON.stringify(sessionSample ?? null)}|${input.settings.range}|${input.sessionID}`
     const key = `${scope}|${fixedContextRefresh()}`
     if (key === lastFixedContextKey) return
     const clear = scope !== lastFixedContextScope
     lastFixedContextScope = scope
     lastFixedContextKey = key
-    runFixedContext(samples, clear)
+    runFixedContext(samples, sessionSample, clear)
   }
 
   function errorMessage(cause: unknown): string {
@@ -189,8 +208,11 @@ export function Panel(props: {
         setLines(result.lines)
         setDatabase(result.database)
         setFixedContextSteps(result.fixedContextSteps ?? 0)
+        setFixedContextSession(result.fixedContextSession)
+        setContextGrowth(result.contextGrowth ?? [])
+        setContextGrowthTruncated(result.contextGrowthTruncated === true)
         setError(undefined)
-        maybeMeasureFixedContext(result.fixedContext, input)
+        maybeMeasureFixedContext(result.fixedContext, input, result.fixedContextSession ?? undefined)
       })
       .catch((cause: unknown) => {
         if (current !== generation) return
@@ -233,10 +255,15 @@ export function Panel(props: {
         ...fixedContextRowDetailLines(
           {
             measurements: currentFixedContext.measurements,
+            ...(currentFixedContext.sessionMeasurement !== undefined
+              ? { sessionMeasurement: currentFixedContext.sessionMeasurement }
+              : {}),
             totalSteps: fixedContextSteps(),
             loading: currentFixedContext.loading,
             unavailable: currentFixedContext.unavailable,
             error: currentFixedContext.error,
+            growth: contextGrowth(),
+            growthTruncated: contextGrowthTruncated(),
           },
           fixedContextDetailKey()!,
           width(),
@@ -250,14 +277,19 @@ export function Panel(props: {
     const replacement = fixedContextLines(
       {
         measurements: currentFixedContext.measurements,
+        ...(currentFixedContext.sessionMeasurement !== undefined
+          ? { sessionMeasurement: currentFixedContext.sessionMeasurement }
+          : {}),
         totalSteps: fixedContextSteps(),
         loading: currentFixedContext.loading,
         unavailable: currentFixedContext.unavailable,
         error: currentFixedContext.error,
+        growth: contextGrowth(),
+        growthTruncated: contextGrowthTruncated(),
       },
       width(),
     )
-    return shown.flatMap((line) => (line.slot === "fixedContext" ? replacement : [line]))
+    return shown.flatMap((line) => (line.slot === "fixedContext" ? replacement : line.slot === "contextGrowth" ? [] : [line]))
   })
 
   const header = createMemo<PanelLine[]>(() => {

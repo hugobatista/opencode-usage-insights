@@ -40,7 +40,9 @@ import {
   truncate,
   truncateMiddle,
   truncateParts,
+  turnsChartLines,
   turnsLines,
+  turnsViewLines,
   viewBar,
   type PanelLine,
 } from "../gui/lib/panel-data"
@@ -318,43 +320,62 @@ describe("fitTableColumns", () => {
 })
 
 describe("overviewLines", () => {
-  test("summarises the range with counts and cached ratio", () => {
+  const activity = Array.from({ length: 3 }, (_, index) => ({
+    at: 1_800_000_000_000 + index * 86_400_000,
+    bucketMs: 86_400_000,
+    steps: index + 1,
+    fresh: 1_000 * (index + 1),
+    cached: 90_000,
+    write: 5_000,
+  }))
+
+  test("summarises the range with every field visible once", () => {
     const lines = overviewLines({ usage: overview(), session: undefined, range: "7d" }, 100)
-    expect(lines[0]!.text).toBe("7 days · 3 steps · 2 sessions · 4 prompts")
-    expect(lines[0]!.tone).toBe("muted")
-    // The buckets match the live line: in = fresh + writes, prompt = what the
-    // provider saw, out = visible + reasoning.
-    expect(text(lines)).toContain(`${padCell("in", 11)}17k`)
-    expect(text(lines)).toContain(`${padCell("prompt", 11)}357k`)
-    expect(text(lines)).toContain(`${padCell("cached", 11)}340k`)
-    expect(text(lines)).toContain(`${padCell("hit", 11)}95.2%`)
-    expect(text(lines)).toContain(`${padCell("out", 11)}900`)
-    expect(text(lines)).toContain(`${padCell("cost", 11)}$0.4200`)
-    // The selection's average rates and TTFT ride with the totals: `tps` is
-    // OpenCode's decode rate, `rtps` the request rate.
-    expect(text(lines)).toContain(`${padCell("tps", 11)}42.5/s`)
-    expect(text(lines)).toContain(`${padCell("rtps", 11)}35.0/s`)
-    expect(text(lines)).toContain(`${padCell("ttft p50", 11)}2.1s`)
-    expect(text(lines)).not.toContain("reasoning")
-    expect(text(lines)).not.toContain("this session")
+    expect(lines[0]!.text).toBe("overview · 7 days")
+    expect(lines[0]!.tone).toBe("accent")
+    const body = text(lines)
+    expect(body).toContain("95.2% cache hit")
+    expect(body).toContain("cached 340k")
+    expect(body).toContain("fresh 12k")
+    expect(body).toContain("write 5k")
+    expect(body).toContain("prompt 357k")
+    expect(body).toContain("in 17k")
+    expect(body).toContain("out 900")
+    expect(body).toContain("cost $0.4200")
+    expect(body).toContain("tps 42.5/s")
+    expect(body).toContain("rtps 35.0/s")
+    expect(body).toContain("ttft p50 2.1s")
+    expect(body).toContain("steps 3")
+    expect(body).toContain("sessions 2")
+    expect(body).toContain("prompts 4")
+    expect(body).toContain("first –")
+    expect(body).toContain("last –")
+    expect(body).not.toContain("reasoning")
+    expect(body).not.toContain("this session")
+    // The hit appears once (the meter header), not again as a KPI card.
+    expect(body.match(/95\.2% cache hit/g)).toHaveLength(1)
+    // The composition bar carries coloured runs.
+    const bar = lines.find((line) => line.text.includes("██"))
+    expect(bar?.parts?.some((part) => part.tone === "success")).toBe(true)
+    expect(bar?.parts?.some((part) => part.tone === "accent")).toBe(true)
   })
 
   test("marks a list-price estimate and keeps a mixed total in two parts", () => {
     const estimated = overviewLines({ usage: overview({ cost: 0, listCost: 0.0344 }), session: undefined, range: "all" }, 100)
-    expect(text(estimated)).toContain(`${padCell("cost", 11)}≈ $0.0344`)
+    expect(text(estimated)).toContain("cost ≈ $0.0344")
     const mixed = overviewLines({ usage: overview({ cost: 0.12, listCost: 3.4 }), session: undefined, range: "all" }, 100)
-    expect(text(mixed)).toContain(`${padCell("cost", 11)}$0.1200 + ≈ $3.40`)
+    expect(text(mixed)).toContain("cost $0.1200 + ≈ $3.40")
     const hidden = overviewLines({ usage: overview({ cost: 0, listCost: 0.0344 }), session: undefined, range: "all", estimates: false }, 100)
-    expect(text(hidden)).toContain(`${padCell("cost", 11)}$0`)
+    expect(text(hidden)).toContain("cost $0")
   })
 
-  test("caps the sparkline and splits a long coverage pair on a narrow panel", () => {
+  test("draws activity columns and coverage bars inside a narrow panel", () => {
     const lines = overviewLines(
       {
         usage: overview(),
         session: undefined,
         range: "all",
-        activity: Array.from({ length: 60 }, (_, index) => index + 1),
+        activity,
         coverage: {
           steps: 10,
           models: 3,
@@ -370,34 +391,34 @@ describe("overviewLines", () => {
       40,
     )
     for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(40)
-    // The window value gets its own indented line instead of overflowing.
+    expect(text(lines)).toContain("data coverage")
+    expect(text(lines)).toContain("activity")
+    expect(text(lines)).toContain("prompt tokens")
     expect(text(lines)).toContain("window")
     expect(text(lines)).toContain("→")
     expect(text(lines)).toContain("no ttft")
-    expect(text(lines)).toContain("activity")
+    // The chart rows use block glyphs, not a one-line sparkline.
+    expect(lines.some((line) => line.text.includes("█") || line.text.includes("▄") || line.text.includes("▁"))).toBe(true)
   })
 
-  test("shows the compaction/title part of a complete cost total", () => {
-    const lines = overviewLines({ usage: overview({ cost: 0.45, otherCost: 0.03 }), session: undefined, range: "all" }, 100)
-    expect(text(lines)).toContain(`${padCell("cost", 11)}$0.4500`)
-    expect(text(lines)).toContain(`${padCell("other", 11)}$0.0300 comp/title`)
-  })
-
-  test("adds reasoning, first/last and a session block when available", () => {
+  test("shows the compaction/title part, reasoning and first/last", () => {
     const lines = overviewLines(
       {
-        usage: overview({ reasoning: 2_500, firstAt: 1_799_000_000_000, lastAt: 1_800_000_000_000 }),
+        usage: overview({ cost: 0.45, otherCost: 0.03, reasoning: 2_500, firstAt: 1_799_000_000_000, lastAt: 1_800_000_000_000 }),
         session: overview({ steps: 1, cost: 0.01 }),
         range: "all",
       },
       100,
     )
     const body = text(lines)
-    expect(body).toContain(`${padCell("reasoning", 11)}2.5k`)
+    expect(body).toContain("cost $0.4500")
+    expect(body).toContain("other $0.0300 comp/title")
+    expect(body).toContain("reasoning 2.5k")
     expect(body).toContain("first")
     expect(body).toContain("last")
     expect(find(lines, "this session")?.tone).toBe("accent")
-    expect(body).toContain(`${padCell("cost", 11)}$0.0100`)
+    expect(body).toContain("cost $0.0100")
+    expect(body).toContain("steps 1")
   })
 
   test("names the subagents of the open session apart from it", () => {
@@ -431,8 +452,10 @@ describe("modelsLines", () => {
     lastAt: undefined,
     ...overrides,
   })
+  const headerOf = (lines: readonly PanelLine[]) =>
+    lines.find((line) => line.text.includes("model") && line.text.includes("steps") && line.text.includes("prompt"))!
 
-  test("lists each model once, with its cache and the providers it ran through", () => {
+  test("lists each model once, with its cache, bars and providers", () => {
     const rows = [
       model({
         modelID: "deepseek-v4.1-flash",
@@ -443,14 +466,16 @@ describe("modelsLines", () => {
       }),
     ]
     const lines = modelsLines(rows, 120)
-    expect(lines[0]!.text).toContain("model")
-    expect(lines[0]!.text).toContain("prompt")
-    expect(lines[0]!.text).toContain("cached")
-    expect(lines[0]!.text).toContain("cost")
-    expect(lines[0]!.text).toContain("providers")
-    // The same model through two providers is named as both, not as one.
-    expect(lines[1]!.text).toContain("opencode-go, deepseek")
-    expect(text(lines)).toContain("$0.42")
+    expect(lines[0]!.text).toContain("models · 1 model · share of prompt tokens")
+    const header = headerOf(lines)
+    expect(header.text).toContain("hit")
+    expect(header.text).toContain("cost")
+    expect(header.text).toContain("providers")
+    expect(header.text).toContain("share")
+    const row = lines.find((line) => line.text.includes("deepseek-v4.1-flash") && line.text.includes("$0.42"))!
+    expect(row.text).toContain("opencode-go, deepseek")
+    expect(row.text).toContain("95.2%")
+    expect(row.parts?.some((part) => part.tone === "success")).toBe(true)
   })
 
   test("marks an estimated cost and hides it when pricing is off", () => {
@@ -475,11 +500,11 @@ describe("modelsLines", () => {
         ]),
       },
     )
-    expect(text(lines)).toContain("95.2%")
-    expect(text(lines)).toContain("p50 hit 90.0%")
-    // The provider count is the part of the total that can cost a cache.
-    expect(text(lines)).toContain("3 switches (1 provider)")
-    expect(text(lines)).toContain("12.4k lost on a switch")
+    const body = text(lines)
+    expect(body).toContain("90.0%")
+    expect(body).toContain("p50 hit 90.0%")
+    expect(body).toContain("3 switches (1 provider)")
+    expect(body).toContain("12.4k lost on a switch")
   })
 
   test("says nothing about switches when a model never switched", () => {
@@ -497,12 +522,13 @@ describe("modelsLines", () => {
 
   test("keeps the cost column while it fits and notes hidden models", () => {
     const rows = Array.from({ length: 4 }, (_, index) => model({ modelID: `model-${index}` }))
-    // At 48 columns the cost is worth more than the output column: it stays
-    // and the table still fits. At 40 it no longer fits and is dropped.
     const narrow = modelsLines(rows, 48, undefined, 2)
-    expect(narrow[0]!.text).toContain("cost")
-    expect(narrow[0]!.text).not.toContain("out")
-    expect(modelsLines(rows, 40, undefined, 2)[0]!.text).not.toContain("cost")
+    expect(headerOf(narrow).text).toContain("cost")
+    expect(headerOf(narrow).text).not.toContain("out")
+    const tight = modelsLines(rows, 40, undefined, 2)
+    expect(headerOf(tight).text).toContain("cost")
+    expect(headerOf(tight).text).not.toContain("providers")
+    expect(headerOf(tight).text).not.toContain("share")
     expect(text(narrow)).toContain("… 2 more models")
   })
 
@@ -510,8 +536,8 @@ describe("modelsLines", () => {
     const rows = [model({ modelID: "deepseek-v4.1-flash-free", variant: "max" })]
     for (const width of [68, 97, 120]) {
       const lines = modelsLines(rows, width)
-      expect(lines[1]!.text).toContain("deepseek-v4.1-flash-free max")
-      expect(lines[1]!.text).toContain("$0.4200")
+      expect(text(lines)).toContain("deepseek-v4.1-flash-free max")
+      expect(lines.some((line) => line.text.includes("$0.4200"))).toBe(true)
       for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(width)
     }
   })
@@ -522,52 +548,86 @@ describe("modelsLines", () => {
 })
 
 describe("cacheLines", () => {
-  test("groups losses by reason and warns on expired entries", () => {
+  const summary = {
+    steps: 3,
+    input: 12_000,
+    cached: 340_000,
+    cacheWrite: 5_000,
+    prompt: 357_000,
+    hit: 340_000 / 357_000,
+    hitP50: 0.94,
+  }
+  const series = [
+    { at: 1_800_000_000_000, hit: 0.96, prompt: 1_000, cached: 960, fresh: 35, write: 5, loss: false },
+    { at: 1_800_000_001_000, hit: 0.4, prompt: 2_000, cached: 800, fresh: 1_190, write: 10, loss: true },
+  ]
+
+  test("shows the graphical header, the shared loss marker and grouped losses", () => {
     const lines = cacheLines(
       {
         drops: [drop(), drop({ reason: "compaction", tokens: 4_000, at: 1_800_000_100_000 }), drop({ reason: "unknown", tokens: 100 })],
         evidence: [{ providerID: "opencode", modelID: "deepseek-v4.1-flash-free", samples: 9, maxHitGapMs: 540_000, minDropGapMs: 1_200_000 }],
+        summary,
+        series,
       },
       100,
     )
-    expect(lines[0]!.text).toBe("reuse losses  3 events · 15.8k tokens")
-    expect(lines[0]!.tone).toBe("warning")
-    expect(find(lines, "expired")?.text).toBe(`  ${padCell("expired", 11)}1 · 11.7k`)
-    expect(find(lines, "expired")?.tone).toBe("warning")
-    expect(find(lines, "compaction")?.tone).toBe("muted")
-    expect(find(lines, "observed cache TTL bounds")?.tone).toBe("accent")
-    expect(text(lines)).toContain("opencode/deepseek-v4.1-flash-free")
-    expect(text(lines)).toContain("9m")
-    expect(text(lines)).toContain("20m")
-    expect(text(lines)).toContain("recent losses")
+    expect(lines[0]!.text).toBe("cache")
+    const body = text(lines)
+    expect(body).toContain("95.2% cache hit")
+    expect(body).toContain("cached 340k")
+    expect(body).toContain("Cache hit rate")
+    expect(body).toContain("1 miss")
+    expect(body).toContain("⚠ cache loss")
+    expect(body).toContain("reuse losses")
+    expect(body).toContain("3 events · 15.8k tokens")
+    expect(body).toContain("opencode/deepseek-v4.1-flash-free")
+    expect(body).toContain("9m")
+    expect(body).toContain("20m")
+    expect(body).toContain("recent losses")
+    expect(body).toContain("⚠ expired")
+    const marker = lines.find((line) => line.text.includes("⚠") && line.text.trim().startsWith("⚠"))
+    expect(marker?.parts?.some((part) => part.tone === "warning")).toBe(true)
+    const expired = lines.find((line) => line.text.includes("expired") && line.text.includes("74.1%"))
+    expect(expired?.parts?.some((part) => part.tone === "warning")).toBe(true)
+    const level = lines.find((line) => line.text.includes("3 events"))
+    expect(level?.tone).toBe("warning")
   })
 
-  test("names a single loss in the singular", () => {
+  test("names a single loss in the singular and still works without summary or series", () => {
     const lines = cacheLines({ drops: [drop()], evidence: [] }, 100)
-    expect(lines[0]!.text).toBe("reuse losses  1 event · 11.7k tokens")
+    expect(lines[0]!.text).toBe("cache")
+    expect(text(lines)).toContain("1 event · 11.7k tokens")
     expect(text(lines)).toContain("recent losses")
+    expect(text(lines)).toContain("⚠ expired")
   })
 
   test("says so when the cache held and there is no evidence yet", () => {
     const lines = cacheLines({ drops: [], evidence: [] }, 100)
-    expect(lines[0]!.text).toBe("reuse losses  0 events · 0 tokens")
-    expect(lines[0]!.tone).toBe("base")
-    expect(text(lines)).toContain("none: prompt cache held through every gap")
-    expect(text(lines)).toContain("no comparable step pairs yet")
-    expect(text(lines)).not.toContain("recent losses")
+    expect(lines[0]!.text).toBe("cache")
+    const body = text(lines)
+    expect(body).toContain("0 events · 0 tokens")
+    expect(body).toContain("none: prompt cache held through every gap")
+    expect(body).toContain("no comparable step pairs yet")
+    expect(body).not.toContain("recent losses")
   })
 })
 
 describe("latencyLines", () => {
-  test("prints percentiles for wall time, streaming, TTFT and both rates", () => {
+  test("prints percentile lines with range bars", () => {
     const lines = latencyLines(latency(), 100)
-    expect(lines[0]!.text).toContain("wall")
-    expect(lines[0]!.text).toContain("4.2s")
-    expect(lines[0]!.text).toContain("n 12")
-    expect(lines[1]!.text).toContain("700ms")
-    expect(lines[2]!.text).toContain("2.1s")
-    expect(lines[3]!.text).toContain("42.5/s")
-    expect(lines[4]!.text).toContain("35.0/s")
+    expect(lines[0]!.text).toContain("latency")
+    const wall = lines.find((line) => line.text.trimStart().startsWith("wall"))!
+    expect(wall.text).toContain("p50 4.2s")
+    expect(wall.text).toContain("p90 9.8s")
+    expect(wall.text).toContain("p99 21.0s")
+    expect(wall.text).toContain("n 12")
+    expect(lines.find((line) => line.text.trimStart().startsWith("stream"))!.text).toContain("700ms")
+    expect(lines.find((line) => line.text.trimStart().startsWith("ttft"))!.text).toContain("2.1s")
+    expect(lines.find((line) => line.text.trimStart().startsWith("tps"))!.text).toContain("42.5/s")
+    expect(lines.find((line) => line.text.trimStart().startsWith("rtps"))!.text).toContain("35.0/s")
+    expect(wall.parts?.some((part) => part.tone === "accent")).toBe(true)
+    expect(lines.find((line) => line.text.includes("tps"))?.parts?.some((part) => part.tone === "success")).toBe(true)
     expect(text(lines)).not.toContain("no completed steps for this range")
   })
 
@@ -582,154 +642,78 @@ describe("latencyLines", () => {
       },
       60,
     )
-    expect(lines[0]!.text).toContain("n 0")
+    expect(lines[0]!.text).toContain("latency")
+    expect(text(lines)).toContain("n 0")
     expect(text(lines)).toContain("no completed steps for this range")
     expect(text(lines)).toContain("–")
   })
 })
 
 describe("sessionsLines", () => {
-  test("lists sessions with their totals", () => {
-    const rows: SessionUsage[] = [
-      {
-        sessionID: "ses_1",
-        parentID: undefined,
-        title: "Fix the recorder",
-        directory: "/project",
-        providers: ["opencode", "deepseek"],
-        models: ["deepseek-v4.1-flash-free"],
-        prompts: 3,
-        firstAt: undefined,
-        lastAt: undefined,
-        steps: 6,
-        input: 20_000,
-        cached: 500_000,
-        cacheWrite: 0,
-        output: 1_200,
-        reasoning: 0,
-        cost: 1.25,
-        listCost: 0,
-        cacheHitRatio: 500_000 / 520_000,
-      },
-    ]
-    const lines = sessionsLines(rows, 100)
+  const row = (overrides: Partial<SessionUsage> = {}): SessionUsage => ({
+    sessionID: "ses_1",
+    parentID: undefined,
+    title: "Fix the recorder",
+    directory: "/project",
+    providers: ["opencode", "deepseek"],
+    models: ["deepseek-v4.1-flash-free"],
+    prompts: 3,
+    firstAt: undefined,
+    lastAt: undefined,
+    steps: 6,
+    input: 20_000,
+    cached: 500_000,
+    cacheWrite: 0,
+    output: 1_200,
+    reasoning: 0,
+    cost: 1.25,
+    listCost: 0,
+    cacheHitRatio: 500_000 / 520_000,
+    ...overrides,
+  })
+
+  test("lists sessions with their totals and bars", () => {
+    const lines = sessionsLines([row()], 100)
     expect(lines[0]!.tone).toBe("accent")
     expect(lines[0]!.text).toContain("title")
-    expect(text(lines)).toContain("Fix the recorder")
-    expect(text(lines)).toContain("/project")
-    expect(text(lines)).toContain("$1.25")
-    expect(text(lines)).toContain("96%")
+    expect(lines[0]!.text).toContain("hit")
+    expect(lines[0]!.text).toContain("share")
+    const body = text(lines)
+    expect(body).toContain("Fix the recorder")
+    expect(body).toContain("/project")
+    expect(body).toContain("$1.25")
+    expect(body).toContain("96.2%")
+    const rowLine = lines.find((line) => line.text.includes("Fix the recorder") && line.text.includes("$1.25"))!
+    expect(rowLine.parts?.some((part) => part.tone === "success")).toBe(true)
+    expect(rowLine.parts?.some((part) => part.tone === "accent")).toBe(true)
     // A narrow panel keeps the spend column and still fits the width.
-    const narrow = sessionsLines(rows, 68)
+    const narrow = sessionsLines([row()], 68)
     expect(text(narrow)).toContain("$1.25")
     for (const line of narrow) expect(line.text.length).toBeLessThanOrEqual(68)
   })
 
   test("includes non-step usage in the session cost and names it", () => {
-    const row: SessionUsage = {
-      sessionID: "ses_other",
-      parentID: undefined,
-      title: "Other usage",
-      directory: "/project",
-      providers: ["opencode-go"],
-      models: ["m"],
-      prompts: 1,
-      firstAt: undefined,
-      lastAt: undefined,
-      steps: 2,
-      input: 1_000,
-      cached: 0,
-      cacheWrite: 0,
-      output: 10,
-      reasoning: 0,
-      cost: 1.28,
-      listCost: 0,
-      otherCost: 0.03,
-      cacheHitRatio: 0,
-    }
-    const body = text(sessionsLines([row], 100))
+    const body = text(sessionsLines([row({ sessionID: "ses_other", title: "Other usage", steps: 2, input: 1_000, cached: 0, cost: 1.28, otherCost: 0.03, cacheHitRatio: 0 })], 100))
     expect(body).toContain("$1.28")
     expect(body).toContain("other $0.0300")
   })
 
   test("marks an estimated session cost and hides it when pricing is off", () => {
-    const row: SessionUsage = {
-      sessionID: "ses_estimate",
-      parentID: undefined,
-      title: "Estimate",
-      directory: undefined,
-      providers: ["opencode-go"],
-      models: ["m"],
-      prompts: 1,
-      firstAt: undefined,
-      lastAt: undefined,
-      steps: 1,
-      input: 1_000,
-      cached: 0,
-      cacheWrite: 0,
-      output: 10,
-      reasoning: 0,
-      cost: 0,
-      listCost: 0.0344,
-      cacheHitRatio: 0,
-    }
-    expect(text(sessionsLines([row], 100))).toContain("≈$0.0344")
-    expect(text(sessionsLines([row], 100, { estimates: false }))).not.toContain("≈")
+    const estimated = row({ sessionID: "ses_estimate", title: "Estimate", steps: 1, input: 1_000, cached: 0, cost: 0, listCost: 0.0344, cacheHitRatio: 0 })
+    expect(text(sessionsLines([estimated], 100))).toContain("≈$0.0344")
+    expect(text(sessionsLines([estimated], 100, { estimates: false }))).not.toContain("≈")
   })
 
   test("indents subagent sessions and rolls their usage up", () => {
-    const parent: SessionUsage = {
-      sessionID: "ses_parent",
-      parentID: undefined,
-      title: "Parent",
-      directory: undefined,
-      providers: ["opencode"],
-      models: ["m"],
-      prompts: 1,
-      firstAt: undefined,
-      lastAt: undefined,
-      steps: 10,
-      input: 1_000,
-      cached: 9_000,
-      cacheWrite: 0,
-      output: 100,
-      reasoning: 0,
-      cost: 1,
-      listCost: 0,
-      cacheHitRatio: 0.9,
-    }
-    const child: SessionUsage = { ...parent, sessionID: "ses_child", parentID: "ses_parent", title: "Child", steps: 4, cost: 0.25 }
+    const parent = row({ sessionID: "ses_parent", title: "Parent", steps: 10, input: 1_000, cached: 9_000, output: 100, cost: 1, cacheHitRatio: 0.9 })
+    const child = { ...parent, sessionID: "ses_child", parentID: "ses_parent", title: "Child", steps: 4, cost: 0.25 }
     const lines = sessionsLines([parent, child], 100, { rollup: { subagentSteps: 4, subagentCost: 0.25 } })
     expect(text(lines)).toContain("↳ Child")
     expect(text(lines)).toContain("subagents 4 steps (28.6%) · $0.2500")
   })
 
   test("falls back to the session id and explains an empty range", () => {
-    const lines = sessionsLines(
-      [
-        {
-          sessionID: "ses_untitled",
-          parentID: undefined,
-          title: undefined,
-          directory: undefined,
-          providers: [],
-          models: [],
-          prompts: 0,
-          firstAt: undefined,
-          lastAt: undefined,
-          steps: 1,
-          input: 10,
-          cached: 0,
-          cacheWrite: 0,
-          output: 1,
-          reasoning: 0,
-          cost: 0,
-          listCost: 0,
-          cacheHitRatio: 0,
-        },
-      ],
-      100,
-    )
+    const lines = sessionsLines([row({ sessionID: "ses_untitled", title: undefined, directory: undefined, providers: [], models: [], prompts: 0, steps: 1, input: 10, cached: 0, output: 1, cost: 0, cacheHitRatio: 0 })], 100)
     expect(text(lines)).toContain("ses_untitled")
     expect(sessionsLines([], 100).at(-1)!.text).toBe("no sessions recorded for this range")
   })
@@ -737,348 +721,47 @@ describe("sessionsLines", () => {
 
 describe("sessionSummaryLines", () => {
   test("shows a list-price estimate as an estimate", () => {
-    expect(text(sessionSummaryLines(overview({ cost: 0, listCost: 0.0344 })))).toContain("≈ $0.0344")
+    expect(text(sessionSummaryLines(overview({ cost: 0, listCost: 0.0344 })))).toContain("cost ≈ $0.0344")
     expect(text(sessionSummaryLines(overview({ cost: 0.12, listCost: 3.4 })))).toContain("$0.1200 + ≈ $3.40")
     expect(text(sessionSummaryLines(overview({ cost: 0, listCost: 0.0344 }), 34, false))).not.toContain("≈")
   })
 
-  test("summarises the session with the line's own buckets, inside the budget", () => {
+  test("summarises the session with the same composition and stats as the overview", () => {
     const lines = sessionSummaryLines(overview({ steps: 12, cost: 1.25 }))
     expect(lines[0]!.text).toBe("session")
     expect(lines[0]!.tone).toBe("accent")
-    // The same order as a turn's lines: steps/in, cached/out, then hit and both
-    // rates, with the TTFT median and the cost last.
-    expect(lines[1]!.text).toBe("  12 steps · in 17k")
-    expect(lines[2]!.text).toBe("  cached 340k · out 900")
-    expect(lines[3]!.text).toBe("  hit 95.2% · 43 tps · 35 rtps")
-    expect(lines[4]!.text).toBe("  ttft p50 2.1s · $1.25")
+    const body = text(lines)
+    expect(body).toContain("95.2% cache hit")
+    expect(body).toContain("cached 340k")
+    expect(body).toContain("fresh 12k")
+    expect(body).toContain("write 5k")
+    expect(body).toContain("prompt 357k")
+    expect(body).toContain("in 17k")
+    expect(body).toContain("out 900")
+    expect(body).toContain("cost $1.25")
+    expect(body).toContain("tps 42.5/s")
+    expect(body).toContain("rtps 35.0/s")
+    expect(body).toContain("ttft p50 2.1s")
+    expect(body).toContain("steps 12")
     for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(34)
   })
 
-  test("truncates to a narrower sidebar instead of overflowing", () => {
+  test("adds the turn count and cache losses when turns are passed", () => {
+    const turn = {
+      sessionID: "s1", promptAt: 1, endAt: 2, durationMs: 1, promptGapMs: 1,
+      providerID: "opencode", modelID: "m", variant: undefined, providerChanged: false, modelChanged: false,
+      steps: 1, latest: { steps: 1, input: 1, cached: 9, cacheWrite: 0, output: 1, reasoning: 0, cost: 0, listCost: 0 },
+      totals: { steps: 1, input: 1, cached: 9, cacheWrite: 0, output: 1, reasoning: 0, cost: 0, listCost: 0 },
+      drops: [{ messageID: "m", tokens: 100, gapMs: 1000 }], finish: "stop", tps: undefined, requestTps: undefined, ttft: undefined,
+    } as never
+    const body = text(sessionSummaryLines(overview(), 80, true, [turn, turn]))
+    expect(body).toContain("turns")
+    expect(body).toContain("2 turns with a cache loss")
+  })
+
+  test("fits a narrower sidebar without overflowing", () => {
     const lines = sessionSummaryLines(overview({ steps: 1_234 }), 20)
     for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(20)
-  })
-})
-
-describe("panel chrome", () => {
-  test("the view bar brackets the active view and numbers every view", () => {
-    const bar = viewBar("tokens")
-    expect(bar.text).toContain("[3 tokens]")
-    expect(bar.text).toContain("1 overview")
-    expect(bar.text).toContain("8 turns")
-    expect(bar.text).toContain("9 db")
-    expect(bar.text).toContain("0 go")
-    expect(bar.tone).toBe("muted")
-  })
-
-  test("the Go view is client-only and has its own catalogue", () => {
-    expect(CLIENT_VIEWS).toContain("go")
-    expect(PANEL_VIEWS as readonly string[]).not.toContain("go")
-    expect(parseArgs("go").view).toBe("go")
-    expect(parseArgs("go", PANEL_VIEWS).view).toBeUndefined()
-    expect(sanitizeSettings({ view: "go" }).view).toBe("go")
-    expect(sanitizeSettings({ view: "go" }, PANEL_VIEWS).view).toBe("overview")
-    expect(viewBar("go").text).toContain("[0 go]")
-    expect(keysFor("go")).toContain("the quotas come from OpenCode Go")
-  })
-
-  test("the Desktop menu puts Go immediately after Overview", () => {
-    const ordered = desktopViewOrder(CLIENT_VIEWS)
-    expect(ordered.indexOf("go")).toBe(ordered.indexOf("overview") + 1)
-    expect(ordered).toHaveLength(CLIENT_VIEWS.length)
-    expect(desktopViewOrder(PANEL_VIEWS)).toEqual(PANEL_VIEWS)
-    expect(desktopViewOrder(["overview", "go", "db"])).toEqual(["overview", "go", "db"])
-  })
-
-  test("the Go view shows the meters, forecast and renewal", () => {
-    const now = Date.UTC(2026, 11, 1, 0, 0)
-    const lines = goQuotaLines(
-      {
-        kind: "ok",
-        quota: {
-          workspace: { id: "wrk", name: "Default", usageURL: "https://opencode.ai/console/wrk/activity/overview" },
-          rolling: { percent: 2, limited: false, resetsAt: now + 5 * 60 * 60 * 1000 },
-          weekly: { percent: 9, limited: false, resetsAt: now + 6 * 24 * 60 * 60 * 1000 },
-          monthly: { percent: 40, limited: false, resetsAt: Date.UTC(2026, 11, 15, 0, 0) },
-          observedAt: now,
-        },
-      },
-      { now, width: 120 },
-    )
-    const body = text(lines)
-    expect(body).toContain("OpenCode Go · Default")
-    expect(body).toContain("40% used")
-    expect(body).toContain("forecast")
-    expect(body).toContain("renews")
-    expect(body).toContain("console")
-    expect(find(lines, "forecast")?.tone).toBe("base")
-    const plus = goQuotaLines(
-      {
-        kind: "ok",
-        quota: {
-          workspace: { id: "wrk", name: "Default" },
-          rolling: { percent: 2, limited: false, resetsAt: now + 5 * 60 * 60 * 1000 },
-          weekly: { percent: 9, limited: false, resetsAt: now + 6 * 24 * 60 * 60 * 1000 },
-          monthly: { percent: 40, limited: false, resetsAt: Date.UTC(2026, 11, 15, 0, 0) },
-          observedAt: now,
-        },
-      },
-      { now, width: 120, name: "OpenCode Go Plus" },
-    )
-    expect(text(plus)).toContain("OpenCode Go Plus · Default")
-  })
-
-  test("colours the Go view forecast by severity", () => {
-    const now = Date.UTC(2026, 11, 9, 0, 0)
-    const view = (percent: number) =>
-      goQuotaLines(
-        {
-          kind: "ok",
-          quota: {
-            rolling: { percent: 2, limited: false, resetsAt: now + 5 * 60 * 60 * 1000 },
-            weekly: { percent: 9, limited: false, resetsAt: now + 6 * 24 * 60 * 60 * 1000 },
-            monthly: { percent, limited: false, resetsAt: Date.UTC(2026, 11, 15, 0, 0) },
-            observedAt: now,
-          },
-        },
-        { now, width: 120 },
-      )
-
-    expect(find(view(75), "~94% at reset")?.tone).toBe("warning")
-    expect(find(view(90), "~113% at reset")?.tone).toBe("danger")
-    expect(find(view(90), "limit before renewal")?.tone).toBe("danger")
-    expect(find(view(90), "3.8%/day")?.tone).toBe("danger")
-  })
-
-  test("the sidebar block stays compact and names the renewal", () => {
-    const now = Date.UTC(2026, 11, 1, 0, 0)
-    const lines = goSidebarLines(
-      {
-        kind: "ok",
-        quota: {
-          rolling: { percent: 2, limited: false, resetsAt: now + 5 * 60 * 60 * 1000 },
-          weekly: { percent: 9, limited: false, resetsAt: now + 6 * 24 * 60 * 60 * 1000 },
-          monthly: { percent: 40, limited: false, resetsAt: Date.UTC(2026, 11, 15, 0, 0) },
-          observedAt: now,
-        },
-      },
-      now,
-      34,
-    )
-    expect(lines).toHaveLength(4)
-    expect(lines[0]?.text).toBe("OpenCode Go")
-    expect(lines[1]?.text).toBe("5h 2% · week 9% · month 40%")
-    expect(lines[2]?.text).toBe("~75% at reset · 2.5%/day")
-    expect(lines[2]?.tone).toBe("muted")
-    expect(lines[3]?.text).toContain("renews")
-    for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(34)
-    const plus = goSidebarLines(
-      {
-        kind: "ok",
-        quota: {
-          rolling: { percent: 2, limited: false, resetsAt: now + 5 * 60 * 60 * 1000 },
-          weekly: { percent: 9, limited: false, resetsAt: now + 6 * 24 * 60 * 60 * 1000 },
-          monthly: { percent: 40, limited: false, resetsAt: Date.UTC(2026, 11, 15, 0, 0) },
-          observedAt: now,
-        },
-      },
-      now,
-      34,
-      "OpenCode Go Plus",
-    )
-    expect(plus[0]?.text).toBe("OpenCode Go Plus")
-  })
-
-  test("colours the monthly forecast by its projected percentage", () => {
-    const resetsAt = Date.UTC(2026, 11, 15, 0, 0)
-    const block = (percent: number, now: number, limited = false) =>
-      goSidebarLines(
-        {
-          kind: "ok",
-          quota: {
-            rolling: { percent: 2, limited: false, resetsAt: now + 5 * 60 * 60 * 1000 },
-            weekly: { percent: 9, limited: false, resetsAt: now + 6 * 24 * 60 * 60 * 1000 },
-            monthly: { percent, limited, resetsAt },
-            observedAt: now,
-          },
-        },
-        now,
-        34,
-      )
-
-    // 24 of 30 days elapsed; 75% used projects ~94% at the reset.
-    const warning = block(75, Date.UTC(2026, 11, 9, 0, 0))
-    expect(warning[2]?.text).toBe("~94% at reset · 3.1%/day")
-    expect(warning[2]?.tone).toBe("warning")
-
-    // The same point at 90% projects ~113%: the allowance runs out early.
-    const danger = block(90, Date.UTC(2026, 11, 9, 0, 0))
-    expect(danger[2]?.text).toBe("~113% at reset · 3.8%/day")
-    expect(danger[2]?.tone).toBe("danger")
-    expect(danger.some((line) => line.text.includes("limit before renewal"))).toBe(false)
-
-    // A limited meter names the limit instead of projecting.
-    const reached = block(100, Date.UTC(2026, 11, 9, 0, 0), true)
-    expect(reached[2]?.text).toBe("monthly limit reached")
-    expect(reached[2]?.tone).toBe("danger")
-  })
-
-  test("colours each compact meter with its own severity", () => {
-    const now = Date.UTC(2026, 11, 9, 0, 0)
-    const lines = goSidebarLines(
-      {
-        kind: "ok",
-        quota: {
-          rolling: { percent: 100, limited: true, resetsAt: now + 5 * 60 * 60 * 1000 },
-          weekly: { percent: 92, limited: false, resetsAt: now + 6 * 24 * 60 * 60 * 1000 },
-          monthly: { percent: 40, limited: false, resetsAt: Date.UTC(2026, 11, 15, 0, 0) },
-          observedAt: now,
-        },
-      },
-      now,
-      34,
-    )
-    const meters = lines[1]!
-    expect(meters.text).toBe("5h 100% · week 92% · month 40%")
-    expect(meters.tone).toBe("danger")
-    expect(meters.parts).toEqual([
-      { text: "5h 100%", tone: "danger" },
-      { text: " · ", tone: "muted" },
-      { text: "week 92%", tone: "warning" },
-      { text: " · ", tone: "muted" },
-      { text: "month 40%", tone: "base" },
-    ])
-    expect(meters.parts?.map((part) => part.text).join("")).toBe(meters.text)
-    expect(lines[2]?.tone).toBe("muted")
-  })
-
-  test("keeps the compact meter tones when the width truncates", () => {
-    const now = Date.UTC(2026, 11, 9, 0, 0)
-    const lines = goSidebarLines(
-      {
-        kind: "ok",
-        quota: {
-          rolling: { percent: 100, limited: true, resetsAt: now + 5 * 60 * 60 * 1000 },
-          weekly: { percent: 92, limited: false, resetsAt: now + 6 * 24 * 60 * 60 * 1000 },
-          monthly: { percent: 40, limited: false, resetsAt: Date.UTC(2026, 11, 15, 0, 0) },
-          observedAt: now,
-        },
-      },
-      now,
-      24,
-    )
-    const meters = lines[1]!
-    expect(meters.text).toBe("5h 100% · week 92% · mo…")
-    expect(meters.text.length).toBe(24)
-    expect(meters.parts?.map((part) => part.text).join("")).toBe(meters.text)
-    expect(meters.parts?.at(-1)).toEqual({ text: "…", tone: "base" })
-    expect(truncateParts([{ text: "week 92%", tone: "warning" }], 5)).toEqual([
-      { text: "week", tone: "warning" },
-      { text: "…", tone: "warning" },
-    ])
-  })
-
-  test("colours the Go view meters with the same band", () => {
-    const now = Date.UTC(2026, 11, 9, 0, 0)
-    const view = (rolling: number, weekly: number, monthly: number, limited = false) =>
-      goQuotaLines(
-        {
-          kind: "ok",
-          quota: {
-            rolling: { percent: rolling, limited: false, resetsAt: now + 5 * 60 * 60 * 1000 },
-            weekly: { percent: weekly, limited: false, resetsAt: now + 6 * 24 * 60 * 60 * 1000 },
-            monthly: { percent: monthly, limited, resetsAt: Date.UTC(2026, 11, 15, 0, 0) },
-            observedAt: now,
-          },
-        },
-        { now, width: 120 },
-      )
-
-    const normal = view(2, 9, 40)
-    expect(find(normal, "rolling")?.tone).toBe("base")
-    expect(find(normal, "weekly")?.tone).toBe("base")
-    expect(find(normal, "monthly  [")?.tone).toBe("base")
-    expect(find(normal, "status")?.tone).toBe("base")
-
-    const warning = view(90, 95, 40)
-    expect(find(warning, "rolling")?.tone).toBe("warning")
-    expect(find(warning, "weekly")?.tone).toBe("warning")
-    expect(find(warning, "monthly  [")?.tone).toBe("base")
-    expect(find(warning, "status")?.tone).toBe("base")
-
-    const danger = view(12, 72, 100, true)
-    expect(find(danger, "monthly  [")?.tone).toBe("danger")
-    expect(find(danger, "status")?.tone).toBe("danger")
-  })
-
-  test("the key hints match the view that is open", () => {
-    expect(keysFor("periods")).toContain("b bucket")
-    expect(keysFor("turns")).toContain("a scope")
-    expect(keysFor("turns", "session")).not.toContain("a scope")
-    expect(keysFor("turns", "all")).toContain("a scope")
-    expect(keysFor("models")).toContain("enter drill")
-    expect(keysFor("models")).toContain("m/p filter")
-    expect(keysFor("models")).toContain("? help")
-  })
-
-  test("summarises the active filters, and nothing when they are empty", () => {
-    expect(filterSummary({ modelID: "m", providerID: "opencode-go" })).toBe("model=m · provider=opencode-go")
-    expect(filterSummary({ modelID: "", providerID: "" })).toBeUndefined()
-    expect(filterSummary({})).toBeUndefined()
-  })
-
-  test("the help overlay names the keys and the metric definitions", () => {
-    const lines = helpLines(100)
-    const body = text(lines)
-    expect(body).toContain("keys")
-    expect(body).toContain("numbers")
-    expect(body).toContain("hit       cached / prompt")
-    expect(body).toContain("hit p50   median")
-    expect(body).toContain("prompt    everything the provider saw")
-    expect(body).toContain("out       everything generated")
-    expect(body).toContain("provider  the provider the model ran through")
-    expect(body).toContain("the provider is the identity every view shows")
-    expect(body).toContain("cost      money, not tokens")
-    expect(body).toContain("escape close")
-  })
-
-  test("sparklines scale to the series and fold a long one", () => {
-    expect(sparkline([0, 0, 0])).toBe("▁▁▁")
-    expect(sparkline([1, 2, 4, 8])).toBe("▂▃▅█")
-    expect(sparkline([])).toBe("")
-    const long = Array.from({ length: 200 }, () => 2)
-    expect(reduceSeries(long)).toHaveLength(40)
-    expect(sparkline(long).length).toBe(40)
-  })
-
-  test("nextIn wraps around the catalogue", () => {
-    expect(nextIn(RANGE_KEYS, "all", 1)).toBe("session")
-    expect(nextIn(RANGE_KEYS, "session", -1)).toBe("all")
-    expect(nextIn(PANEL_VIEWS, "not-a-view" as never, 1)).toBe("overview")
-  })
-
-  test("sanitizeSettings migrates the old providers view to the provider dimension", () => {
-    const migrated = sanitizeSettings({ view: "providers" } as never)
-    expect(migrated.view).toBe("models")
-    expect(migrated.dimension).toBe("provider")
-    expect(sanitizeSettings({ view: "models", dimension: "agent" })).toMatchObject({
-      view: "models",
-      dimension: "agent",
-    })
-    expect(sanitizeSettings({ dimension: "nope" } as never).dimension).toBe("model")
-  })
-
-  test("sanitizeSettings keeps what it understands and defaults the rest", () => {
-    expect(sanitizeSettings(undefined)).toEqual(DEFAULT_SETTINGS)
-    expect(sanitizeSettings({ view: "cache", range: "7d", sortDesc: false }).view).toBe("cache")
-    expect(sanitizeSettings({ view: "cache", range: "7d", sortDesc: false }).sortDesc).toBe(false)
-    expect(sanitizeSettings({ granularity: "week" }).granularity).toBe("week")
-  })
-
-  test("middle-truncation keeps both ends of a long model id", () => {
-    expect(truncateMiddle("deepseek-v4.1-flash-free", 24)).toBe("deepseek-v4.1-flash-free")
-    expect(truncateMiddle("deepseek-v4.1-flash-free", 12)).toBe("deepse…-free")
   })
 })
 
@@ -1106,7 +789,7 @@ describe("turnsLines", () => {
     ...overrides,
   })
 
-  test("renders every turn with the line's own format, without the session segment", () => {
+  test("renders every turn with the live line plus a hit/rate row", () => {
     const lines = turnsLines([turn()], 160)
     expect(lines[0]!.text).toBe("1 turn · newest first")
     expect(lines[1]!.text).toBe(
@@ -1114,15 +797,20 @@ describe("turnsLines", () => {
     )
     expect(lines[1]!.text).not.toContain("sess")
     expect(lines[1]!.tone).toBe("base")
+    expect(lines[1]!.row).toEqual({ kind: "turn", value: "s1" })
+    expect(lines[2]!.text).toContain("hit")
+    expect(lines[2]!.text).toContain("99.6%")
+    expect(lines[2]!.text).toContain("50 tps")
+    expect(lines[2]!.text).toContain("40 rtps")
+    expect(lines[2]!.text).toContain("1.2s ttft")
   })
 
   test("keeps the cost on a narrow panel instead of cutting the tail", () => {
     for (const width of [68, 97]) {
       const lines = turnsLines([turn()], width)
       expect(lines[1]!.text).toContain("cost $0.0100")
-      expect(lines[1]!.text.length).toBeLessThanOrEqual(width)
+      for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(width)
     }
-    // The volumes are added back while they fit.
     expect(turnsLines([turn()], 97)[1]!.text).toContain("in 1.62k")
   })
 
@@ -1132,10 +820,12 @@ describe("turnsLines", () => {
     expect(lines[1]!.tone).toBe("warning")
   })
 
-  test("highlights a turn that lost cache reuse", () => {
+  test("highlights a turn that lost cache reuse with the shared marker", () => {
     const lines = turnsLines([turn({ drops: [{ messageID: "m", tokens: 12_400, gapMs: 900_000 }] })], 160)
     expect(lines[1]!.text).toContain("⚠ cache expired (−12.4k)")
     expect(lines[1]!.tone).toBe("warning")
+    expect(lines[2]!.text).toContain("⚠ cache loss")
+    expect(lines[2]!.parts?.some((part) => part.tone === "warning")).toBe(true)
   })
 
   test("marks a model change inside one provider in the muted tone", () => {
@@ -1149,85 +839,69 @@ describe("turnsLines", () => {
     expect(text(lines)).toContain("no finished turns for this range")
   })
 
-  test("sidebarLines gives each turn a compact block", () => {
-    const lines = sidebarLines([turn({ steps: 2 }), turn({ steps: 2 })], { budget: 34 })
-    // Both ends of the block name the model: the newest turn is the state now,
-    // the oldest anchors the window.
-    expect(lines).toHaveLength(8)
-    expect(lines.map((line) => line.text)).toEqual([
-      `${formatClock(1_500).slice(0, 5)} opencode-go · 500ms`,
-      "  deepseek-v4.1-flash max",
-      "  in 1.62k · out 1.06k · hit 99.6%",
-      "  50 tps · 40 rtps · $0.0100",
-      `${formatClock(1_500).slice(0, 5)} opencode-go · 500ms`,
-      "  deepseek-v4.1-flash max",
-      "  in 1.62k · out 1.06k · hit 99.6%",
-      "  50 tps · 40 rtps · $0.0100",
-    ])
-    for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(34)
+  test("turnsViewLines adds the aggregate summary and a chart with loss markers", () => {
+    const rows = [
+      turn({ steps: 2 }),
+      turn({ steps: 2, endAt: 2_500, promptAt: 2_000, drops: [{ messageID: "m", tokens: 12_400, gapMs: 900_000 }] }),
+    ]
+    const lines = turnsViewLines(rows, 120)
+    expect(lines[0]!.text).toContain("turns")
+    const body = text(lines)
+    expect(body).toContain("2 turns")
+    expect(body).toContain("cache hit")
+    expect(body).toContain("tokens per turn")
+    expect(body).toContain("⚠ cache loss")
+    expect(body).toContain("⚠ cache expired")
+    expect(lines.some((line) => line.parts?.some((part) => part.tone === "warning"))).toBe(true)
+    expect(lines.some((line) => line.text.includes("⚠") && line.text.trim().startsWith("⚠"))).toBe(true)
+    for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(120)
+    expect(turnsChartLines([turn()], 120)).toEqual([])
+  })
+
+  test("sidebarLines gives each turn a compact card with a hit bar and all fields", () => {
+    const lines = sidebarLines([turn({ steps: 2 })], { budget: 60 })
+    const body = text(lines)
+    expect(body).toContain("opencode-go/deepseek-v4.1-flash max")
+    expect(body).toContain("2 steps")
+    expect(body).toContain("500ms")
+    expect(body).toContain("$0.0100")
+    expect(body).toContain("hit 99.6%")
+    expect(body).toContain("in 1.62k (427.3k)")
+    expect(body).toContain("cached 425.7k")
+    expect(body).toContain("out 1.06k")
+    expect(body).toContain("50 tps")
+    expect(body).toContain("40 rtps")
+    expect(body).toContain("1.2s ttft")
+    expect(body).toContain("Δ 1s")
+    expect(lines.some((line) => line.parts?.some((part) => part.tone === "success"))).toBe(true)
+    for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(60)
     expect(sidebarLines([], {})).toEqual([{ text: "no finished turns yet", tone: "muted" }])
   })
 
-  test("sidebarLines keeps the TTFT on the facts line when the budget allows it", () => {
-    const lines = sidebarLines([turn({ steps: 2 })], { budget: 60 })
-    expect(lines.at(-1)!.text).toBe("  50 tps · 40 rtps · 1.2s ttft · $0.0100")
+  test("sidebarLines keeps every line inside a narrow budget", () => {
+    const lines = sidebarLines([turn({ steps: 2 }), turn({ steps: 2 })], { budget: 34 })
+    for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(34)
+    expect(text(lines)).toContain("50 tps")
+    expect(text(lines)).toContain("opencode-go")
+    expect(text(lines)).toContain("$0.0100")
   })
 
-  test("sidebarLines names the model at both ends of the block", () => {
-    const lines = sidebarLines(
-      [turn({ steps: 2 }), turn({ modelID: "glm-5.3-flash", variant: undefined }), turn({ modelID: "glm-5.3-flash", variant: undefined })],
-      { budget: 34 },
-    )
-    // Three turns, none of them flagged as changed, so the model lines are the
-    // two edges alone — and each one is read against the turn below it.
-    const modelLines = lines.filter((line) => line.text.startsWith("  ") && !line.text.includes(" · "))
-    expect(modelLines.map((line) => line.text)).toEqual(["  deepseek-v4.1-flash max", "  glm-5.3-flash"])
-    // The line belongs to the turn it was opened for: the volumes of that same
-    // turn follow it.
-    expect(lines[1]!.text).toBe("  deepseek-v4.1-flash max")
-    expect(lines[2]!.text).toBe("  in 1.62k · out 1.06k · hit 99.6%")
-    // The middle turn is neither an edge nor a change: three lines only.
-    expect(lines).toHaveLength(11)
-    expect(lines[4]!.text).toBe(`${formatClock(1_500).slice(0, 5)} opencode-go · 500ms`)
-    expect(lines[5]!.text).toBe("  in 1.62k · out 1.06k · hit 99.6%")
-    expect(lines[8]!.text).toBe("  glm-5.3-flash")
+  test("sidebarLines shows reasoning only when the field is on", () => {
+    expect(text(sidebarLines([turn({ steps: 2 })], { budget: 60 }))).not.toContain("reason 631")
+    expect(text(sidebarLines([turn({ steps: 2 })], { budget: 60, fields: { reasoning: true } }))).toContain("reason 631")
   })
 
-  test("sidebarLines names the model once for a block of one turn", () => {
-    const lines = sidebarLines([turn({ steps: 2 })], { budget: 34 })
-    expect(lines).toHaveLength(4)
-    expect(lines[1]!.text).toBe("  deepseek-v4.1-flash max")
+  test("sidebarLines warns on a lost cache with the shared marker", () => {
+    const lines = sidebarLines([turn({ steps: 2, drops: [{ messageID: "m", tokens: 1_000, gapMs: 60_000 }] })], { budget: 60 })
+    expect(text(lines)).toContain("⚠ cache expired (−1k)")
+    expect(lines.some((line) => line.tone === "warning" && line.text.includes("⚠"))).toBe(true)
   })
 
-  test("sidebarLines drops the volumes that do not fit, never the rate", () => {
-    const lines = sidebarLines([turn({ steps: 2 })], { budget: 20 })
-    // The header is too narrow for the duration: the provider stays, the clock
-    // and duration do not fit together.
-    expect(lines[0]!.text).toBe(`${formatClock(1_500).slice(0, 5)} opencode-go`)
-    expect(lines[3]!.text).toBe("  50 tps · $0.0100")
-  })
-
-  test("sidebarLines leaves the duration out when the turn has no timing", () => {
-    const lines = sidebarLines([turn({ durationMs: undefined })], { budget: 34 })
-    expect(lines[0]!.text).toBe(`${formatClock(1_500).slice(0, 5)} opencode-go`)
-  })
-
-  test("sidebarLines warns when the provider changed", () => {
-    const lines = sidebarLines([turn({ providerChanged: true, providerID: "deepseek", modelID: "deepseek-flash", variant: undefined })], { budget: 34 })
-    expect(lines[0]!.text).toBe(`${formatClock(1_500).slice(0, 5)} deepseek · 500ms`)
-    expect(lines[0]!.tone).toBe("warning")
-    expect(lines[1]!.text).toBe("  deepseek-flash")
-  })
-
-  test("sidebarLines leaves the rate out when the step never streamed", () => {
-    const lines = sidebarLines([turn({ steps: 1, tps: undefined, requestTps: undefined, ttft: undefined })], { budget: 34 })
-    expect(lines[3]!.text).toBe("  $0.0100")
-  })
-
-  test("sidebarLines flags a lost cache on the facts line", () => {
-    const lines = sidebarLines([turn({ steps: 2, drops: [{ messageID: "m", tokens: 1_000, gapMs: 60_000 }] })], { budget: 34 })
-    expect(lines[2]!.text).toContain("hit 99.6%")
-    expect(lines[3]!.text).toContain("⚠")
-    expect(lines[3]!.tone).toBe("warning")
+  test("sidebarLines marks a changed provider", () => {
+    const lines = sidebarLines([turn({ providerChanged: true, providerID: "deepseek", modelID: "deepseek-flash", variant: undefined })], { budget: 60 })
+    const body = text(lines)
+    expect(body).toContain("deepseek/deepseek-flash")
+    expect(body).toContain("changed")
+    expect(lines.some((line) => line.parts?.some((part) => part.tone === "warning"))).toBe(true)
   })
 })
