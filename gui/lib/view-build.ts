@@ -37,7 +37,6 @@ import {
   type Granularity,
   type LineFormatOptions,
   type PanelRow,
-  type PanelTone,
   type UsageBuckets,
 } from "./panel-data"
 import { billedTokens, modelKey } from "./usage"
@@ -53,6 +52,9 @@ import {
   type NativeMetric,
   type NativeRow,
   type NativeStat,
+  type NativeTableCell,
+  type NativeTableColumn,
+  type NativeTableRow,
   type NativeTone,
   type NativeView,
 } from "./view-model"
@@ -144,11 +146,6 @@ function hitViewTone(hit: number | undefined): NativeTone {
   return nativeTone(hitTone(hit))
 }
 
-function meterTone(tone: PanelTone | undefined): NativeTone {
-  const mapped = nativeTone(tone)
-  return mapped === "base" ? "accent" : mapped
-}
-
 function hitStat(hit: number | undefined): NativeStat {
   return {
     label: "hit",
@@ -158,46 +155,34 @@ function hitStat(hit: number | undefined): NativeStat {
   }
 }
 
-function shareStat(ratio: number | undefined, label = "share"): NativeStat {
+function textCell(text: string, tone?: NativeTone): NativeTableCell {
+  return { text, ...(tone !== undefined ? { tone } : {}) }
+}
+
+function hitTableCell(hit: number | undefined): NativeTableCell {
   return {
-    label,
+    text: formatPercent(hit),
+    tone: hitViewTone(hit),
+    ...(hit !== undefined ? { meter: Math.max(0, Math.min(1, hit)), meterTone: hitViewTone(hit) } : {}),
+  }
+}
+
+function shareTableCell(ratio: number | undefined): NativeTableCell {
+  return {
     text: formatPercent(ratio, 0),
-    tone: "accent",
+    tone: "base",
     ...(ratio !== undefined ? { meter: Math.max(0, Math.min(1, ratio)), meterTone: "accent" } : {}),
   }
 }
 
-function keptStat(ratio: number | undefined): NativeStat {
+function keptTableCell(ratio: number | undefined): NativeTableCell {
   const tone: NativeTone =
     ratio === undefined ? "muted" : ratio >= 0.99 ? "success" : ratio <= 0 ? "warning" : "accent"
   return {
-    label: "kept",
     text: formatPercent(ratio, 0),
     tone,
     ...(ratio !== undefined ? { meter: Math.max(0, Math.min(1, ratio)), meterTone: tone } : {}),
   }
-}
-
-function bandStat(
-  stats: LatencyStats,
-  max: number,
-  format: (value: number | undefined) => string,
-  tone: NativeTone,
-  extraLabel?: string,
-): NativeStat[] {
-  const out: NativeStat[] = [
-    { label: "p50", text: format(stats.p50) },
-    { label: "p90", text: format(stats.p90) },
-    { label: "p99", text: format(stats.p99) },
-  ]
-  if (extraLabel !== undefined) out.push({ label: "n", text: formatCount(stats.count) })
-  out.push({
-    label: "range",
-    text: "",
-    band: { p50: stats.p50, p90: stats.p90, p99: stats.p99, max, tone },
-    help: "bar = p50 → p90 · tail = p90 → p99",
-  })
-  return out
 }
 
 function scopeBlocks(usage: ScopeUsage, scope: "all" | "session", estimates: boolean): [NativeBlock, NativeBlock] {
@@ -255,9 +240,30 @@ function scopeBlocks(usage: ScopeUsage, scope: "all" | "session", estimates: boo
   return [composition, { kind: "metrics", metrics }]
 }
 
+/** Native side panels are narrower than the TUI text chart: keep bars wide enough to read. */
+export const NATIVE_CHART_COLUMNS = 28
+
+function chartBucketSize(count: number): number {
+  return count <= NATIVE_CHART_COLUMNS ? 1 : Math.ceil(count / NATIVE_CHART_COLUMNS)
+}
+
 function activityBlock(activity: readonly ActivityPoint[]): NativeBlock | undefined {
   if (activity.length <= 1) return undefined
-  const columns: NativeChartColumn[] = activity.map((point) => ({
+  const bucket = chartBucketSize(activity.length)
+  const points: ActivityPoint[] = []
+  for (let start = 0; start < activity.length; start += bucket) {
+    const group = activity.slice(start, start + bucket)
+    const first = group[0]!
+    points.push({
+      at: first.at,
+      bucketMs: first.bucketMs,
+      steps: group.reduce((sum, point) => sum + point.steps, 0),
+      fresh: group.reduce((sum, point) => sum + point.fresh, 0),
+      cached: group.reduce((sum, point) => sum + point.cached, 0),
+      write: group.reduce((sum, point) => sum + point.write, 0),
+    })
+  }
+  const columns: NativeChartColumn[] = points.map((point) => ({
     label: bucketLabel(point.at, point.bucketMs),
     segments: [
       { value: point.cached, tone: "success" },
@@ -265,18 +271,18 @@ function activityBlock(activity: readonly ActivityPoint[]): NativeBlock | undefi
       { value: point.write, tone: "muted" },
     ],
   }))
-  const middle = Math.floor(activity.length / 2)
+  const middle = Math.floor(points.length / 2)
   const axis: NativeAxisLabel[] = [
-    { index: 0, text: bucketLabel(activity[0]!.at, activity[0]!.bucketMs) },
-    ...(activity.length > 2
-      ? [{ index: middle, text: bucketLabel(activity[middle]!.at, activity[middle]!.bucketMs) }]
+    { index: 0, text: bucketLabel(points[0]!.at, points[0]!.bucketMs) },
+    ...(points.length > 2
+      ? [{ index: middle, text: bucketLabel(points[middle]!.at, points[middle]!.bucketMs) }]
       : []),
-    { index: activity.length - 1, text: bucketLabel(activity[activity.length - 1]!.at, activity[activity.length - 1]!.bucketMs) },
+    { index: points.length - 1, text: bucketLabel(points[points.length - 1]!.at, points[points.length - 1]!.bucketMs) },
   ]
   return {
     kind: "chart",
     title: "Activity",
-    caption: `${count(activity.length, "bucket")} · prompt tokens`,
+    caption: `${count(activity.length, "bucket")} · prompt tokens${bucket > 1 ? " · grouped" : ""}`,
     columns,
     axis,
     legend: [
@@ -287,54 +293,61 @@ function activityBlock(activity: readonly ActivityPoint[]): NativeBlock | undefi
   }
 }
 
+function coverageCell(ratio: number, text: string): NativeTableCell {
+  return { text, tone: "base", meter: Math.max(0, Math.min(1, ratio)), meterTone: "accent" }
+}
+
 function coverageBlock(coverage: CoverageReport): NativeBlock {
   const share = (missing: number): string =>
     coverage.steps === 0 ? "–" : `${((missing / coverage.steps) * 100).toFixed(1)}%`
   const ratioOf = (missing: number): number => (coverage.steps === 0 ? 1 : 1 - missing / coverage.steps)
-  const items: NativeRow[] = [
+  const fields: readonly NativeTableColumn[] = [
+    { key: "item", label: "item", grow: 1.3 },
+    { key: "coverage", label: "coverage", align: "right", grow: 1.3 },
+    { key: "detail", label: "detail", align: "right", grow: 1.9 },
+  ]
+  const rows: NativeTableRow[] = [
     {
       key: "models",
-      title: "Models",
-      stats: [
-        { label: "known", text: formatPercent(ratioOf(coverage.missingModel), 1), meter: ratioOf(coverage.missingModel), meterTone: "accent" },
-        { label: "count", text: formatCount(coverage.models) },
-        { label: "unknown", text: share(coverage.missingModel) },
+      cells: [
+        textCell("Models"),
+        coverageCell(ratioOf(coverage.missingModel), formatPercent(ratioOf(coverage.missingModel), 1)),
+        textCell(`${formatCount(coverage.models)} · unknown ${share(coverage.missingModel)}`),
       ],
     },
     {
       key: "providers",
-      title: "Providers",
-      stats: [
-        { label: "known", text: "100%", meter: 1, meterTone: "accent" },
-        { label: "count", text: formatCount(coverage.providers) },
+      cells: [
+        textCell("Providers"),
+        coverageCell(1, "100%"),
+        textCell(formatCount(coverage.providers)),
       ],
     },
     {
       key: "unsettled",
-      title: "Unsettled",
-      stats: [
-        { label: "settled", text: formatPercent(ratioOf(coverage.missingTps), 1), meter: ratioOf(coverage.missingTps), meterTone: "accent" },
-        { label: "count", text: formatCount(coverage.unsettled) },
-        { label: "no tps", text: share(coverage.missingTps) },
+      cells: [
+        textCell("Unsettled"),
+        coverageCell(ratioOf(coverage.missingTps), formatPercent(ratioOf(coverage.missingTps), 1)),
+        textCell(`${formatCount(coverage.unsettled)} · no tps ${share(coverage.missingTps)}`),
       ],
     },
     {
       key: "no-ttft",
-      title: "No TTFT",
-      stats: [
-        { label: "measured", text: formatPercent(ratioOf(coverage.missingFirstToken), 1), meter: ratioOf(coverage.missingFirstToken), meterTone: "accent" },
-        { label: "missing", text: share(coverage.missingFirstToken) },
+      cells: [
+        textCell("No TTFT"),
+        coverageCell(ratioOf(coverage.missingFirstToken), formatPercent(ratioOf(coverage.missingFirstToken), 1)),
+        textCell(share(coverage.missingFirstToken)),
       ],
     },
     {
       key: "window",
-      title: "Window",
-      subtitle: `${coverage.firstAt === undefined ? "–" : new Date(coverage.firstAt).toLocaleString("en-GB")} → ${
+      cells: [textCell("Window"), { text: "" }, { text: "" }],
+      note: `${coverage.firstAt === undefined ? "–" : new Date(coverage.firstAt).toLocaleString("en-GB")} → ${
         coverage.lastAt === undefined ? "–" : new Date(coverage.lastAt).toLocaleString("en-GB")
       }`,
     },
   ]
-  return { kind: "rows", title: "Data coverage", items }
+  return { kind: "table", title: "Data coverage", fields, rows }
 }
 
 export function overviewView(
@@ -390,20 +403,6 @@ export function modelsView(
   estimates = true,
 ): NativeView {
   const blocks: NativeBlock[] = []
-  if (rows.length === 0) {
-    return {
-      title: "models",
-      blocks: [
-        {
-          kind: "rows",
-          title: "Models",
-          caption: "0 models · share of prompt tokens",
-          items: [],
-          empty: "no usage recorded for this range",
-        },
-      ],
-    }
-  }
   const prompts = new Map(rows.map((row) => [row, usageBuckets(row.totals).prompt]))
   const totalPrompt = rows.reduce((sum, row) => sum + (prompts.get(row) ?? 0), 0)
   const top = [...rows].sort((left, right) => (prompts.get(right) ?? 0) - (prompts.get(left) ?? 0)).slice(0, 6)
@@ -422,21 +421,22 @@ export function modelsView(
       })),
     })
   }
-  const items: NativeRow[] = rows.slice(0, limit).map((model) => {
+  const fields: readonly NativeTableColumn[] = [
+    { key: "model", label: "model", grow: 1.9 },
+    { key: "steps", label: "steps", align: "right", grow: 0.7 },
+    { key: "prompt", label: "prompt", align: "right", grow: 0.95, hideBelow: 320 },
+    { key: "cached", label: "cached", align: "right", grow: 0.95, hideBelow: 390 },
+    { key: "hit", label: "hit", align: "right", grow: 1.35 },
+    { key: "out", label: "out", align: "right", grow: 0.8, hideBelow: 470 },
+    { key: "cost", label: "cost", align: "right", grow: 1 },
+    { key: "share", label: "share", align: "right", grow: 1.3, hideBelow: 420 },
+  ]
+  const tableRows: NativeTableRow[] = rows.slice(0, limit).map((model) => {
     const buckets = usageBuckets(model.totals)
     const key = modelKey(model.modelID, model.variant)
     const cache = extras?.cache?.get(key)
     const switches = extras?.switches?.get(key)
     const hit = cache?.hit ?? buckets.hit
-    const stats: NativeStat[] = [
-      { label: "steps", text: formatCount(buckets.steps) },
-      { label: "prompt", text: formatTokens(buckets.prompt) },
-      { label: "cached", text: formatTokens(buckets.cached) },
-      hitStat(hit),
-      { label: "out", text: formatTokens(buckets.output) },
-      { label: "cost", text: formatSpend(buckets.cost, estimates ? buckets.listCost : 0) },
-      shareStat(totalPrompt > 0 ? (prompts.get(model) ?? 0) / totalPrompt : undefined),
-    ]
     const details: string[] = []
     if (cache !== undefined) details.push(`p50 hit ${formatPercent(cache.hitP50)}`)
     let lost = false
@@ -449,13 +449,23 @@ export function modelsView(
       }
     }
     const providers = unique(model.providers.map((provider) => provider.providerID)).join(", ")
+    const note = [providers, details.join(" · ")].filter((value) => value !== "").join(" · ")
     return {
       key,
-      title: modelLabel(model.modelID, model.variant),
-      ...(providers !== "" ? { subtitle: providers } : {}),
-      stats,
-      ...(details.length > 0 ? { note: details.join(" · ") } : {}),
-      ...(lost ? { loss: true, badge: LOSS_BADGE, badgeTone: "warning" as NativeTone } : {}),
+      cells: [
+        {
+          text: modelLabel(model.modelID, model.variant),
+          ...(lost ? { badge: LOSS_BADGE, badgeTone: "warning" as NativeTone } : {}),
+        },
+        textCell(formatCount(buckets.steps)),
+        textCell(formatTokens(buckets.prompt)),
+        textCell(formatTokens(buckets.cached)),
+        hitTableCell(hit),
+        textCell(formatTokens(buckets.output)),
+        textCell(formatSpend(buckets.cost, estimates ? buckets.listCost : 0)),
+        shareTableCell(totalPrompt > 0 ? (prompts.get(model) ?? 0) / totalPrompt : undefined),
+      ],
+      ...(note !== "" ? { note } : {}),
       row: {
         kind: "model",
         value: model.modelID,
@@ -464,10 +474,12 @@ export function modelsView(
     }
   })
   blocks.push({
-    kind: "rows",
+    kind: "table",
     title: "Models",
     caption: `${count(rows.length, "model")} · prompt tokens, cache reuse and share`,
-    items,
+    fields,
+    rows: tableRows,
+    ...(rows.length === 0 ? { empty: "no usage recorded for this range" } : {}),
     ...(rows.length > limit
       ? { more: `… ${count(rows.length - limit, "more model")} · narrow the range or filter` }
       : {}),
@@ -475,31 +487,45 @@ export function modelsView(
   return { title: "models", blocks }
 }
 
+const PROVIDER_FIELDS: readonly NativeTableColumn[] = [
+  { key: "provider", label: "provider", grow: 1.65 },
+  { key: "models", label: "models", align: "right", grow: 0.7, hideBelow: 390 },
+  { key: "steps", label: "steps", align: "right", grow: 0.8 },
+  { key: "share", label: "share", align: "right", grow: 1.25, hideBelow: 330 },
+  { key: "prompt", label: "prompt", align: "right", grow: 1, hideBelow: 360 },
+  { key: "cached", label: "cached", align: "right", grow: 1, hideBelow: 420 },
+  { key: "hit", label: "hit", align: "right", grow: 1.3 },
+  { key: "tps", label: "tps p50", align: "right", grow: 0.9, hideBelow: 480 },
+  { key: "ttft", label: "ttft p50", align: "right", grow: 0.9, hideBelow: 520 },
+  { key: "wall", label: "wall", align: "right", grow: 0.8, hideBelow: 560 },
+  { key: "cost", label: "cost", align: "right", grow: 1 },
+]
+
 function providerSummaryRows(
   rows: readonly ProviderSummary[],
   limit: number,
   estimates: boolean,
-): { items: NativeRow[]; more?: string } {
-  const items: NativeRow[] = rows.slice(0, limit).map((row, index) => ({
+): { rows: NativeTableRow[]; more?: string } {
+  const tableRows: NativeTableRow[] = rows.slice(0, limit).map((row, index) => ({
     key: `${row.provider ?? "unknown"}#${index}`,
-    title: row.provider ?? "– (unknown)",
-    ...(row.provider === undefined ? { tone: "muted" as NativeTone } : {}),
-    stats: [
-      { label: "models", text: formatCount(row.models.length) },
-      { label: "steps", text: formatCount(row.usage.steps) },
-      shareStat(row.share),
-      { label: "prompt", text: formatTokens(row.cache.prompt) },
-      { label: "cached", text: formatTokens(row.cache.cached) },
-      hitStat(row.cache.hit),
-      { label: "tps p50", text: formatTps(row.tps) },
-      { label: "ttft p50", text: formatMs(row.ttft) },
-      { label: "wall", text: formatMs(row.wall) },
-      { label: "cost", text: formatSpend(row.usage.cost, estimates ? row.usage.listCost : 0) },
+    cells: [
+      textCell(row.provider ?? "– (unknown)"),
+      textCell(formatCount(row.models.length)),
+      textCell(formatCount(row.usage.steps)),
+      shareTableCell(row.share),
+      textCell(formatTokens(row.cache.prompt)),
+      textCell(formatTokens(row.cache.cached)),
+      hitTableCell(row.cache.hit),
+      textCell(formatTps(row.tps)),
+      textCell(formatMs(row.ttft)),
+      textCell(formatMs(row.wall)),
+      textCell(formatSpend(row.usage.cost, estimates ? row.usage.listCost : 0)),
     ],
+    ...(row.provider === undefined ? { tone: "muted" as NativeTone } : {}),
     ...(row.provider !== undefined ? { row: { kind: "provider" as const, value: row.provider } } : {}),
   }))
   return {
-    items,
+    rows: tableRows,
     ...(rows.length > limit ? { more: `… ${count(rows.length - limit, "more provider")}` } : {}),
   }
 }
@@ -509,15 +535,16 @@ export function providerSummaryView(
   limit = 40,
   estimates = true,
 ): NativeView {
-  const { items, more } = providerSummaryRows(rows, limit, estimates)
+  const { rows: tableRows, more } = providerSummaryRows(rows, limit, estimates)
   return {
     title: "models",
     blocks: [
       {
-        kind: "rows",
+        kind: "table",
         title: "Providers",
         caption: `${count(rows.length, "provider")} · prompt tokens, cache reuse and latency`,
-        items,
+        fields: PROVIDER_FIELDS,
+        rows: tableRows,
         ...(rows.length === 0 ? { empty: "no usage recorded for this range" } : {}),
         ...(more !== undefined ? { more } : {}),
       },
@@ -527,20 +554,31 @@ export function providerSummaryView(
 
 export function agentsView(rows: readonly AgentUsage[], limit = 40, estimates = true): NativeView {
   const totalPrompt = rows.reduce((sum, row) => sum + promptOf(row.usage), 0)
-  const items: NativeRow[] = rows.slice(0, limit).map((row) => {
+  const fields: readonly NativeTableColumn[] = [
+    { key: "agent", label: "agent", grow: 1.7 },
+    { key: "steps", label: "steps", align: "right", grow: 0.75 },
+    { key: "sess", label: "sess", align: "right", grow: 0.7, hideBelow: 380 },
+    { key: "prompt", label: "prompt", align: "right", grow: 1, hideBelow: 330 },
+    { key: "cached", label: "cached", align: "right", grow: 1, hideBelow: 400 },
+    { key: "hit", label: "hit", align: "right", grow: 1.3 },
+    { key: "out", label: "out", align: "right", grow: 0.85, hideBelow: 480 },
+    { key: "cost", label: "cost", align: "right", grow: 0.95 },
+    { key: "share", label: "share", align: "right", grow: 1.3, hideBelow: 400 },
+  ]
+  const tableRows: NativeTableRow[] = rows.slice(0, limit).map((row) => {
     const prompt = promptOf(row.usage)
     return {
       key: row.agent,
-      title: row.agent,
-      stats: [
-        { label: "steps", text: formatCount(row.usage.steps) },
-        { label: "sess", text: formatCount(row.sessions) },
-        { label: "prompt", text: formatTokens(prompt) },
-        { label: "cached", text: formatTokens(row.usage.cached) },
-        hitStat(prompt > 0 ? row.usage.cached / prompt : undefined),
-        { label: "out", text: formatTokens(row.usage.output + row.usage.reasoning) },
-        { label: "cost", text: spendText(row.usage, estimates) },
-        shareStat(totalPrompt > 0 ? prompt / totalPrompt : undefined),
+      cells: [
+        textCell(row.agent),
+        textCell(formatCount(row.usage.steps)),
+        textCell(formatCount(row.sessions)),
+        textCell(formatTokens(prompt)),
+        textCell(formatTokens(row.usage.cached)),
+        hitTableCell(prompt > 0 ? row.usage.cached / prompt : undefined),
+        textCell(formatTokens(row.usage.output + row.usage.reasoning)),
+        textCell(spendText(row.usage, estimates)),
+        shareTableCell(totalPrompt > 0 ? prompt / totalPrompt : undefined),
       ],
     }
   })
@@ -548,10 +586,11 @@ export function agentsView(rows: readonly AgentUsage[], limit = 40, estimates = 
     title: "models",
     blocks: [
       {
-        kind: "rows",
+        kind: "table",
         title: "Agents",
         caption: `${count(rows.length, "agent")} · share of prompt tokens`,
-        items,
+        fields,
+        rows: tableRows,
         ...(rows.length === 0 ? { empty: "no usage recorded for this range" } : {}),
         ...(rows.length > limit ? { more: `… ${count(rows.length - limit, "more agent")} · narrow the range` } : {}),
       },
@@ -581,37 +620,50 @@ export function tokensView(data: {
     { label: "sub-agents", text: formatCount(data.subagents), value: data.subagents },
     { label: "cache hit", text: formatPercent(data.cacheHit, 0), value: data.cacheHit },
     {
-      label: "last 5h",
-      text: `${formatTokens(data.burn.tokens)} tokens · ${formatTokens(data.burn.perHour)}/hour`,
+      label: "last 5h tokens",
+      text: formatTokens(data.burn.tokens),
       value: data.burn.tokens,
+      help: `last 5 hours · ${formatTokens(data.burn.tokens)} tokens`,
+    },
+    {
+      label: "burn rate",
+      text: `${formatTokens(data.burn.perHour)}/hour`,
+      value: data.burn.perHour,
+      help: "tokens per hour over the last 5 hours",
     },
     { label: "context mean", text: formatTokens(data.context.meanContext), value: data.context.meanContext },
     { label: "context max", text: formatTokens(data.context.maxContext), value: data.context.maxContext },
     {
       label: "over 300k",
-      text: `${formatCount(data.context.stepsOver300k)} of ${formatCount(data.context.steps)} steps`,
+      text: `${formatCount(data.context.stepsOver300k)} steps`,
       value: data.context.stepsOver300k,
+      help: `of ${formatCount(data.context.steps)} steps in the range`,
     },
   ]
   const blocks: NativeBlock[] = [{ kind: "metrics", title: "Tokens", metrics }, { kind: "slot", slot: "fixedContext" }]
 
   const maxMedian = Math.max(0, ...data.start.map((row) => row.median))
+  const startFields: readonly NativeTableColumn[] = [
+    { key: "agent", label: "agent", grow: 1.8 },
+    { key: "median", label: "median tokens", align: "right", grow: 1.8 },
+    { key: "samples", label: "new sessions", align: "right", grow: 1.1, hideBelow: 300 },
+  ]
   blocks.push({
-    kind: "rows",
+    kind: "table",
     title: "Cost to start a session",
     caption: "median first-request tokens per agent",
-    items: data.start.map((row) => ({
+    fields: startFields,
+    rows: data.start.map((row) => ({
       key: row.agent,
-      title: row.agent,
-      stats: [
+      cells: [
+        textCell(row.agent),
         {
-          label: "median tokens",
           text: formatTokens(row.median),
           ...(maxMedian > 0
             ? { meter: Math.max(0, Math.min(1, row.median / maxMedian)), meterTone: "accent" as NativeTone }
             : {}),
         },
-        { label: "new sessions", text: formatCount(row.samples) },
+        textCell(formatCount(row.samples)),
       ],
     })),
     ...(data.start.length === 0 ? { empty: "no session started in this period" } : {}),
@@ -642,22 +694,46 @@ export function cacheChartBlocks(
 ): NativeBlock[] {
   if (series.length <= 1) return []
   const losses = series.reduce((sum, point) => sum + (point.loss ? 1 : 0), 0)
-  const columns: NativeChartColumn[] = series.map((point) => ({
+  // A per-step chart can have hundreds or thousands of columns: bucket adjacent
+  // steps so every native bar keeps a readable width. The loss flag survives
+  // on any bucket that contains a loss; the hit rate stays token-weighted.
+  const bucket = chartBucketSize(series.length)
+  const buckets: CacheSeriesPoint[] = []
+  for (let start = 0; start < series.length; start += bucket) {
+    const group = series.slice(start, start + bucket)
+    const prompt = group.reduce((sum, point) => sum + point.prompt, 0)
+    const cached = group.reduce((sum, point) => sum + point.cached, 0)
+    const fresh = group.reduce((sum, point) => sum + point.fresh, 0)
+    const write = group.reduce((sum, point) => sum + point.write, 0)
+    buckets.push({
+      at: group[0]!.at,
+      prompt,
+      cached,
+      fresh,
+      write,
+      hit: prompt > 0 ? cached / prompt : undefined,
+      loss: group.some((point) => point.loss),
+    })
+  }
+  const columns: NativeChartColumn[] = buckets.map((point) => ({
     value: point.hit === undefined ? 0 : point.hit * 100,
     tone: hitViewTone(point.hit),
     ...(point.loss ? { loss: true } : {}),
   }))
   const middle = Math.floor(series.length / 2)
+  const middleColumn = Math.floor(buckets.length / 2)
   const axis: NativeAxisLabel[] = [
     { index: 0, text: "#1" },
-    ...(series.length > 2 ? [{ index: middle, text: `#${middle + 1}` }] : []),
-    { index: series.length - 1, text: `#${series.length}` },
+    ...(series.length > 2 ? [{ index: middleColumn, text: `#${middle + 1}` }] : []),
+    { index: buckets.length - 1, text: `#${series.length}` },
   ]
   return [
     {
       kind: "chart",
       title: options?.title ?? "Cache hit rate",
-      caption: `per step${options?.summaryHit !== undefined ? ` · ${formatPercent(options.summaryHit, 1)} overall` : ""}`,
+      caption: `per step${bucket > 1 ? ` · ${bucket} steps/column` : ""}${
+        options?.summaryHit !== undefined ? ` · ${formatPercent(options.summaryHit, 1)} overall` : ""
+      }`,
       columns,
       max: 100,
       axis,
@@ -714,10 +790,14 @@ export function cacheView(data: {
   }
 
   const total = data.drops.reduce((sum, drop) => sum + drop.tokens, 0)
-  const reasonRows: NativeRow[] = []
-  if (data.drops.length === 0) {
-    // Empty state below.
-  } else {
+  const reasonFields: readonly NativeTableColumn[] = [
+    { key: "reason", label: "reason", grow: 1.25 },
+    { key: "events", label: "events", align: "right", grow: 0.8 },
+    { key: "tokens", label: "tokens", align: "right", grow: 1.05 },
+    { key: "share", label: "share", align: "right", grow: 1.5 },
+  ]
+  const reasonRows: NativeTableRow[] = []
+  if (data.drops.length > 0) {
     for (const reason of ["expired", "compaction", "unknown"] as const) {
       const group = data.drops.filter((drop) => drop.reason === reason)
       if (group.length === 0) continue
@@ -726,48 +806,55 @@ export function cacheView(data: {
       const tone: NativeTone = reason === "expired" ? "warning" : reason === "compaction" ? "accent" : "muted"
       reasonRows.push({
         key: reason,
-        title: reason,
-        tone: reason === "expired" ? "warning" : "base",
-        loss: true,
-        badge: lossBadge(reason),
-        badgeTone: "warning",
-        stats: [
-          { label: "events", text: formatCount(group.length) },
-          { label: "tokens", text: formatTokens(tokens) },
+        cells: [
+          { text: "", badge: lossBadge(reason), badgeTone: "warning" },
+          textCell(formatCount(group.length)),
+          textCell(formatTokens(tokens)),
           {
-            label: "share",
             text: formatPercent(share, 1),
-            meter: share === undefined ? undefined : Math.max(0, Math.min(1, share)),
-            meterTone: tone,
+            ...(share !== undefined
+              ? { meter: Math.max(0, Math.min(1, share)), meterTone: tone }
+              : {}),
           },
         ],
       })
     }
   }
   blocks.push({
-    kind: "rows",
+    kind: "table",
     title: "Reuse losses",
     caption: `${count(data.drops.length, "event")} · ${formatTokens(total)} tokens`,
     ...(data.drops.length > 0 ? { badge: LOSS_BADGE, badgeTone: "warning" as NativeTone } : {}),
-    items: reasonRows,
+    fields: reasonFields,
+    rows: reasonRows,
     ...(data.drops.length === 0 ? { empty: "none: prompt cache held through every gap" } : {}),
   })
 
   if (data.models !== undefined && data.models.length > 0) {
+    const reuseFields: readonly NativeTableColumn[] = [
+      { key: "model", label: "model", grow: 1.8 },
+      { key: "steps", label: "steps", align: "right", grow: 0.7, hideBelow: 360 },
+      { key: "prompt", label: "prompt", align: "right", grow: 1, hideBelow: 340 },
+      { key: "cached", label: "cached", align: "right", grow: 1, hideBelow: 400 },
+      { key: "write", label: "write", align: "right", grow: 0.8, hideBelow: 470 },
+      { key: "hit", label: "hit", align: "right", grow: 1.35 },
+      { key: "hitP50", label: "hit p50", align: "right", grow: 1, hideBelow: 520 },
+    ]
     blocks.push({
-      kind: "rows",
+      kind: "table",
       title: "Reuse by model",
       caption: `${count(data.models.length, "model")} · prompt tokens and cache reuse`,
-      items: data.models.slice(0, 10).map((row) => ({
+      fields: reuseFields,
+      rows: data.models.slice(0, 10).map((row) => ({
         key: modelKey(row.usage.modelID, row.usage.variant),
-        title: modelLabel(row.usage.modelID, row.usage.variant),
-        stats: [
-          { label: "steps", text: formatCount(row.cache.steps) },
-          { label: "prompt", text: formatTokens(row.cache.prompt) },
-          { label: "cached", text: formatTokens(row.cache.cached) },
-          { label: "write", text: formatTokens(row.cache.cacheWrite) },
-          hitStat(row.cache.hit),
-          { label: "hit p50", text: formatPercent(row.cache.hitP50) },
+        cells: [
+          textCell(modelLabel(row.usage.modelID, row.usage.variant)),
+          textCell(formatCount(row.cache.steps)),
+          textCell(formatTokens(row.cache.prompt)),
+          textCell(formatTokens(row.cache.cached)),
+          textCell(formatTokens(row.cache.cacheWrite)),
+          hitTableCell(row.cache.hit),
+          textCell(formatPercent(row.cache.hitP50)),
         ],
         row: {
           kind: "model",
@@ -780,81 +867,112 @@ export function cacheView(data: {
 
   if (data.gap !== undefined && data.gap.samples > 0) {
     const buckets = data.gap.buckets.filter((bucket) => bucket.samples > 0)
+    const gapFields: readonly NativeTableColumn[] = [
+      { key: "gap", label: "gap", grow: 1.3 },
+      { key: "pairs", label: "pairs", align: "right", grow: 0.8, hideBelow: 320 },
+      { key: "kept", label: "kept", align: "right", grow: 1.5 },
+      { key: "drops", label: "drops", align: "right", grow: 0.75, hideBelow: 420 },
+      { key: "lost", label: "lost", align: "right", grow: 0.95, hideBelow: 480 },
+    ]
+    const anyDrops = buckets.some((bucket) => bucket.drops > 0) || data.gap.providers.some((row) => row.drops > 0)
     blocks.push({
-      kind: "rows",
+      kind: "table",
       title: "Cache survival against idle time",
       caption: "kept = reuse still hit after the idle gap",
-      items: buckets.map((bucket) => ({
+      ...(anyDrops ? { badge: LOSS_BADGE, badgeTone: "warning" as NativeTone } : {}),
+      fields: gapFields,
+      rows: buckets.map((bucket) => ({
         key: bucket.label,
-        title: bucket.label,
-        ...(bucket.drops > 0 ? { tone: "warning" as NativeTone } : {}),
-        ...(bucket.drops > 0
-          ? { loss: true, badge: LOSS_BADGE, badgeTone: "warning" as NativeTone }
-          : {}),
-        stats: [
-          { label: "pairs", text: formatCount(bucket.samples) },
-          keptStat(bucket.retainedRatio),
-          { label: "drops", text: formatCount(bucket.drops) },
-          { label: "lost", text: formatTokens(bucket.lostTokens) },
+        cells: [
+          textCell(bucket.label, bucket.drops > 0 ? "warning" : undefined),
+          textCell(formatCount(bucket.samples)),
+          keptTableCell(bucket.retainedRatio),
+          textCell(formatCount(bucket.drops), bucket.drops > 0 ? "warning" : undefined),
+          textCell(formatTokens(bucket.lostTokens)),
         ],
       })),
     })
     if (data.gap.providers.length > 1) {
+      const providerFields: readonly NativeTableColumn[] = [
+        { key: "provider", label: "provider", grow: 1.6 },
+        { key: "pairs", label: "pairs", align: "right", grow: 0.8 },
+        { key: "kept", label: "kept", align: "right", grow: 1.5 },
+        { key: "lost", label: "lost", align: "right", grow: 0.95, hideBelow: 400 },
+      ]
       blocks.push({
-        kind: "rows",
+        kind: "table",
         title: "Reuse kept, by provider",
-        items: data.gap.providers.slice(0, 8).map((row) => ({
+        ...(data.gap.providers.some((row) => row.drops > 0)
+          ? { badge: LOSS_BADGE, badgeTone: "warning" as NativeTone }
+          : {}),
+        fields: providerFields,
+        rows: data.gap.providers.slice(0, 8).map((row) => ({
           key: row.provider,
-          title: row.provider,
-          ...(row.drops > 0
-            ? { loss: true, badge: LOSS_BADGE, badgeTone: "warning" as NativeTone }
-            : {}),
-          stats: [
-            { label: "pairs", text: formatCount(row.samples) },
-            keptStat(row.retainedRatio),
-            { label: "lost", text: formatTokens(row.lostTokens) },
+          cells: [
+            textCell(row.provider),
+            textCell(formatCount(row.samples)),
+            keptTableCell(row.retainedRatio),
+            textCell(formatTokens(row.lostTokens)),
           ],
         })),
       })
     }
   }
 
+  const ttlFields: readonly NativeTableColumn[] = [
+    { key: "model", label: "model", grow: 1.8 },
+    { key: "hits", label: "hits up to", align: "right", grow: 1.1 },
+    { key: "drops", label: "drops from", align: "right", grow: 1.1 },
+    { key: "samples", label: "samples", align: "right", grow: 0.8, hideBelow: 360 },
+  ]
   blocks.push({
-    kind: "rows",
+    kind: "table",
     title: "Observed cache TTL bounds",
-    items: data.evidence.slice(0, 10).map((row, index) => ({
+    fields: ttlFields,
+    rows: data.evidence.slice(0, 10).map((row, index) => ({
       key: `${row.providerID}/${row.modelID}#${index}`,
-      title: `${row.providerID}/${row.modelID}`,
-      stats: [
-        { label: "hits up to", text: formatGap(row.maxHitGapMs) },
-        { label: "drops from", text: formatGap(row.minDropGapMs) },
-        { label: "samples", text: formatCount(row.samples) },
+      cells: [
+        textCell(`${row.providerID}/${row.modelID}`),
+        textCell(formatGap(row.maxHitGapMs)),
+        textCell(formatGap(row.minDropGapMs)),
+        textCell(formatCount(row.samples)),
       ],
     })),
     ...(data.evidence.length === 0 ? { empty: "no comparable step pairs yet" } : {}),
   })
 
   if (data.drops.length > 0) {
+    const lossFields: readonly NativeTableColumn[] = [
+      { key: "when", label: "when", grow: 0.9 },
+      { key: "model", label: "provider/model", grow: 1.8 },
+      { key: "tokens", label: "tokens", align: "right", grow: 0.95 },
+      { key: "idle", label: "idle", align: "right", grow: 0.85, hideBelow: 420 },
+      { key: "reason", label: "reason", align: "right", grow: 1.3 },
+    ]
     blocks.push({
-      kind: "rows",
+      kind: "table",
       title: "Recent losses",
       badge: LOSS_BADGE,
       badgeTone: "warning",
-      items: [...data.drops]
+      fields: lossFields,
+      rows: [...data.drops]
         .sort((left, right) => right.at - left.at)
         .slice(0, 8)
         .map((drop, index) => {
-          const gap = drop.gapMs === undefined ? "" : ` · idle ${formatGap(drop.gapMs)}`
-          const tone: NativeTone = drop.reason === "expired" ? "warning" : "base"
+          const warning = drop.reason === "expired"
           return {
             key: `${drop.sessionID}:${drop.messageID}#${index}`,
-            title: `${drop.providerID ?? ""}/${drop.modelID ?? ""}`,
-            subtitle: `${new Date(drop.at).toLocaleTimeString("en-GB")}${gap}`,
-            tone,
-            loss: true,
-            badge: lossBadge(drop.reason),
-            badgeTone: drop.reason === "expired" ? ("warning" as NativeTone) : ("muted" as NativeTone),
-            stats: [{ label: "tokens", text: `−${formatTokens(drop.tokens)}` }],
+            cells: [
+              textCell(new Date(drop.at).toLocaleTimeString("en-GB")),
+              textCell(`${drop.providerID ?? ""}/${drop.modelID ?? ""}`, warning ? "warning" : undefined),
+              textCell(`−${formatTokens(drop.tokens)}`),
+              textCell(formatGap(drop.gapMs)),
+              {
+                text: "",
+                badge: lossBadge(drop.reason),
+                badgeTone: warning ? ("warning" as NativeTone) : ("muted" as NativeTone),
+              },
+            ],
           }
         }),
     })
@@ -892,28 +1010,41 @@ export function periodsView(
   const blocks: NativeBlock[] = []
   const ordered = [...rows].sort((left, right) => left.at - right.at)
   if (ordered.length > 1) {
-    const columns: NativeChartColumn[] = ordered.map((row) => {
-      const buckets = usageBuckets(row.usage)
-      const fresh = Math.max(0, buckets.input - buckets.cacheWrite)
-      return {
-        label: row.label,
-        segments: [
-          { value: buckets.cached, tone: "success" },
-          { value: fresh, tone: "accent" },
-          { value: buckets.cacheWrite, tone: "muted" },
-        ],
+    const bucket = chartBucketSize(ordered.length)
+    const columns: NativeChartColumn[] = []
+    for (let start = 0; start < ordered.length; start += bucket) {
+      const group = ordered.slice(start, start + bucket)
+      let cached = 0
+      let fresh = 0
+      let write = 0
+      for (const row of group) {
+        const buckets = usageBuckets(row.usage)
+        cached += buckets.cached
+        fresh += Math.max(0, buckets.input - buckets.cacheWrite)
+        write += buckets.cacheWrite
       }
-    })
+      const first = group[0]!.label
+      const last = group[group.length - 1]!.label
+      columns.push({
+        label: group.length > 1 ? `${first} – ${last}` : first,
+        segments: [
+          { value: cached, tone: "success" },
+          { value: fresh, tone: "accent" },
+          { value: write, tone: "muted" },
+        ],
+      })
+    }
     const middle = Math.floor(ordered.length / 2)
+    const middleColumn = Math.floor(columns.length / 2)
     blocks.push({
       kind: "chart",
       title: "Tokens per period",
-      caption: "cached / fresh / write",
+      caption: `cached / fresh / write${bucket > 1 ? ` · ${bucket} periods/column` : ""}`,
       columns,
       axis: [
         { index: 0, text: ordered[0]!.label },
-        ...(ordered.length > 2 ? [{ index: middle, text: ordered[middle]!.label }] : []),
-        { index: ordered.length - 1, text: ordered[ordered.length - 1]!.label },
+        ...(ordered.length > 2 ? [{ index: middleColumn, text: ordered[middle]!.label }] : []),
+        { index: columns.length - 1, text: ordered[ordered.length - 1]!.label },
       ],
       legend: [
         { label: "cached", tone: "success" },
@@ -923,23 +1054,44 @@ export function periodsView(
     })
   }
   const share = (prompt: number): number | undefined => (overall.prompt > 0 ? prompt / overall.prompt : undefined)
-  const rowFor = (key: string, label: string, steps: number, sessions: number, buckets: UsageBuckets, cost: string, drill?: PanelRow): NativeRow => ({
+  const periodFields: readonly NativeTableColumn[] = [
+    { key: "period", label: "period", grow: 1.4 },
+    { key: "steps", label: "steps", align: "right", grow: 0.75 },
+    { key: "sessions", label: "sess", align: "right", grow: 0.7, hideBelow: 480 },
+    { key: "prompt", label: "prompt", align: "right", grow: 0.95, hideBelow: 320 },
+    { key: "cached", label: "cached", align: "right", grow: 0.95, hideBelow: 380 },
+    { key: "hit", label: "hit", align: "right", grow: 1.3 },
+    { key: "out", label: "out", align: "right", grow: 0.85, hideBelow: 460 },
+    { key: "cost", label: "cost", align: "right", grow: 0.95 },
+    { key: "share", label: "share", align: "right", grow: 1.25, hideBelow: 420 },
+  ]
+  const rowFor = (
+    key: string,
+    label: string,
+    steps: number,
+    sessions: number,
+    buckets: UsageBuckets,
+    cost: string,
+    drill?: PanelRow,
+    emphasis = false,
+  ): NativeTableRow => ({
     key,
-    title: label,
-    stats: [
-      { label: "steps", text: formatCount(steps) },
-      { label: "sess", text: formatCount(sessions) },
-      { label: "prompt", text: formatTokens(buckets.prompt) },
-      { label: "cached", text: formatTokens(buckets.cached) },
-      hitStat(buckets.hit),
-      { label: "out", text: formatTokens(buckets.output) },
-      { label: "cost", text: cost },
-      shareStat(share(buckets.prompt)),
+    cells: [
+      textCell(label),
+      textCell(formatCount(steps)),
+      textCell(formatCount(sessions)),
+      textCell(formatTokens(buckets.prompt)),
+      textCell(formatTokens(buckets.cached)),
+      hitTableCell(buckets.hit),
+      textCell(formatTokens(buckets.output)),
+      textCell(cost),
+      shareTableCell(share(buckets.prompt)),
     ],
     ...(drill !== undefined ? { row: drill } : {}),
+    ...(emphasis ? { emphasis: true } : {}),
   })
   const newest = [...rows].sort((left, right) => right.at - left.at).slice(0, limit)
-  const items: NativeRow[] = newest.map((row) =>
+  const tableRows: NativeTableRow[] = newest.map((row) =>
     rowFor(
       row.key,
       row.label,
@@ -951,7 +1103,7 @@ export function periodsView(
     ),
   )
   if (rows.length > 0) {
-    items.push(
+    tableRows.push(
       rowFor(
         "total",
         "Total",
@@ -959,15 +1111,17 @@ export function periodsView(
         totalSessions ?? totals.sessions,
         overall,
         formatSpend(overall.cost, estimates ? overall.listCost : 0),
+        undefined,
+        true,
       ),
     )
   }
-  if (items.length > 0) items[items.length - 1]!.tone = "accent"
   blocks.push({
-    kind: "rows",
+    kind: "table",
     title: "Periods",
     caption: `${granularityLabel(granularity)} · ${count(rows.length, "period")} · ${count(totals.steps, "step")} · hit ${formatPercent(overall.hit)}`,
-    items,
+    fields: periodFields,
+    rows: tableRows,
     ...(rows.length === 0 ? { empty: "no usage recorded for this range" } : {}),
     ...(rows.length > limit ? { more: `… ${count(rows.length - limit, "more period")}` } : {}),
   })
@@ -987,6 +1141,14 @@ export function latencyView(
 ): NativeView {
   const timeMax = Math.max(report.wall.p99 ?? 0, report.stream.p99 ?? 0, report.ttft.p99 ?? 0, 0)
   const rateMax = Math.max(report.tps.p99 ?? 0, report.requestTps.p99 ?? 0, 0)
+  const metricFields: readonly NativeTableColumn[] = [
+    { key: "metric", label: "metric", grow: 1.1 },
+    { key: "range", label: "p50 → p90 → p99", grow: 1.5 },
+    { key: "p50", label: "p50", align: "right", grow: 0.9 },
+    { key: "p90", label: "p90", align: "right", grow: 0.9 },
+    { key: "p99", label: "p99", align: "right", grow: 0.9 },
+    { key: "n", label: "n", align: "right", grow: 0.7, hideBelow: 300 },
+  ]
   const metricRow = (
     key: string,
     label: string,
@@ -994,33 +1156,31 @@ export function latencyView(
     format: (value: number | undefined) => string,
     max: number,
     tone: NativeTone,
-    showCount: boolean,
-  ): NativeRow => {
-    if (stats.p50 === undefined) {
-      return {
-        key,
-        title: label,
-        stats: [
-          { label: "p50", text: "–" },
-          ...(showCount ? [{ label: "n", text: formatCount(stats.count) }] : []),
-        ],
-      }
-    }
-    return { key, title: label, stats: bandStat(stats, max, format, tone, showCount ? "n" : undefined) }
-  }
-  const metricRows: NativeRow[] = [
-    metricRow("wall", "wall", report.wall, formatMs, timeMax, "accent", true),
-    metricRow("stream", "stream", report.stream, formatMs, timeMax, "accent", false),
-    metricRow("ttft", "ttft", report.ttft, formatMs, timeMax, "accent", false),
-    metricRow("tps", "tps", report.tps, formatTps, rateMax, "success", false),
-    metricRow("rtps", "rtps", report.requestTps, formatTps, rateMax, "success", false),
+  ): NativeTableRow => ({
+    key,
+    cells: [
+      textCell(label),
+      { text: "", band: { p50: stats.p50, p90: stats.p90, p99: stats.p99, max, tone } },
+      textCell(format(stats.p50)),
+      textCell(format(stats.p90)),
+      textCell(format(stats.p99)),
+      textCell(formatCount(stats.count)),
+    ],
+  })
+  const metricRows: NativeTableRow[] = [
+    metricRow("wall", "wall", report.wall, formatMs, timeMax, "accent"),
+    metricRow("stream", "stream", report.stream, formatMs, timeMax, "accent"),
+    metricRow("ttft", "ttft", report.ttft, formatMs, timeMax, "accent"),
+    metricRow("tps", "tps", report.tps, formatTps, rateMax, "success"),
+    metricRow("rtps", "rtps", report.requestTps, formatTps, rateMax, "success"),
   ]
   const blocks: NativeBlock[] = [
     {
-      kind: "rows",
+      kind: "table",
       title: "Latency",
       caption: "p50 / p90 / p99",
-      items: metricRows,
+      fields: metricFields,
+      rows: metricRows,
     },
     { kind: "text", text: "wall = request to completed · stream = request to last chunk" },
     { kind: "text", text: "ttft = request to first token · tps = first token to last chunk · rtps = request to last chunk" },
@@ -1030,32 +1190,44 @@ export function latencyView(
 
   if (groups !== undefined && groups.length > 0) {
     const maxWall = Math.max(0, ...groups.map((row) => row.wall.p99 ?? 0))
-    const payload: NativeRow[] = groups.slice(0, limit).map((row) => ({
+    const groupFields: readonly NativeTableColumn[] = [
+      { key: "group", label: "group", grow: 1.6 },
+      { key: "n", label: "n", align: "right", grow: 0.65 },
+      { key: "band", label: "wall band", grow: 1.3 },
+      { key: "wallP50", label: "wall p50", align: "right", grow: 0.85, hideBelow: 500 },
+      { key: "wallP90", label: "wall p90", align: "right", grow: 0.85, hideBelow: 540 },
+      { key: "stream", label: "stream", align: "right", grow: 0.8, hideBelow: 460 },
+      { key: "tpsP50", label: "tps p50", align: "right", grow: 0.85, hideBelow: 500 },
+      { key: "tpsP90", label: "tps p90", align: "right", grow: 0.85, hideBelow: 580 },
+      { key: "ttftP50", label: "ttft p50", align: "right", grow: 0.85, hideBelow: 460 },
+      { key: "cost", label: "cost", align: "right", grow: 0.9 },
+    ]
+    const payload: NativeTableRow[] = groups.slice(0, limit).map((row) => ({
       key: row.key,
-      title: row.label,
-      ...(row.count < 5 ? { tone: "muted" as NativeTone } : {}),
-      stats: [
-        { label: "n", text: formatCount(row.count) },
+      cells: [
+        textCell(row.label),
+        textCell(formatCount(row.count)),
         {
-          label: "wall band",
           text: "",
           band: { p50: row.wall.p50, p90: row.wall.p90, p99: row.wall.p99, max: maxWall, tone: "accent" },
         },
-        { label: "wall p50", text: formatMs(row.wall.p50) },
-        { label: "wall p90", text: formatMs(row.wall.p90) },
-        { label: "stream", text: formatMs(row.stream.p50) },
-        { label: "tps p50", text: formatTps(row.tps.p50) },
-        { label: "tps p90", text: formatTps(row.tps.p90) },
-        { label: "ttft p50", text: formatMs(row.ttft.p50) },
-        { label: "cost", text: formatSpend(row.usage.cost, estimates ? row.usage.listCost : 0) },
+        textCell(formatMs(row.wall.p50)),
+        textCell(formatMs(row.wall.p90)),
+        textCell(formatMs(row.stream.p50)),
+        textCell(formatTps(row.tps.p50)),
+        textCell(formatTps(row.tps.p90)),
+        textCell(formatMs(row.ttft.p50)),
+        textCell(formatSpend(row.usage.cost, estimates ? row.usage.listCost : 0)),
       ],
+      ...(row.count < 5 ? { tone: "muted" as NativeTone } : {}),
       row: { kind: "model", value: row.key },
     }))
     blocks.push({
-      kind: "rows",
+      kind: "table",
       title: groupTitle,
       caption: "n < 5 is dimmed: too few samples to compare",
-      items: payload,
+      fields: groupFields,
+      rows: payload,
       ...(groups.length > limit ? { more: `… ${count(groups.length - limit, "more group")}` } : {}),
     })
   }
@@ -1066,26 +1238,34 @@ export function latencyView(
 // Sessions
 // ---------------------------------------------------------------------------
 
+const CONVERSATION_FIELDS: readonly NativeTableColumn[] = [
+  { key: "title", label: "title", grow: 1.8 },
+  { key: "sess", label: "sess", align: "right", grow: 0.8, hideBelow: 380 },
+  { key: "tokens", label: "tokens", align: "right", grow: 0.95 },
+  { key: "share", label: "share", align: "right", grow: 1.2, hideBelow: 360 },
+  { key: "cost", label: "cost", align: "right", grow: 0.95 },
+]
+
 export function conversationRows(
   rows: readonly ConversationUsage[],
   options: { limit?: number | undefined; estimates?: boolean | undefined; totalTokens: number },
-): NativeRow[] {
+): NativeTableRow[] {
   const limit = options.limit ?? 5
   const estimates = options.estimates !== false
   return rows.slice(0, limit).map((row) => {
     const tokens = billedTokens(row.usage)
     const share = options.totalTokens > 0 ? tokens / options.totalTokens : undefined
-    const subtitle = [basename(row.directory), row.agents.join(", ")].filter((value) => value !== "").join(" · ")
+    const note = [basename(row.directory), row.agents.join(", ")].filter((value) => value !== "").join(" · ")
     return {
       key: row.rootID,
-      title: titleOf(row.title),
-      ...(subtitle !== "" ? { subtitle } : {}),
-      stats: [
-        { label: "sess", text: row.subagents > 0 ? `${row.sessions} (${row.subagents} sub)` : formatCount(row.sessions) },
-        { label: "tokens", text: formatTokens(tokens) },
-        shareStat(share),
-        { label: "cost", text: spendText(row.usage, estimates) },
+      cells: [
+        textCell(titleOf(row.title)),
+        textCell(row.subagents > 0 ? `${row.sessions} (${row.subagents} sub)` : formatCount(row.sessions)),
+        textCell(formatTokens(tokens)),
+        shareTableCell(share),
+        textCell(spendText(row.usage, estimates)),
       ],
+      ...(note !== "" ? { note } : {}),
       row: { kind: "conversation", value: row.rootID },
     }
   })
@@ -1108,7 +1288,17 @@ export function sessionsView(
   const ordered = rows.filter((row) => row.parentID === undefined || !byID.has(row.parentID))
   const children = rows.filter((row) => row.parentID !== undefined && byID.has(row.parentID))
   const orderedAll = [...ordered, ...children]
-  const items: NativeRow[] = orderedAll.slice(0, limit).map((row) => {
+  const sessionFields: readonly NativeTableColumn[] = [
+    { key: "title", label: "title", grow: 1.8 },
+    { key: "steps", label: "steps", align: "right", grow: 0.75 },
+    { key: "prompt", label: "prompt", align: "right", grow: 0.95, hideBelow: 330 },
+    { key: "cached", label: "cached", align: "right", grow: 0.95, hideBelow: 400 },
+    { key: "hit", label: "hit", align: "right", grow: 1.25 },
+    { key: "out", label: "out", align: "right", grow: 0.85, hideBelow: 480 },
+    { key: "cost", label: "cost", align: "right", grow: 0.95 },
+    { key: "share", label: "share", align: "right", grow: 1.2, hideBelow: 420 },
+  ]
+  const tableRows: NativeTableRow[] = orderedAll.slice(0, limit).map((row) => {
     const child = row.parentID !== undefined && byID.has(row.parentID)
     const buckets = usageBuckets(row)
     const tokens = billedTokens(row)
@@ -1122,27 +1312,28 @@ export function sessionsView(
       .join(" · ")
     return {
       key: row.sessionID,
-      title: `${child ? "↳ " : ""}${row.title ?? row.sessionID}`,
-      ...(details !== "" ? { subtitle: details } : {}),
-      ...(child ? { tone: "muted" as NativeTone } : {}),
-      stats: [
-        { label: "steps", text: formatCount(buckets.steps) },
-        { label: "prompt", text: formatTokens(buckets.prompt) },
-        { label: "cached", text: formatTokens(buckets.cached) },
-        hitStat(buckets.hit),
-        { label: "out", text: formatTokens(buckets.output) },
-        { label: "cost", text: formatSpend(buckets.cost, estimates ? buckets.listCost : 0) },
-        shareStat(share),
+      cells: [
+        textCell(`${child ? "↳ " : ""}${row.title ?? row.sessionID}`),
+        textCell(formatCount(buckets.steps)),
+        textCell(formatTokens(buckets.prompt)),
+        textCell(formatTokens(buckets.cached)),
+        hitTableCell(buckets.hit),
+        textCell(formatTokens(buckets.output)),
+        textCell(formatSpend(buckets.cost, estimates ? buckets.listCost : 0)),
+        shareTableCell(share),
       ],
+      ...(details !== "" ? { note: details } : {}),
+      ...(child ? { tone: "muted" as NativeTone } : {}),
       row: { kind: "session", value: row.sessionID },
     }
   })
   const blocks: NativeBlock[] = [
     {
-      kind: "rows",
+      kind: "table",
       title: "Sessions",
       caption: `${count(rows.length, "session")} · prompt tokens, cache reuse and spend`,
-      items,
+      fields: sessionFields,
+      rows: tableRows,
       ...(rows.length === 0 ? { empty: "no sessions recorded for this range" } : {}),
       ...(rows.length > limit ? { more: `… ${count(rows.length - limit, "more session")} · narrow the range` } : {}),
     },
@@ -1157,10 +1348,11 @@ export function sessionsView(
     })
   }
   blocks.push({
-    kind: "rows",
+    kind: "table",
     title: "Largest conversations",
     caption: "grouped by root prompt · share of billed tokens",
-    items: conversationRows(convs, { limit: 5, estimates, totalTokens: options.totalTokens }),
+    fields: CONVERSATION_FIELDS,
+    rows: conversationRows(convs, { limit: 5, estimates, totalTokens: options.totalTokens }),
     ...(convs.length === 0 ? { empty: "no conversations in this range" } : {}),
     ...(convs.length > 5 ? { more: `… ${count(convs.length - 5, "more conversation")}` } : {}),
   })
@@ -1202,27 +1394,35 @@ export function dbView(data: {
       ],
     },
     {
-      kind: "rows",
+      kind: "table",
       title: "What it holds",
-      items: info.tables.map((table) => ({
+      fields: [
+        { key: "table", label: "table", grow: 2 },
+        { key: "rows", label: "rows", align: "right", grow: 1 },
+      ],
+      rows: info.tables.map((table) => ({
         key: table.name,
-        title: table.name,
+        cells: [textCell(table.name), textCell(formatCount(table.rows))],
         ...(table.rows === 0 ? { tone: "muted" as NativeTone } : {}),
-        stats: [{ label: "rows", text: formatCount(table.rows) }],
       })),
     },
     {
-      kind: "rows",
+      kind: "table",
       title: "Retention",
       caption: "removable history by cutoff",
-      items: info.removable.map((option) => ({
+      fields: [
+        { key: "cutoff", label: "cutoff", grow: 1.3 },
+        { key: "steps", label: "removes", align: "right", grow: 1.2 },
+        { key: "older", label: "older than", align: "right", grow: 1.3, hideBelow: 360 },
+      ],
+      rows: info.removable.map((option) => ({
         key: String(option.days),
-        title: `${option.days} days`,
-        ...(option.steps === 0 ? { tone: "muted" as NativeTone } : {}),
-        stats: [
-          { label: "steps", text: formatCount(option.steps) },
-          { label: "older than", text: new Date(data.now - option.days * 24 * 60 * 60 * 1000).toLocaleDateString("en-GB") },
+        cells: [
+          textCell(`${option.days} days`),
+          textCell(formatCount(option.steps)),
+          textCell(new Date(data.now - option.days * 24 * 60 * 60 * 1000).toLocaleDateString("en-GB")),
         ],
+        ...(option.steps === 0 ? { tone: "muted" as NativeTone } : {}),
         ...(data.maintenance ? { row: { kind: "prune" as const, value: String(option.days) } } : {}),
       })),
       ...(info.removable.length === 0 ? { empty: "no retention cutoffs available" } : {}),
@@ -1319,21 +1519,27 @@ function turnRow(turn: TurnUsage, options: TurnViewOptions): NativeRow {
   }
   subtitleParts.push(...changed)
   const hit = display.prompt > 0 ? display.cached / display.prompt : undefined
-  const stats: NativeStat[] = [
-    hitStat(hit),
+  const hitValue = hitStat(hit)
+  const tokenStats: NativeStat[] = [
+    hit !== undefined ? { ...hitValue, meterWidth: 76 } : hitValue,
     {
       label: labels.input,
       text: `${formatTokens(display.input)}${display.prompt !== display.input ? ` (${formatTokens(display.prompt)})` : ""}`,
     },
     { label: labels.cached, text: formatTokens(display.cached) },
   ]
-  if (display.cacheWrite > 0) stats.push({ label: "write", text: formatTokens(display.cacheWrite) })
-  stats.push({ label: labels.output, text: formatTokens(display.output) })
-  if (fields.reasoning && display.reasoning > 0) stats.push({ label: labels.reasoning, text: formatTokens(display.reasoning) })
-  if (turn.tps !== undefined) stats.push({ label: "tps", text: formatRateValue(turn.tps) })
-  if (turn.requestTps !== undefined) stats.push({ label: "rtps", text: formatRateValue(turn.requestTps) })
-  if (turn.ttft !== undefined) stats.push({ label: "ttft", text: formatMs(turn.ttft) })
-  if (fields.delta && turn.promptGapMs !== undefined) stats.push({ label: labels.delta, text: formatGap(turn.promptGapMs) })
+  if (display.cacheWrite > 0) tokenStats.push({ label: "write", text: formatTokens(display.cacheWrite) })
+  tokenStats.push({ label: labels.output, text: formatTokens(display.output) })
+  if (fields.reasoning && display.reasoning > 0) {
+    tokenStats.push({ label: labels.reasoning, text: formatTokens(display.reasoning) })
+  }
+  const rateStats: NativeStat[] = []
+  if (turn.tps !== undefined) rateStats.push({ label: "tps", text: formatRateValue(turn.tps) })
+  if (turn.requestTps !== undefined) rateStats.push({ label: "rtps", text: formatRateValue(turn.requestTps) })
+  if (turn.ttft !== undefined) rateStats.push({ label: "ttft", text: formatMs(turn.ttft) })
+  if (fields.delta && turn.promptGapMs !== undefined) rateStats.push({ label: labels.delta, text: formatGap(turn.promptGapMs) })
+  const statRows: NativeStat[][] = [tokenStats]
+  if (rateStats.length > 0) statRows.push(rateStats)
 
   const drops = fields.cacheExpiry ? turn.drops : []
   const dropped = drops.reduce((sum, drop) => sum + drop.tokens, 0)
@@ -1343,7 +1549,7 @@ function turnRow(turn: TurnUsage, options: TurnViewOptions): NativeRow {
     title,
     ...(subtitleParts.length > 0 ? { subtitle: subtitleParts.join(" · ") } : {}),
     ...(turn.drops.length > 0 || turn.providerChanged ? { tone: "warning" as NativeTone } : {}),
-    stats,
+    statRows,
     ...(drops.length > 0
       ? {
           loss: true,
@@ -1370,28 +1576,41 @@ function turnsChartBlock(rows: readonly TurnUsage[]): NativeBlock | undefined {
   if (rows.length < 2) return undefined
   const ordered = [...rows].sort((left, right) => (left.endAt ?? left.promptAt ?? 0) - (right.endAt ?? right.promptAt ?? 0))
   const losses = ordered.reduce((sum, turn) => sum + (turn.drops.length > 0 ? 1 : 0), 0)
-  const columns: NativeChartColumn[] = ordered.map((turn) => {
-    const display = displayTotals(turn.totals)
-    const fresh = Math.max(0, display.prompt - display.cached - display.cacheWrite)
-    return {
-      segments: [
-        { value: display.cached, tone: "success" },
-        { value: fresh, tone: "accent" },
-        { value: display.cacheWrite, tone: "muted" },
-      ],
-      ...(turn.drops.length > 0 ? { loss: true } : {}),
+  const bucket = chartBucketSize(ordered.length)
+  const columns: NativeChartColumn[] = []
+  for (let start = 0; start < ordered.length; start += bucket) {
+    const group = ordered.slice(start, start + bucket)
+    let cached = 0
+    let fresh = 0
+    let write = 0
+    let loss = false
+    for (const turn of group) {
+      const display = displayTotals(turn.totals)
+      cached += display.cached
+      fresh += Math.max(0, display.prompt - display.cached - display.cacheWrite)
+      write += display.cacheWrite
+      if (turn.drops.length > 0) loss = true
     }
-  })
+    columns.push({
+      segments: [
+        { value: cached, tone: "success" },
+        { value: fresh, tone: "accent" },
+        { value: write, tone: "muted" },
+      ],
+      ...(loss ? { loss: true } : {}),
+    })
+  }
   const middle = Math.floor(ordered.length / 2)
+  const middleColumn = Math.floor(columns.length / 2)
   return {
     kind: "chart",
     title: "Tokens per turn",
-    caption: count(rows.length, "turn"),
+    caption: `${count(rows.length, "turn")}${bucket > 1 ? ` · ${bucket} turns/column` : ""}`,
     columns,
     axis: [
       { index: 0, text: "#1" },
-      ...(ordered.length > 2 ? [{ index: middle, text: `#${middle + 1}` }] : []),
-      { index: ordered.length - 1, text: `#${ordered.length}` },
+      ...(ordered.length > 2 ? [{ index: middleColumn, text: `#${middle + 1}` }] : []),
+      { index: columns.length - 1, text: `#${ordered.length}` },
     ],
     legend: [
       { label: "cached", tone: "success" },
@@ -1413,6 +1632,7 @@ export function turnsView(rows: readonly TurnUsage[], options: TurnViewOptions =
           title: "Turns",
           caption: "0 turns · newest first",
           items: [],
+          cards: true,
           empty: "no finished turns for this range",
         },
       ],
@@ -1448,6 +1668,7 @@ export function turnsView(rows: readonly TurnUsage[], options: TurnViewOptions =
   blocks.push({
     kind: "rows",
     items: turnRows(rows.slice(0, 60), options),
+    cards: true,
     ...(rows.length > 60 ? { more: `… ${count(rows.length - 60, "more turn")}` } : {}),
   })
   return { title: "turns", blocks }
@@ -1485,9 +1706,9 @@ export function turnsInsightsView(
   const chart = turnsChartBlock(rows)
   if (chart !== undefined) blocks.push(chart)
   if (rows.length === 0) {
-    blocks.push({ kind: "rows", items: [], empty: "no finished turns yet" })
+    blocks.push({ kind: "rows", items: [], cards: true, empty: "no finished turns yet" })
   } else {
-    blocks.push({ kind: "rows", items: turnRows(rows, options) })
+    blocks.push({ kind: "rows", items: turnRows(rows, options), cards: true })
   }
   return { title: "turns", blocks }
 }
@@ -1496,28 +1717,42 @@ export function turnsInsightsView(
 // Drill-down details
 // ---------------------------------------------------------------------------
 
+const PROVIDER_ROW_FIELDS: readonly NativeTableColumn[] = [
+  { key: "model", label: "model", grow: 1.55 },
+  { key: "provider", label: "provider", grow: 1.05 },
+  { key: "steps", label: "steps", align: "right", grow: 0.7 },
+  { key: "share", label: "share", align: "right", grow: 1.2, hideBelow: 340 },
+  { key: "prompt", label: "prompt", align: "right", grow: 0.95, hideBelow: 360 },
+  { key: "cached", label: "cached", align: "right", grow: 0.95, hideBelow: 420 },
+  { key: "hit", label: "hit", align: "right", grow: 1.25 },
+  { key: "tps", label: "tps p50", align: "right", grow: 0.85, hideBelow: 480 },
+  { key: "ttft", label: "ttft p50", align: "right", grow: 0.85, hideBelow: 520 },
+  { key: "wall", label: "wall", align: "right", grow: 0.8, hideBelow: 560 },
+  { key: "cost", label: "cost", align: "right", grow: 0.95 },
+]
+
 function providerRowItems(
   rows: readonly ProviderRow[],
   limit: number,
   estimates: boolean,
-): { items: NativeRow[]; more?: string } {
+): { rows: NativeTableRow[]; more?: string } {
   return {
-    items: rows.slice(0, limit).map((row, index) => ({
+    rows: rows.slice(0, limit).map((row, index) => ({
       key: `${modelKey(row.modelID, row.variant)}#${row.provider ?? "unknown"}#${index}`,
-      title: modelLabel(row.modelID, row.variant),
-      subtitle: `provider ${row.provider ?? "– (unknown)"}`,
-      ...(row.provider === undefined ? { tone: "muted" as NativeTone } : {}),
-      stats: [
-        { label: "steps", text: formatCount(row.usage.steps) },
-        shareStat(row.share),
-        { label: "prompt", text: formatTokens(row.cache.prompt) },
-        { label: "cached", text: formatTokens(row.cache.cached) },
-        hitStat(row.cache.hit),
-        { label: "tps p50", text: formatTps(row.tps) },
-        { label: "ttft p50", text: formatMs(row.ttft) },
-        { label: "wall", text: formatMs(row.wall) },
-        { label: "cost", text: formatSpend(row.usage.cost, estimates ? row.usage.listCost : 0) },
+      cells: [
+        textCell(modelLabel(row.modelID, row.variant)),
+        textCell(row.provider ?? "– (unknown)"),
+        textCell(formatCount(row.usage.steps)),
+        shareTableCell(row.share),
+        textCell(formatTokens(row.cache.prompt)),
+        textCell(formatTokens(row.cache.cached)),
+        hitTableCell(row.cache.hit),
+        textCell(formatTps(row.tps)),
+        textCell(formatMs(row.ttft)),
+        textCell(formatMs(row.wall)),
+        textCell(formatSpend(row.usage.cost, estimates ? row.usage.listCost : 0)),
       ],
+      ...(row.provider === undefined ? { tone: "muted" as NativeTone } : {}),
       row: {
         kind: "model",
         value: row.modelID,
@@ -1534,11 +1769,12 @@ export function providerRowsBlock(
   limit = 40,
   estimates = true,
 ): NativeBlock {
-  const { items, more } = providerRowItems(rows, limit, estimates)
+  const { rows: tableRows, more } = providerRowItems(rows, limit, estimates)
   return {
-    kind: "rows",
+    kind: "table",
     title,
-    items,
+    fields: PROVIDER_ROW_FIELDS,
+    rows: tableRows,
     ...(rows.length === 0 ? { empty: "no usage recorded for this range" } : {}),
     ...(more !== undefined ? { more } : {}),
   }
@@ -1578,6 +1814,7 @@ export function sessionTurnsDetailView(
         title: "Turns",
         caption: `${count(rows.length, "turn")} · newest first${losses > 0 ? ` · ${count(losses, "turn")} with a cache loss` : ""}`,
         items: turnRows(rows, options),
+        cards: true,
         ...(rows.length === 0 ? { empty: "no finished turns for this range" } : {}),
       },
     ],
@@ -1599,9 +1836,10 @@ export function periodDetailView(
     { kind: "metrics", metrics: [{ label: "steps", text: formatCount(data.steps), value: data.steps }] },
     ...cacheChartBlocks(data.series),
     {
-      kind: "rows",
+      kind: "table",
       title: "Providers",
-      items: providerRows.items,
+      fields: PROVIDER_FIELDS,
+      rows: providerRows.rows,
       ...(providerRows.more !== undefined ? { more: providerRows.more } : {}),
       ...(data.providers.length === 0 ? { empty: "no usage recorded for this range" } : {}),
     },

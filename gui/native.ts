@@ -15,6 +15,9 @@ import type {
   NativeLegend,
   NativeRow,
   NativeStat,
+  NativeTableCell,
+  NativeTableColumn,
+  NativeTableRow,
   NativeTone,
   NativeView,
 } from "./lib/view-model"
@@ -111,7 +114,7 @@ function meter(ratio: number, tone: NativeTone | undefined, width: number, key: 
   )
 }
 
-function bandBar(band: NativeBand, key: string): UiNode {
+function bandBar(band: NativeBand, key: string, width = 54): UiNode {
   const max = band.max > 0 && Number.isFinite(band.max) ? band.max : 1
   const p50 = clamp01((band.p50 ?? 0) / max)
   const p90 = Math.max(p50, clamp01((band.p90 ?? band.p50 ?? 0) / max))
@@ -127,7 +130,7 @@ function bandBar(band: NativeBand, key: string): UiNode {
   return ui.box(
     {
       key,
-      w: 54,
+      w: width,
       h: 6,
       radius: 999,
       fill: "surface-3",
@@ -144,7 +147,7 @@ function statNode(stat: NativeStat, key: string): UiNode {
     ui.text(stat.label, { size: 10, lineHeight: 14, color: "text-muted", noWrap: true }),
   ]
   if (stat.meter !== undefined) {
-    children.push(meter(stat.meter, stat.meterTone ?? stat.tone ?? "accent", 34, `${key}-m`))
+    children.push(meter(stat.meter, stat.meterTone ?? stat.tone ?? "accent", stat.meterWidth ?? 34, `${key}-m`))
   }
   if (stat.band !== undefined) children.push(bandBar(stat.band, `${key}-b`))
   if (stat.text !== "") {
@@ -177,6 +180,7 @@ function badgeNode(text: string, tone: NativeTone, key: string): UiNode {
       px: 2,
       py: 1,
       radius: 999,
+      shrink: false,
       fill: tone === "warning" ? "status-warning-bg" : tone === "danger" ? "status-danger-bg" : tone === "success" ? "status-success-bg" : "surface-2",
       align: "center",
     },
@@ -206,7 +210,7 @@ function legendNode(
   )
 }
 
-function rowNode(row: NativeRow, index: number, context: RenderContext): UiNode {
+function rowNode(row: NativeRow, index: number, context: RenderContext, card = false): UiNode {
   const key = `${context.keyPrefix}-r${index}`
   const titleChildren: UiNode[] = []
   if (row.swatch !== undefined) {
@@ -216,7 +220,7 @@ function rowNode(row: NativeRow, index: number, context: RenderContext): UiNode 
     ui.text(row.title, {
       size: 12,
       lineHeight: 16,
-      weight: "medium",
+      weight: card ? "semibold" : "medium",
       color: textColor(row.tone ?? "base"),
       noWrap: true,
       truncate: true,
@@ -232,7 +236,17 @@ function rowNode(row: NativeRow, index: number, context: RenderContext): UiNode 
   if (row.subtitle !== undefined && row.subtitle !== "") {
     children.push(ui.text(row.subtitle, { size: 11, lineHeight: 15, color: "text-muted", wrap: true }))
   }
-  if (row.stats !== undefined && row.stats.length > 0) {
+  if (row.statRows !== undefined && row.statRows.length > 0) {
+    row.statRows.forEach((line, lineIndex) => {
+      if (line.length === 0) return
+      children.push(
+        ui.row(
+          { key: `${key}-l${lineIndex}`, w: "full", gap: 8, wrap: true, align: "center" },
+          line.map((stat, statIndex) => statNode(stat, `${key}-s${lineIndex}-${statIndex}`)),
+        ),
+      )
+    })
+  } else if (row.stats !== undefined && row.stats.length > 0) {
     children.push(
       ui.row(
         { w: "full", gap: 8, wrap: true, align: "center" },
@@ -256,10 +270,16 @@ function rowNode(row: NativeRow, index: number, context: RenderContext): UiNode 
     {
       key,
       w: "full",
-      gap: 3,
-      px: 2,
-      py: 2,
-      radius: 5,
+      ...(card
+        ? {
+            gap: 4,
+            pad: 3,
+            radius: 8,
+            fill: "surface-1",
+            border: "border-weak",
+            borderWidth: 1,
+          }
+        : { gap: 3, px: 2, py: 2, radius: 5 }),
       ...(clickable
         ? {
             hover: "surface-hover",
@@ -311,16 +331,17 @@ function chartNode(
     }
     children.push(ui.row({ w: "full", gap: 8, align: "center", minW: 0 }, header))
   }
+  // Many columns in a narrow native panel collapse to zero width. The view
+  // builders already bucket series, and the renderer keeps spacing readable
+  // for any remaining column count.
+  const gap = columns.length > 20 ? 1 : columns.length > 8 ? 2 : 3
+  const hasLoss = columns.some((column) => column.loss === true)
+  const barsHeight = hasLoss ? 40 : 54
   const bars = columns.map((column, index) => {
     const total = totals[index] ?? 0
     const fraction = clamp01(total / maxValue)
-    const barHeight = Math.max(2, Math.round(fraction * 44))
+    const barHeight = Math.max(2, Math.round(fraction * barsHeight))
     const columnChildren: UiNode[] = []
-    if (column.loss === true) {
-      columnChildren.push(
-        ui.text("⚠", { size: 9, lineHeight: 11, color: "status-warning", selectable: false }),
-      )
-    }
     if (column.segments !== undefined && column.segments.length > 0) {
       const visible = column.segments.filter((segment) => segment.value > 0)
       if (visible.length === 0 || total <= 0) {
@@ -342,12 +363,14 @@ function chartNode(
       }
     } else if (column.value !== undefined) {
       columnChildren.push(
-        ui.box({
-          w: "full",
-          h: barHeight,
-          radius: 2,
-          fill: fillColor(column.tone ?? "accent"),
-        }),
+        total <= 0
+          ? ui.box({ w: "full", h: 2, radius: 1, fill: "surface-3" })
+          : ui.box({
+              w: "full",
+              h: barHeight,
+              radius: 2,
+              fill: fillColor(column.tone ?? "accent"),
+            }),
       )
     }
     return ui.col(
@@ -355,16 +378,34 @@ function chartNode(
         key: `${key}-c${index}`,
         grow: 1,
         minW: 0,
-        h: 56,
+        h: barsHeight,
         justify: "end",
-        align: "center",
-        gap: 1,
         ...(column.label !== undefined ? { help: column.label } : {}),
       },
       columnChildren,
     )
   })
-  children.push(ui.row({ w: "full", h: 56, gap: 2, align: "end", minW: 0 }, bars))
+  const barsRow = ui.row({ w: "full", h: barsHeight, gap, align: "end", minW: 0 }, bars)
+  if (hasLoss) {
+    // Loss markers sit in their own row above the bars so they never float at
+    // different heights (or look detached when bars are absent).
+    const markers = columns.map((column, index) =>
+      ui.row(
+        { key: `${key}-m${index}`, grow: 1, minW: 0, h: 12, align: "center", justify: "center" },
+        column.loss === true
+          ? [ui.text("⚠", { size: 8, lineHeight: 12, color: "status-warning", selectable: false })]
+          : [],
+      ),
+    )
+    children.push(
+      ui.col({ w: "full", gap: 2 }, [
+        ui.row({ w: "full", h: 12, gap, align: "center", minW: 0 }, markers),
+        barsRow,
+      ]),
+    )
+  } else {
+    children.push(barsRow)
+  }
   if (block.axis !== undefined && block.axis.length > 0) {
     const ordered = [...block.axis].sort((left, right) => left.index - right.index)
     const start = ordered[0]?.text ?? ""
@@ -386,6 +427,203 @@ function chartNode(
       w: "full",
       gap: 6,
       pad: 3,
+      radius: 8,
+      fill: "surface-1",
+      border: "border-weak",
+      borderWidth: 1,
+    },
+    children,
+  )
+}
+
+function tableCellNode(
+  cell: NativeTableCell,
+  field: NativeTableColumn,
+  row: NativeTableRow,
+  key: string,
+  gap: number,
+): UiNode {
+  const align = field.align ?? "left"
+  const textAlign = align === "right" ? "end" : "start"
+  const tone = cell.tone ?? row.tone ?? "base"
+  const children: UiNode[] = []
+  if (cell.swatch !== undefined) {
+    children.push(
+      ui.box({ key: `${key}-sw`, w: 8, h: 8, radius: 999, shrink: false, fill: fillColor(cell.swatch) }),
+    )
+  }
+  if (cell.meter !== undefined) {
+    children.push(meter(cell.meter, cell.meterTone ?? cell.tone ?? "accent", 34, `${key}-m`))
+  }
+  if (cell.band !== undefined) children.push(bandBar(cell.band, `${key}-b`, 44))
+  if (cell.text !== "") {
+    children.push(
+      ui.text(cell.text, {
+        key: `${key}-t`,
+        size: 11,
+        lineHeight: 15,
+        color: textColor(tone),
+        tabular: true,
+        noWrap: true,
+        truncate: true,
+        textAlign,
+        minW: 0,
+        ...(align === "left" ? { grow: 1 } : { shrink: true }),
+        ...(row.emphasis === true ? { weight: "semibold" } : {}),
+      }),
+    )
+  }
+  if (cell.badge !== undefined) children.push(badgeNode(cell.badge, cell.badgeTone ?? "warning", `${key}-badge`))
+  if (children.length === 0) {
+    children.push(ui.text("", { key: `${key}-e`, size: 11, lineHeight: 15, minW: 0, grow: 1 }))
+  }
+  return ui.row(
+    {
+      key,
+      grow: field.grow ?? 1,
+      minW: 0,
+      gap,
+      align: "center",
+      justify: align === "right" ? "end" : "start",
+    },
+    children,
+  )
+}
+
+function tableNode(
+  block: Extract<NativeBlock, { kind: "table" }>,
+  context: RenderContext,
+  key: string,
+): UiNode {
+  const gap = context.widthPx < 360 ? 5 : 8
+  const visible = block.fields
+    .map((field, index) => ({ field, index }))
+    .filter(({ field }) => field.hideBelow === undefined || context.widthPx >= field.hideBelow)
+  const shown = visible.length > 0 ? visible : block.fields.map((field, index) => ({ field, index })).slice(0, 1)
+  const children: UiNode[] = []
+  if (block.title !== undefined || block.caption !== undefined || block.badge !== undefined) {
+    const header: UiNode[] = []
+    if (block.title !== undefined) {
+      header.push(
+        ui.text(block.title, {
+          size: 12,
+          lineHeight: 16,
+          weight: "semibold",
+          color: "text-strong",
+          grow: 1,
+          minW: 0,
+          wrap: true,
+        }),
+      )
+    }
+    if (block.badge !== undefined) {
+      header.push(badgeNode(block.badge, block.badgeTone ?? "warning", `${key}-badge`))
+    }
+    children.push(
+      ui.col({ w: "full", gap: 2, px: 1, pt: 1 }, [
+        ui.row({ w: "full", gap: 8, align: "center", minW: 0 }, header),
+        ...(block.caption !== undefined
+          ? [ui.text(block.caption, { size: 11, lineHeight: 15, color: "text-muted", wrap: true })]
+          : []),
+      ]),
+    )
+  }
+  if (block.rows.length === 0) {
+    if (block.empty !== undefined) {
+      children.push(ui.text(block.empty, { size: 11, lineHeight: 16, color: "text-muted", wrap: true, px: 1, py: 1 }))
+    }
+  } else {
+    children.push(
+      ui.row(
+        { w: "full", gap, align: "center", minW: 0, px: 1, pt: 1 },
+        shown.map(({ field, index }, headerIndex) => {
+          const align = field.align === "right" ? "end" : "start"
+          const label = (labelKey: string, grow: number): UiNode =>
+            ui.text(field.label, {
+              key: labelKey,
+              size: 10,
+              lineHeight: 14,
+              weight: "medium",
+              color: "text-muted",
+              grow,
+              minW: 0,
+              noWrap: true,
+              truncate: true,
+              textAlign: align,
+            })
+          const hasSwatch = block.rows.some((row) => row.cells[index]?.swatch !== undefined)
+          return ui.row(
+            { key: `${key}-h${headerIndex}`, grow: field.grow ?? 1, minW: 0, gap, align: "center" },
+            hasSwatch
+              ? [ui.box({ w: 8, shrink: false }), label(`${key}-ht${headerIndex}`, 1)]
+              : [label(`${key}-ht${headerIndex}`, 1)],
+          )
+        }),
+      ),
+    )
+    children.push(ui.divider({ w: "full", mx: 0, my: 1 }))
+    children.push(
+      ui.col(
+        { w: "full", gap: 0 },
+        block.rows.map((row, rowIndex) => {
+          const rowKey = `${key}-r${rowIndex}`
+          const rowChildren: UiNode[] = [
+            ui.row(
+              { w: "full", gap, align: "center", minW: 0 },
+              shown.map(({ field, index }) =>
+                tableCellNode(row.cells[index] ?? { text: "" }, field, row, `${rowKey}-c${index}`, gap),
+              ),
+            ),
+          ]
+          if (row.note !== undefined && row.note !== "") {
+            rowChildren.push(
+              ui.text(row.note, {
+                size: 10,
+                lineHeight: 14,
+                color: textColor(row.noteTone ?? "muted"),
+                wrap: true,
+              }),
+            )
+          }
+          const clickable = row.row !== undefined && context.onDrill !== undefined
+          return ui.col(
+            {
+              key: rowKey,
+              w: "full",
+              gap: 2,
+              px: 1,
+              py: 1,
+              radius: 4,
+              ...(row.emphasis === true ? { fill: "surface-2" } : {}),
+              ...(clickable
+                ? {
+                    hover: "surface-hover",
+                    press: "surface-press",
+                    cursor: "pointer",
+                    role: "button",
+                    label: row.cells[0]?.text ?? row.key,
+                    focusable: true,
+                    onPress: () => {
+                      if (row.row !== undefined) context.onDrill?.(row.row)
+                    },
+                  }
+                : {}),
+            },
+            rowChildren,
+          )
+        }),
+      ),
+    )
+  }
+  if (block.more !== undefined) {
+    children.push(ui.text(block.more, { size: 11, lineHeight: 15, color: "text-muted", wrap: true, px: 1 }))
+  }
+  return ui.col(
+    {
+      key,
+      w: "full",
+      gap: 2,
+      pad: 1,
       radius: 8,
       fill: "surface-1",
       border: "border-weak",
@@ -549,7 +787,8 @@ function renderBlock(
     case "chart":
       return chartNode(block, context, key)
     case "rows": {
-      const children: UiNode[] = []
+      const cards = block.cards === true
+      const headerNodes: UiNode[] = []
       if (block.title !== undefined || block.caption !== undefined || block.badge !== undefined) {
         const header: UiNode[] = []
         if (block.title !== undefined) {
@@ -568,16 +807,19 @@ function renderBlock(
         if (block.badge !== undefined) {
           header.push(badgeNode(block.badge, block.badgeTone ?? "warning", `${key}-badge`))
         }
-        children.push(ui.col({ w: "full", gap: 2, px: 1, pt: 1 }, [
-          ui.row({ w: "full", gap: 8, align: "center", minW: 0 }, header),
-          ...(block.caption !== undefined
-            ? [ui.text(block.caption, { size: 11, lineHeight: 15, color: "text-muted", wrap: true })]
-            : []),
-        ]))
+        headerNodes.push(
+          ui.col({ w: "full", gap: 2, px: 1, pt: 1 }, [
+            ui.row({ w: "full", gap: 8, align: "center", minW: 0 }, header),
+            ...(block.caption !== undefined
+              ? [ui.text(block.caption, { size: 11, lineHeight: 15, color: "text-muted", wrap: true })]
+              : []),
+          ]),
+        )
       }
+      const body: UiNode[] = []
       if (block.items.length === 0) {
         if (block.empty !== undefined) {
-          children.push(
+          body.push(
             ui.text(block.empty, {
               size: 11,
               lineHeight: 16,
@@ -588,8 +830,17 @@ function renderBlock(
             }),
           )
         }
+      } else if (cards) {
+        body.push(
+          ui.col(
+            { w: "full", gap: 8 },
+            block.items.map((row, index) =>
+              rowNode(row, index, { ...context, keyPrefix: `${key}-r${index}` }, true),
+            ),
+          ),
+        )
       } else {
-        children.push(
+        body.push(
           ui.col(
             { w: "full", gap: 1, px: 1, py: 1 },
             block.items.map((row, index) => rowNode(row, index, { ...context, keyPrefix: `${key}-r${index}` })),
@@ -597,7 +848,10 @@ function renderBlock(
         )
       }
       if (block.more !== undefined) {
-        children.push(ui.text(block.more, { size: 11, lineHeight: 15, color: "text-muted", wrap: true, px: 1 }))
+        body.push(ui.text(block.more, { size: 11, lineHeight: 15, color: "text-muted", wrap: true, px: 1 }))
+      }
+      if (cards) {
+        return ui.col({ key, w: "full", gap: 6 }, [...headerNodes, ...body])
       }
       return ui.col(
         {
@@ -610,9 +864,11 @@ function renderBlock(
           border: "border-weak",
           borderWidth: 1,
         },
-        children,
+        [...headerNodes, ...body],
       )
     }
+    case "table":
+      return tableNode(block, context, key)
     case "kv": {
       const children: UiNode[] = []
       if (block.title !== undefined) {
@@ -788,6 +1044,7 @@ export function renderGoCompactView(options: {
   const workspace = quota.workspace?.name ?? quota.workspace?.id ?? "workspace"
   return ui.col(
     {
+      key: "go-compact",
       w: "full",
       gap: 7,
       pad: 3,

@@ -1,19 +1,15 @@
 import { formatCost, formatMoney, formatTokens } from "./core"
-import {
-  count,
-  formatCount,
-  formatGap,
-  formatPercent,
-} from "./panel-data"
+import { count, formatCount, formatGap, formatPercent } from "./panel-data"
 import { RULE_DETAIL } from "./recommendations"
 import { billedTokens } from "./usage"
+import type { ContextStats, ConversationUsage, SourceAttribution, StartCostRow } from "./types"
 import type {
-  ContextStats,
-  ConversationUsage,
-  SourceAttribution,
-  StartCostRow,
-} from "./types"
-import type { NativeBlock, NativeRow, NativeStat, NativeView } from "./view-model"
+  NativeBlock,
+  NativeTableCell,
+  NativeTableColumn,
+  NativeTableRow,
+  NativeView,
+} from "./view-model"
 
 export type RecommendationDetailData =
   | { rule: "long-context"; stats: ContextStats }
@@ -28,6 +24,18 @@ function money(usage: { cost: number; listCost: number }, estimates: boolean): s
 function titleOf(title: string): string {
   return title.trim() || "Untitled"
 }
+
+function textCell(text: string, tone?: "base" | "muted" | "accent" | "success" | "warning" | "danger"): NativeTableCell {
+  return { text, ...(tone !== undefined ? { tone } : {}) }
+}
+
+const SOURCE_FIELDS: readonly NativeTableColumn[] = [
+  { key: "source", label: "source", grow: 1.8 },
+  { key: "items", label: "items", align: "right", grow: 0.75, hideBelow: 320 },
+  { key: "entered", label: "entered", align: "right", grow: 1.05 },
+  { key: "reread", label: "re-read", align: "right", grow: 1.05 },
+  { key: "share", label: "share", align: "right", grow: 1.2 },
+]
 
 export function recommendationDetailView(
   title: string,
@@ -73,31 +81,33 @@ export function recommendationDetailView(
     const totalDown = attribution.rows.reduce((sum, row) => sum + row.downstream, 0)
     const shareOf = (row: { downstream: number }): number | undefined =>
       totalDown > 0 ? row.downstream / totalDown : undefined
-    const share = (row: { downstream: number }): NativeStat => ({
-      label: "share",
-      text: formatPercent(shareOf(row), 0),
-      meter: shareOf(row) === undefined ? undefined : Math.max(0, Math.min(1, shareOf(row) ?? 0)),
-      meterTone: "accent",
-    })
+    const shareCell = (row: { downstream: number }): NativeTableCell => {
+      const ratio = shareOf(row)
+      return {
+        text: formatPercent(ratio, rule === "unused-skill" ? 1 : 0),
+        ...(ratio !== undefined ? { meter: Math.max(0, Math.min(1, ratio)), meterTone: "accent" as const } : {}),
+      }
+    }
     if (rule === "shell-output" || rule === "subagent-reports") {
       const key = rule === "shell-output" ? "shell" : "subagent result"
       const label = rule === "shell-output" ? "shell" : "sub-agent results"
       const row = attribution.rows.find((entry) => entry.key === key)
       blocks.push({
-        kind: "rows",
-        title: label,
-        items:
+        kind: "table",
+        title: "Affected source",
+        fields: SOURCE_FIELDS,
+        rows:
           row === undefined
             ? []
             : [
                 {
                   key: row.key,
-                  title: label,
-                  stats: [
-                    { label: "items", text: formatCount(row.count) },
-                    { label: "entered", text: `≈${formatTokens(row.growth)}` },
-                    { label: "re-read", text: `≈${formatTokens(row.downstream)}` },
-                    share(row),
+                  cells: [
+                    textCell(label),
+                    textCell(formatCount(row.count)),
+                    textCell(`≈${formatTokens(row.growth)}`),
+                    textCell(`≈${formatTokens(row.downstream)}`),
+                    shareCell(row),
                   ],
                 },
               ],
@@ -117,20 +127,21 @@ export function recommendationDetailView(
       const skills = attribution.rows
         .filter((entry) => entry.key === "skill" || entry.key.startsWith("skill:"))
         .sort((a, b) => b.count - a.count || a.downstream - b.downstream)
-      const items: NativeRow[] = skills.slice(0, 20).map((entry) => ({
+      const rows: NativeTableRow[] = skills.slice(0, 20).map((entry) => ({
         key: entry.key,
-        title: entry.key.startsWith("skill:") ? entry.key.slice(6) : "unnamed skill",
-        stats: [
-          { label: "loaded", text: formatCount(entry.count) },
-          { label: "entered", text: `≈${formatTokens(entry.growth)}` },
-          { label: "re-read", text: `≈${formatTokens(entry.downstream)}` },
-          share(entry),
+        cells: [
+          textCell(entry.key.startsWith("skill:") ? entry.key.slice(6) : "unnamed skill"),
+          textCell(formatCount(entry.count)),
+          textCell(`≈${formatTokens(entry.growth)}`),
+          textCell(`≈${formatTokens(entry.downstream)}`),
+          shareCell(entry),
         ],
       }))
       blocks.push({
-        kind: "rows",
+        kind: "table",
         title: "Skills",
-        items,
+        fields: SOURCE_FIELDS,
+        rows,
         ...(skills.length === 0 ? { empty: "no skill loads were attributed in this range" } : {}),
         ...(skills.length > 20 ? { more: `… ${count(skills.length - 20, "more skill")}` } : {}),
       })
@@ -144,20 +155,29 @@ export function recommendationDetailView(
     }
   } else if (rule === "heavy-start") {
     const start = data !== undefined && data.rule === "heavy-start" ? data.start : []
-    const items: NativeRow[] = start.slice(0, 20).map((entry) => ({
-      key: entry.agent,
-      title: entry.agent,
-      tone: entry.median > 40_000 ? "base" : "muted",
-      stats: [
-        { label: "median", text: `${formatTokens(entry.median)} tokens`, tone: entry.median > 40_000 ? "accent" : "muted" },
-        { label: "new sessions", text: formatCount(entry.samples) },
-      ],
-      ...(entry.median > 40_000 ? { note: "above 40k" } : {}),
-    }))
+    const fields: readonly NativeTableColumn[] = [
+      { key: "agent", label: "agent", grow: 1.8 },
+      { key: "median", label: "median tokens", align: "right", grow: 1.4 },
+      { key: "samples", label: "new sessions", align: "right", grow: 1, hideBelow: 320 },
+    ]
+    const rows: NativeTableRow[] = start.slice(0, 20).map((entry) => {
+      const heavy = entry.median > 40_000
+      return {
+        key: entry.agent,
+        cells: [
+          textCell(entry.agent),
+          textCell(formatTokens(entry.median), heavy ? "accent" : "muted"),
+          textCell(formatCount(entry.samples)),
+        ],
+        ...(heavy ? { note: "above 40k", noteTone: "warning" } : {}),
+        ...(heavy ? {} : { tone: "muted" }),
+      }
+    })
     blocks.push({
-      kind: "rows",
+      kind: "table",
       title: "Cost to start a session",
-      items,
+      fields,
+      rows,
       ...(start.length === 0 ? { empty: "no new sessions started in this range" } : {}),
     })
     blocks.push({ kind: "text", text: "threshold: median first request above 40k tokens" })
@@ -167,31 +187,37 @@ export function recommendationDetailView(
     const long = convs
       .filter((entry) => entry.spanMs > 86_400_000)
       .sort((a, b) => billedTokens(b.usage) - billedTokens(a.usage))
-    const items: NativeRow[] = long.slice(0, 15).map((entry) => {
+    const fields: readonly NativeTableColumn[] = [
+      { key: "title", label: "title", grow: 1.8 },
+      { key: "span", label: "span", align: "right", grow: 0.9, hideBelow: 380 },
+      { key: "tokens", label: "tokens", align: "right", grow: 0.95 },
+      { key: "share", label: "share", align: "right", grow: 1.2, hideBelow: 340 },
+      { key: "cost", label: "cost", align: "right", grow: 0.95 },
+    ]
+    const rows: NativeTableRow[] = long.slice(0, 15).map((entry) => {
       const tokens = billedTokens(entry.usage)
       const share = total > 0 ? tokens / total : undefined
       return {
         key: entry.rootID,
-        title: titleOf(entry.title),
-        subtitle: `${formatGap(entry.spanMs)}${entry.agents.length > 0 ? ` · ${entry.agents.join(", ")}` : ""}`,
-        stats: [
-          { label: "tokens", text: formatTokens(tokens) },
+        cells: [
+          textCell(titleOf(entry.title)),
+          textCell(formatGap(entry.spanMs)),
+          textCell(formatTokens(tokens)),
           {
-            label: "share",
             text: formatPercent(share, 0),
-            ...(share === undefined
-              ? {}
-              : { meter: Math.max(0, Math.min(1, share)), meterTone: "accent" as const }),
+            ...(share === undefined ? {} : { meter: Math.max(0, Math.min(1, share)), meterTone: "accent" as const }),
           },
-          { label: "cost", text: money(entry.usage, estimates) },
+          textCell(money(entry.usage, estimates)),
         ],
+        ...(entry.agents.length > 0 ? { note: entry.agents.join(", ") } : {}),
         row: { kind: "conversation", value: entry.rootID },
       }
     })
     blocks.push({
-      kind: "rows",
+      kind: "table",
       title: "Conversations over 24 hours",
-      items,
+      fields,
+      rows,
       ...(long.length === 0 ? { empty: "no conversation over 24 hours in this range" } : {}),
       ...(long.length > 15 ? { more: `… ${count(long.length - 15, "more conversation")}` } : {}),
     })

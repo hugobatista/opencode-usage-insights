@@ -29,6 +29,11 @@ const fakeUi = {
     props,
     children: [],
   }),
+  divider: (props?: Record<string, unknown>): FakeNode => ({
+    type: "divider",
+    props: props ?? {},
+    children: [],
+  }),
 }
 
 mock.module("@opencode/ui", () => ({ default: fakeUi }))
@@ -183,6 +188,176 @@ describe("native Desktop renderer", () => {
     const narrow = native.renderNativeView(view, { widthPx: 320 })
     const grid = nodes(narrow, (entry) => entry.props.cols !== undefined)[0]!
     expect(grid.props.cols).toBe(2)
+  })
+
+  test("chart bars keep their width, markers stay aligned above them and zero values draw a track", () => {
+    const view: NativeView = {
+      blocks: [
+        {
+          kind: "chart",
+          title: "Cache hit rate",
+          caption: "per step · 80% overall",
+          lossCount: 1,
+          lossLabel: "miss",
+          max: 100,
+          columns: [
+            { value: 100, tone: "success" },
+            { value: 50, tone: "warning", loss: true },
+            { value: 0, tone: "muted" },
+            { value: 90, tone: "success" },
+          ],
+          axis: [
+            { index: 0, text: "#1" },
+            { index: 1, text: "#50" },
+            { index: 3, text: "#100" },
+          ],
+          legend: [
+            { label: "hit rate", tone: "accent" },
+            { label: "cache loss", tone: "warning", loss: true },
+          ],
+        },
+      ],
+    }
+    const root = native.renderNativeView(view, { widthPx: 360 })
+    const markerRow = nodes(root, (entry) => entry.type === "row" && entry.props.h === 12)[0]!
+    const barsRow = nodes(root, (entry) => entry.type === "row" && entry.props.h === 40)[0]!
+    expect(texts(markerRow).filter((text) => text === "⚠")).toHaveLength(1)
+    expect(texts(barsRow).filter((text) => text.startsWith("⚠"))).toHaveLength(0)
+
+    const columns = barsRow.children
+    expect(columns).toHaveLength(4)
+    // 100%, 50% and 90% bars have real heights; the 0% column is a muted track.
+    const heights = columns.map((column) => {
+      const bar = column.children[0]!
+      return { h: bar.props.h, fill: bar.props.fill, opacity: bar.props.opacity }
+    })
+    expect(heights[0]!.h).toBe(40)
+    expect(heights[1]!.h).toBe(20)
+    expect(heights[2]!.fill).toBe("surface-3")
+    expect(heights[2]!.h).toBe(2)
+    expect(heights[3]!.h).toBe(36)
+    // The markers are in the row above the bars, not floating at different heights.
+    expect(markerRow.children.filter((cell) => texts(cell).includes("⚠"))).toHaveLength(1)
+  })
+
+  test("renders aligned tables with headers, swatches, meters and responsive columns", () => {
+    const drilled: unknown[] = []
+    const view: NativeView = {
+      blocks: [
+        {
+          kind: "table",
+          title: "Context",
+          caption: "live and setup",
+          badge: "⚠ cache loss",
+          badgeTone: "warning",
+          fields: [
+            { key: "part", label: "part", grow: 1.75 },
+            { key: "perRequest", label: "per req", align: "right", grow: 1.2 },
+            { key: "share", label: "share", align: "right", grow: 1.55 },
+            { key: "extra", label: "extra", align: "right", grow: 1, hideBelow: 500 },
+          ],
+          rows: [
+            {
+              key: "shell",
+              cells: [
+                { text: "Shell", swatch: "success" },
+                { text: "143.5k" },
+                { text: "37%", meter: 0.37, meterTone: "success" },
+                { text: "hidden" },
+              ],
+              note: "growth note",
+              row: { kind: "fixedContextRow", value: "shell" },
+            },
+          ],
+        },
+      ],
+    }
+    const root = native.renderNativeView(view, { widthPx: 360, onDrill: (row: unknown) => drilled.push(row) })
+    const allTexts = texts(root)
+    expect(allTexts).toEqual(expect.arrayContaining(["Context", "live and setup", "⚠ cache loss"]))
+    expect(allTexts).toEqual(expect.arrayContaining(["part", "per req", "share", "Shell", "143.5k", "37%", "growth note"]))
+    expect(allTexts).not.toContain("extra")
+    expect(allTexts).not.toContain("hidden")
+
+    const clickable = nodes(root, (entry) => entry.props.role === "button")[0]!
+    const swatch = nodes(clickable, (entry) => entry.type === "box" && entry.props.w === 8 && entry.props.radius === 999)[0]
+    expect(swatch?.props.fill).toBe("status-success")
+    const shareMeter = nodes(clickable, (entry) => entry.props.label === "37%")[0]!
+    expect(shareMeter.props.clip).toBe(true)
+    expect(shareMeter.children[0]?.props.w).toBe("37%")
+    ;(clickable.props.onPress as () => void)()
+    expect(drilled).toEqual([{ kind: "fixedContextRow", value: "shell" }])
+
+    // A wider panel reveals the secondary column and keeps the same cell values.
+    const wide = native.renderNativeView(view, { widthPx: 600 })
+    expect(texts(wide)).toEqual(expect.arrayContaining(["extra", "hidden"]))
+  })
+
+  test("turn cards are separated cards with a wide hit meter and split stat rows", () => {
+    const drilled: unknown[] = []
+    const view: NativeView = {
+      blocks: [
+        {
+          kind: "rows",
+          cards: true,
+          items: [
+            {
+              key: "turn-1",
+              title: "opencode-go/model max",
+              subtitle: "23:54 · 97 steps",
+              badge: "⚠ cache expired",
+              badgeTone: "warning",
+              loss: true,
+              statRows: [
+                [
+                  { label: "hit", text: "99.9%", meter: 0.999, meterTone: "success", meterWidth: 76 },
+                  { label: "in", text: "193 (351.2k)" },
+                ],
+                [
+                  { label: "tps", text: "184" },
+                  { label: "ttft", text: "10.8s" },
+                ],
+              ],
+              note: "−837.6k · 0s idle",
+              row: { kind: "turn", value: "s1" },
+            },
+            {
+              key: "turn-2",
+              title: "opencode-go/model high",
+              subtitle: "23:32 · 1 step",
+              statRows: [[{ label: "hit", text: "0.3%", meter: 0.003, meterTone: "warning", meterWidth: 76 }]],
+              row: { kind: "turn", value: "s1" },
+            },
+          ],
+        },
+      ],
+    }
+    const root = native.renderNativeView(view, { widthPx: 360, onDrill: (row: unknown) => drilled.push(row) })
+    const cards = nodes(
+      root,
+      (entry) =>
+        entry.type === "col" &&
+        entry.props.radius === 8 &&
+        entry.props.fill === "surface-1" &&
+        entry.props.border === "border-weak" &&
+        entry.props.borderWidth === 1 &&
+        entry.props.pad === 3,
+    )
+    expect(cards).toHaveLength(2)
+    expect(nodes(root, (entry) => entry.type === "col" && entry.props.gap === 8).length).toBeGreaterThanOrEqual(1)
+    const firstTitle = nodes(cards[0]!, (entry) => entry.type === "text" && entry.props.content === "opencode-go/model max")[0]
+    expect(firstTitle?.props.weight).toBe("semibold")
+    const hitMeter = nodes(cards[0]!, (entry) => entry.type === "box" && entry.props.role === "img" && entry.props.w === 76)[0]
+    expect(hitMeter).toBeDefined()
+    // The two stat groups render as separate rows rather than one dense line.
+    const fullRows = nodes(cards[0]!, (entry) => entry.type === "row" && entry.props.w === "full")
+    expect(fullRows.length).toBeGreaterThanOrEqual(3)
+    expect(texts(cards[0]!)).toEqual(
+      expect.arrayContaining(["hit", "99.9%", "in", "193 (351.2k)", "tps", "184", "ttft", "10.8s", "−837.6k · 0s idle"]),
+    )
+    const firstCardButton = nodes(cards[0]!, (entry) => entry.props.role === "button")[0]!
+    ;(firstCardButton.props.onPress as () => void)()
+    expect(drilled).toEqual([{ kind: "turn", value: "s1" }])
   })
 
   test("renders the compact native Go card and skips it when quota is absent", () => {

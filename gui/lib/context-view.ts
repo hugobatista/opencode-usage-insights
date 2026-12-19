@@ -20,7 +20,6 @@ import {
   count,
   formatCount,
   formatPercent,
-  type PanelTone,
 } from "./panel-data"
 import {
   nativeTone,
@@ -28,8 +27,9 @@ import {
   type NativeChartColumn,
   type NativeMetric,
   type NativePair,
-  type NativeRow,
-  type NativeStat,
+  type NativeTableCell,
+  type NativeTableColumn,
+  type NativeTableRow,
   type NativeTone,
   type NativeView,
 } from "./view-model"
@@ -45,12 +45,50 @@ function meterToneOf(key: FixedContextRowKey): NativeTone {
   return tone === "muted" || tone === "base" ? "accent" : tone
 }
 
-function shareStat(share: number | undefined, key: FixedContextRowKey, digits = 0): NativeStat {
+const CONTEXT_FIELDS: readonly NativeTableColumn[] = [
+  { key: "part", label: "part", grow: 1.75 },
+  { key: "perRequest", label: "per req", align: "right", grow: 1.2 },
+  { key: "inPeriod", label: "in period", align: "right", grow: 1.35 },
+  { key: "reread", label: "re-read", align: "right", grow: 1.2 },
+  { key: "share", label: "share", align: "right", grow: 1.55 },
+]
+
+const LIVE_ITEM_FIELDS: readonly NativeTableColumn[] = [
+  { key: "item", label: "item", grow: 2 },
+  { key: "primary", label: "tokens", align: "right", grow: 1.05 },
+  { key: "share", label: "share", align: "right", grow: 1.4 },
+  { key: "ref", label: "ref", grow: 1.15, hideBelow: 430 },
+]
+
+const SETUP_ITEM_FIELDS: readonly NativeTableColumn[] = [
+  { key: "item", label: "item", grow: 2 },
+  { key: "primary", label: "per request", align: "right", grow: 1.25 },
+  { key: "inPeriod", label: "in period", align: "right", grow: 1.15 },
+  { key: "share", label: "share", align: "right", grow: 1.4 },
+  { key: "ref", label: "ref", grow: 1.1, hideBelow: 520 },
+]
+
+function shareCell(share: number | undefined, tone: NativeTone, digits = 0): NativeTableCell {
   return {
-    label: "share",
     text: formatPercent(share, digits),
-    tone: "base",
-    ...(share !== undefined ? { meter: Math.max(0, Math.min(1, share)), meterTone: meterToneOf(key) } : {}),
+    ...(share !== undefined ? { meter: Math.max(0, Math.min(1, share)), meterTone: tone } : {}),
+  }
+}
+
+function contextTableRow(
+  key: FixedContextRowKey,
+  entry: { perRequest: string; inPeriod: string; reread: string; share: number | undefined },
+): NativeTableRow {
+  return {
+    key,
+    cells: [
+      { text: FIXED_CONTEXT_ROW_NAMES[key], swatch: categoryTone(key) },
+      { text: entry.perRequest },
+      { text: entry.inPeriod },
+      { text: entry.reread },
+      shareCell(entry.share, meterToneOf(key), 0),
+    ],
+    row: { kind: "fixedContextRow", value: key },
   }
 }
 
@@ -75,29 +113,14 @@ function measuredOf(session: FixedContextMeasurement): number {
   )
 }
 
-function rowStats(entry: {
-  perRequest: string
-  inPeriod: string
-  reread: string
-  share: number | undefined
-  key: FixedContextRowKey
-}): NativeStat[] {
-  return [
-    { label: "per req", text: entry.perRequest },
-    { label: "in period", text: entry.inPeriod },
-    { label: "re-read", text: entry.reread },
-    shareStat(entry.share, entry.key, 0),
-  ]
-}
-
 function liveCategoryRows(
   session: FixedContextMeasurement,
   growth: ReadonlyMap<FixedContextRowKey, ContextGrowthRow>,
   setupRows: ReadonlyMap<FixedContextRowKey, FixedContextTableRow>,
   table: FixedContextTable | undefined,
-): { sessionItems: NativeRow[]; setupItems: NativeRow[] } {
+): { sessionItems: NativeTableRow[]; setupItems: NativeTableRow[] } {
   const measured = measuredOf(session)
-  const sessionItems: NativeRow[] = []
+  const sessionItems: NativeTableRow[] = []
   for (const key of CONTEXT_SESSION_KEYS) {
     const live = session.rows[key] ?? 0
     const entry = growth.get(key)
@@ -105,19 +128,14 @@ function liveCategoryRows(
     const reread = entry?.reread ?? 0
     if (live <= 0 && grew <= 0 && reread <= 0) continue
     const share = measured > 0 && live > 0 ? live / measured : undefined
-    sessionItems.push({
-      key,
-      title: FIXED_CONTEXT_ROW_NAMES[key],
-      swatch: categoryTone(key),
-      stats: rowStats({
-        key,
+    sessionItems.push(
+      contextTableRow(key, {
         perRequest: live > 0 ? formatTokens(live) : "–",
         inPeriod: grew > 0 ? `≈${formatTokens(grew)}` : "–",
         reread: reread > 0 ? `≈${formatTokens(reread)}` : "–",
         share,
       }),
-      row: { kind: "fixedContextRow", value: key },
-    })
+    )
   }
   const setupKeys = new Set<FixedContextRowKey>([
     ...setupRows.keys(),
@@ -128,7 +146,7 @@ function liveCategoryRows(
         (growth.get(key)?.reread ?? 0) > 0,
     ),
   ])
-  const setupItems: NativeRow[] = []
+  const setupItems: NativeTableRow[] = []
   for (const key of CONTEXT_SETUP_KEYS) {
     if (!setupKeys.has(key)) continue
     const entry = setupRows.get(key)
@@ -141,19 +159,14 @@ function liveCategoryRows(
     const estimated = entry !== undefined ? table?.estimated === true : session.promptSource !== "live"
     const mark = estimated ? "≈" : ""
     const share = measured > 0 ? perRequest / measured : entry?.share
-    setupItems.push({
-      key,
-      title: FIXED_CONTEXT_ROW_NAMES[key],
-      swatch: categoryTone(key),
-      stats: rowStats({
-        key,
+    setupItems.push(
+      contextTableRow(key, {
         perRequest: perRequest > 0 ? `${mark}${formatTokens(perRequest)}` : "–",
         inPeriod: inPeriod > 0 ? `${grew > 0 || estimated ? "≈" : ""}${formatTokens(inPeriod)}` : "–",
         reread: reread > 0 ? `≈${formatTokens(reread)}` : "–",
         share,
       }),
-      row: { kind: "fixedContextRow", value: key },
-    })
+    )
   }
   return { sessionItems, setupItems }
 }
@@ -161,55 +174,50 @@ function liveCategoryRows(
 function aggregateSetupRows(
   table: FixedContextTable,
   growth: ReadonlyMap<FixedContextRowKey, ContextGrowthRow>,
-): NativeRow[] {
+): NativeTableRow[] {
   const mark = table.estimated ? "≈" : ""
   return table.rows.map((row) => {
     const growthEntry = growth.get(row.key)
     const reread = growthEntry?.reread ?? 0
-    return {
-      key: row.key,
-      title: row.name,
-      swatch: categoryTone(row.key),
-      stats: rowStats({
-        key: row.key,
-        perRequest: `${mark}${formatTokens(row.perRequest)}`,
-        inPeriod: `${mark}${formatTokens(row.inPeriod + (growthEntry?.entered ?? 0))}`,
-        reread: reread > 0 ? `≈${formatTokens(reread)}` : "–",
-        share: row.share,
-      }),
-      row: { kind: "fixedContextRow", value: row.key },
-    }
+    return contextTableRow(row.key, {
+      perRequest: `${mark}${formatTokens(row.perRequest)}`,
+      inPeriod: `${mark}${formatTokens(row.inPeriod + (growthEntry?.entered ?? 0))}`,
+      reread: reread > 0 ? `≈${formatTokens(reread)}` : "–",
+      share: row.share,
+    })
   })
 }
 
-function itemRows(
+function itemTableRows(
   items: readonly FixedContextName[],
   mode: "live" | "setup",
   coveredSteps: number,
   inPeriod: number,
   mark: string,
-): NativeRow[] {
+): NativeTableRow[] {
   const total = items.reduce((sum, item) => sum + item.tokens, 0)
   return items.slice(0, ITEM_LIMIT).map((item, index) => {
     const perRequest = coveredSteps > 0 ? item.tokens / coveredSteps : item.tokens
     const share = inPeriod > 0 ? item.tokens / inPeriod : total > 0 ? item.tokens / total : undefined
-    const ref = [item.refKind, item.toolName ?? item.refSource].filter((value) => value !== undefined && value !== "").join(" ")
-    const stats: NativeStat[] = [
-      {
-        label: mode === "live" ? "tokens" : "per request",
-        text: `${formatTokens(mode === "live" ? item.tokens : perRequest)}${mark}`,
-      },
-    ]
-    if (mode === "setup") {
-      stats.push({ label: "in period", text: `${formatTokens(item.tokens)}${mark}` })
-    }
-    stats.push({
-      label: "share",
-      text: formatPercent(share, 1),
-      ...(share !== undefined ? { meter: Math.max(0, Math.min(1, share)), meterTone: "accent" as NativeTone } : {}),
-    })
-    if (ref !== "") stats.push({ label: "ref", text: ref })
-    return { key: `${item.label}#${index}`, title: item.label, stats }
+    const ref = [item.refKind, item.toolName ?? item.refSource]
+      .filter((value) => value !== undefined && value !== "")
+      .join(" ")
+    const cells: NativeTableCell[] =
+      mode === "live"
+        ? [
+            { text: item.label },
+            { text: `${formatTokens(item.tokens)}${mark}` },
+            shareCell(share, "accent", 1),
+            { text: ref },
+          ]
+        : [
+            { text: item.label },
+            { text: `${formatTokens(perRequest)}${mark}` },
+            { text: `${formatTokens(item.tokens)}${mark}` },
+            shareCell(share, "accent", 1),
+            { text: ref },
+          ]
+    return { key: `${item.label}#${index}`, cells }
   })
 }
 
@@ -222,25 +230,36 @@ export function contextBlocks(state: FixedContextState): NativeBlock[] {
   const { measurements, sessionMeasurement: session } = state
   if (session === undefined && measurements.length === 0) {
     if (state.loading) {
-      return [{ kind: "rows", title: "Context", items: [], empty: "measuring…" }]
+      return [{ kind: "table", title: "Context", fields: CONTEXT_FIELDS, rows: [], empty: "measuring…" }]
     }
     if (state.totalSteps === 0) {
-      return [{ kind: "rows", title: "Context", items: [], empty: "no steps in this period" }]
+      return [{ kind: "table", title: "Context", fields: CONTEXT_FIELDS, rows: [], empty: "no steps in this period" }]
     }
     if (state.error !== undefined && state.error !== "") {
       return [
         {
-          kind: "rows",
+          kind: "table",
           title: "Context",
-          items: [],
+          fields: CONTEXT_FIELDS,
+          rows: [],
           empty: `fixed context unavailable: ${state.error}`,
         },
       ]
     }
     if (state.unavailable) {
-      return [{ kind: "rows", title: "Context", items: [], empty: "not available on this version of OpenCode" }]
+      return [
+        {
+          kind: "table",
+          title: "Context",
+          fields: CONTEXT_FIELDS,
+          rows: [],
+          empty: "not available on this version of OpenCode",
+        },
+      ]
     }
-    return [{ kind: "rows", title: "Context", items: [], empty: "fixed context could not be measured" }]
+    return [
+      { kind: "table", title: "Context", fields: CONTEXT_FIELDS, rows: [], empty: "fixed context could not be measured" },
+    ]
   }
 
   const growthMap = growthMapOf(state.growth)
@@ -330,10 +349,17 @@ export function contextBlocks(state: FixedContextState): NativeBlock[] {
       new Map((table?.rows ?? []).map((row) => [row.key, row])),
       table,
     )
-    if (sessionItems.length > 0) blocks.push({ kind: "rows", title: "Context", items: sessionItems })
-    if (setupItems.length > 0) blocks.push({ kind: "rows", title: "Setup & rules", items: setupItems })
+    if (sessionItems.length > 0) blocks.push({ kind: "table", title: "Context", fields: CONTEXT_FIELDS, rows: sessionItems })
+    if (setupItems.length > 0) {
+      blocks.push({ kind: "table", title: "Setup & rules", fields: CONTEXT_FIELDS, rows: setupItems })
+    }
   } else if (table !== undefined && table.rows.length > 0) {
-    blocks.push({ kind: "rows", title: "Setup & rules", items: aggregateSetupRows(table, growthMap) })
+    blocks.push({
+      kind: "table",
+      title: "Setup & rules",
+      fields: CONTEXT_FIELDS,
+      rows: aggregateSetupRows(table, growthMap),
+    })
   }
 
   if (session?.stepsDetail !== undefined && session.stepsDetail.length > 1) {
@@ -341,13 +367,22 @@ export function contextBlocks(state: FixedContextState): NativeBlock[] {
     const positive = steps.map((step) => Math.max(0, step.delta))
     const maxDelta = Math.max(...positive)
     const useDelta = maxDelta > 0
-    const columns: NativeChartColumn[] = steps.map((step, index) => {
-      const total = useDelta ? positive[index]! : Math.max(0, step.prompt)
-      const tone: NativeTone = step.primary !== undefined ? categoryTone(step.primary) : "accent"
-      return { segments: [{ value: total, tone }] }
-    })
+    const bucket = steps.length > 28 ? Math.ceil(steps.length / 28) : 1
+    const columns: NativeChartColumn[] = []
+    for (let start = 0; start < steps.length; start += bucket) {
+      const group = steps.slice(start, start + bucket)
+      let total = 0
+      let primary: FixedContextRowKey | undefined
+      for (let offset = 0; offset < group.length; offset += 1) {
+        const step = group[offset]!
+        total += useDelta ? positive[start + offset]! : Math.max(0, step.prompt)
+        if (primary === undefined && step.primary !== undefined) primary = step.primary
+      }
+      columns.push({ segments: [{ value: total, tone: primary !== undefined ? categoryTone(primary) : "accent" }] })
+    }
     const first = steps[0]!.seq
     const last = steps[steps.length - 1]!.seq
+    const middleStep = steps[Math.floor(steps.length / 2)]!
     blocks.push({
       kind: "chart",
       title: "Added over time",
@@ -356,17 +391,9 @@ export function contextBlocks(state: FixedContextState): NativeBlock[] {
       axis: [
         { index: 0, text: first !== undefined ? `#${first}` : "#1" },
         ...(steps.length > 2
-          ? [
-              {
-                index: Math.floor(steps.length / 2),
-                text:
-                  steps[Math.floor(steps.length / 2)]!.seq !== undefined
-                    ? `#${steps[Math.floor(steps.length / 2)]!.seq}`
-                    : "",
-              },
-            ]
+          ? [{ index: Math.floor(columns.length / 2), text: middleStep.seq !== undefined ? `#${middleStep.seq}` : "" }]
           : []),
-        { index: steps.length - 1, text: last !== undefined ? `#${last}` : `#${steps.length}` },
+        { index: columns.length - 1, text: last !== undefined ? `#${last}` : `#${steps.length}` },
       ],
     })
   }
@@ -470,9 +497,10 @@ export function contextRowDetailView(state: FixedContextState, rowKey: FixedCont
     })
     const mark = session.promptSource === "live" ? "" : "≈"
     blocks.push({
-      kind: "rows",
+      kind: "table",
       title: "Items",
-      items: itemRows(names, "live", 1, tokens, mark),
+      fields: LIVE_ITEM_FIELDS,
+      rows: itemTableRows(names, "live", 1, tokens, mark),
       ...(names.length > ITEM_LIMIT ? { more: `… ${count(names.length - ITEM_LIMIT, "more item")}` } : {}),
     })
     return { title, blocks }
@@ -506,9 +534,10 @@ export function contextRowDetailView(state: FixedContextState, rowKey: FixedCont
       })
       const mark = session.promptSource === "live" ? "" : "≈"
       blocks.push({
-        kind: "rows",
+        kind: "table",
         title: "Items",
-        items: itemRows(names, "live", 1, tokens, mark),
+        fields: LIVE_ITEM_FIELDS,
+        rows: itemTableRows(names, "live", 1, tokens, mark),
         ...(names.length > ITEM_LIMIT ? { more: `… ${count(names.length - ITEM_LIMIT, "more item")}` } : {}),
       })
       return { title, blocks }
@@ -564,9 +593,10 @@ export function contextRowDetailView(state: FixedContextState, rowKey: FixedCont
   }
   const names = row!.allNames
   blocks.push({
-    kind: "rows",
+    kind: "table",
     title: "Items",
-    items: itemRows(names, "setup", table.coveredSteps, row!.inPeriod, mark),
+    fields: SETUP_ITEM_FIELDS,
+    rows: itemTableRows(names, "setup", table.coveredSteps, row!.inPeriod, mark),
     ...(names.length > ITEM_LIMIT ? { more: `… ${count(names.length - ITEM_LIMIT, "more item")}` } : {}),
   })
   return { title, blocks }

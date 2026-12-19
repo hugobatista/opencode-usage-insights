@@ -394,6 +394,7 @@ const ViewStatSchema = {
     tone: ViewToneSchema,
     meter: { type: "number" },
     meterTone: ViewToneSchema,
+    meterWidth: { type: "number" },
     band: ViewBandSchema,
     help: { type: "string" },
   },
@@ -410,6 +411,7 @@ const ViewRowSchema = {
     swatch: ViewToneSchema,
     tone: ViewToneSchema,
     stats: { type: "array", items: ViewStatSchema },
+    statRows: { type: "array", items: { type: "array", items: ViewStatSchema } },
     note: { type: "string" },
     noteTone: ViewToneSchema,
     badge: { type: "string" },
@@ -432,12 +434,56 @@ const ViewPairSchema = {
   additionalProperties: false,
 } as const
 
+const ViewTableColumnSchema = {
+  type: "object",
+  properties: {
+    key: { type: "string" },
+    label: { type: "string" },
+    align: { type: "string", enum: ["left", "right"] },
+    grow: { type: "number" },
+    hideBelow: { type: "number" },
+  },
+  required: ["key", "label"],
+  additionalProperties: false,
+} as const
+
+const ViewTableCellSchema = {
+  type: "object",
+  properties: {
+    text: { type: "string" },
+    tone: ViewToneSchema,
+    swatch: ViewToneSchema,
+    meter: { type: "number" },
+    meterTone: ViewToneSchema,
+    band: ViewBandSchema,
+    badge: { type: "string" },
+    badgeTone: ViewToneSchema,
+  },
+  required: ["text"],
+  additionalProperties: false,
+} as const
+
+const ViewTableRowSchema = {
+  type: "object",
+  properties: {
+    key: { type: "string" },
+    cells: { type: "array", items: ViewTableCellSchema },
+    row: PanelRowSchema,
+    tone: ViewToneSchema,
+    note: { type: "string" },
+    noteTone: ViewToneSchema,
+    emphasis: { type: "boolean" },
+  },
+  required: ["key", "cells"],
+  additionalProperties: false,
+} as const
+
 const NativeBlockSchema = {
   type: "object",
   properties: {
     kind: {
       type: "string",
-      enum: ["heading", "metrics", "composition", "chart", "rows", "kv", "text", "callout", "slot"],
+      enum: ["heading", "metrics", "composition", "chart", "rows", "kv", "table", "text", "callout", "slot"],
     },
     title: { type: "string" },
     caption: { type: "string" },
@@ -455,11 +501,14 @@ const NativeBlockSchema = {
     badge: { type: "string" },
     badgeTone: ViewToneSchema,
     items: { type: "array", items: ViewRowSchema },
+    cards: { type: "boolean" },
     empty: { type: "string" },
     more: { type: "string" },
     metrics: { type: "array", items: ViewMetricSchema },
     text: { type: "string" },
     pairs: { type: "array", items: ViewPairSchema },
+    fields: { type: "array", items: ViewTableColumnSchema },
+    rows: { type: "array", items: ViewTableRowSchema },
     slot: { type: "string", enum: ["fixedContext"] },
   },
   required: ["kind"],

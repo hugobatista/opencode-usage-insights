@@ -58,6 +58,8 @@ export type NativeStat = {
   /** Ratio 0..1 drawn as a rounded meter before the text. */
   meter?: number | undefined
   meterTone?: NativeTone | undefined
+  /** Meter width in points; defaults to 34. */
+  meterWidth?: number | undefined
   band?: NativeBand | undefined
   help?: string | undefined
 }
@@ -70,6 +72,8 @@ export type NativeRow = {
   swatch?: NativeTone | undefined
   tone?: NativeTone | undefined
   stats?: readonly NativeStat[] | undefined
+  /** Stats split into separate rows (turns use one row for tokens and one for rates). */
+  statRows?: readonly (readonly NativeStat[])[] | undefined
   note?: string | undefined
   noteTone?: NativeTone | undefined
   badge?: string | undefined
@@ -83,6 +87,41 @@ export type NativePair = {
   label: string
   value: string
   tone?: NativeTone | undefined
+}
+
+export type NativeTableColumn = {
+  key: string
+  label: string
+  align?: "left" | "right" | undefined
+  /** Relative width weight shared by the header and every row. */
+  grow?: number | undefined
+  /** Hide this secondary column when the panel is narrower than this many points. */
+  hideBelow?: number | undefined
+}
+
+export type NativeTableCell = {
+  text: string
+  tone?: NativeTone | undefined
+  /** Leading category colour dot. */
+  swatch?: NativeTone | undefined
+  /** Ratio 0..1 drawn as a rounded meter before the text. */
+  meter?: number | undefined
+  meterTone?: NativeTone | undefined
+  /** Latency band drawn before the text. */
+  band?: NativeBand | undefined
+  /** Optional warning chip rendered after the text. */
+  badge?: string | undefined
+  badgeTone?: NativeTone | undefined
+}
+
+export type NativeTableRow = {
+  key: string
+  cells: readonly NativeTableCell[]
+  row?: PanelRow | undefined
+  tone?: NativeTone | undefined
+  note?: string | undefined
+  noteTone?: NativeTone | undefined
+  emphasis?: boolean | undefined
 }
 
 export type NativeBlock =
@@ -116,10 +155,23 @@ export type NativeBlock =
       badge?: string | undefined
       badgeTone?: NativeTone | undefined
       items: readonly NativeRow[]
+      /** Render each item as its own separated card instead of one list card. */
+      cards?: boolean | undefined
       empty?: string | undefined
       more?: string | undefined
     }
   | { kind: "kv"; title?: string | undefined; pairs: readonly NativePair[] }
+  | {
+      kind: "table"
+      title?: string | undefined
+      caption?: string | undefined
+      badge?: string | undefined
+      badgeTone?: NativeTone | undefined
+      fields: readonly NativeTableColumn[]
+      rows: readonly NativeTableRow[]
+      empty?: string | undefined
+      more?: string | undefined
+    }
   | { kind: "text"; text: string; tone?: NativeTone | undefined }
   | { kind: "callout"; title?: string | undefined; text: string; tone?: NativeTone | undefined }
   | { kind: "slot"; slot: "fixedContext" }

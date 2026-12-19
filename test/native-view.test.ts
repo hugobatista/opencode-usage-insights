@@ -1,9 +1,10 @@
 import type { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
 import { usageContract } from "../gui/lib/contracts"
-import { DEFAULT_SETTINGS, PANEL_VIEWS, type PanelView } from "../gui/lib/panel-data"
+import { DEFAULT_SETTINGS, PANEL_VIEWS, type PanelRow, type PanelView } from "../gui/lib/panel-data"
 import { LOSS_BADGE, replaceContextSlot, type NativeBlock, type NativeView } from "../gui/lib/view-model"
-import { cacheView, turnsView } from "../gui/lib/view-build"
+import { NATIVE_CHART_COLUMNS, cacheView, turnsView } from "../gui/lib/view-build"
+import type { CacheSeriesPoint } from "../gui/lib/panel-data"
 import { contextBlocks, contextRowDetailView } from "../gui/lib/context-view"
 import {
   fixedContextOfSample,
@@ -134,6 +135,20 @@ function blocksOf<K extends NativeBlock["kind"]>(view: NativeView, kind: K): Ext
   return view.blocks.filter((block): block is Extract<NativeBlock, { kind: K }> => block.kind === kind)
 }
 
+function tablesOf(view: NativeView): Extract<NativeBlock, { kind: "table" }>[] {
+  return blocksOf(view, "table")
+}
+
+function tableNamed(view: NativeView, title: string): Extract<NativeBlock, { kind: "table" }> {
+  const block = tablesOf(view).find((entry) => entry.title === title)
+  if (block === undefined) throw new Error(`missing table ${title}`)
+  return block
+}
+
+function firstCells(view: NativeView): string[] {
+  return tablesOf(view).flatMap((block) => block.rows.map((row) => row.cells[0]?.text ?? ""))
+}
+
 function blockTitles(view: NativeView): string[] {
   return view.blocks.flatMap((block) => {
     if (block.kind === "rows" || block.kind === "metrics" || block.kind === "kv" || block.kind === "heading" || block.kind === "composition" || block.kind === "chart" || block.kind === "callout") {
@@ -179,7 +194,8 @@ describe("native view models", () => {
     const metrics = blocksOf(view, "metrics")
     expect(metrics[0]?.metrics.map((metric) => metric.label)).toEqual(expect.arrayContaining(["prompt", "cost", "steps", "sessions"]))
     expect(blocksOf(view, "chart")[0]?.title).toBe("Activity")
-    expect(blocksOf(view, "rows")[0]?.title).toBe("Data coverage")
+    expect(tablesOf(view)[0]?.title).toBe("Data coverage")
+    expect(tablesOf(view)[0]?.fields.map((field) => field.label)).toEqual(["item", "coverage", "detail"])
     expect(blockTitles(view)).toContain("This session")
     db.close()
   })
@@ -188,17 +204,27 @@ describe("native view models", () => {
     const db = seed()
     const models = buildPanelView(request(db, { view: "models" })).view
     expect(blocksOf(models, "composition")[0]?.title).toBe("Share of prompt tokens")
-    const rows = blocksOf(models, "rows")[0]!
-    expect(rows.items.length).toBeGreaterThan(0)
-    expect(rows.items.every((item) => item.row?.kind === "model")).toBe(true)
+    const modelTable = tableNamed(models, "Models")
+    expect(modelTable.fields.map((field) => field.label)).toEqual([
+      "model",
+      "steps",
+      "prompt",
+      "cached",
+      "hit",
+      "out",
+      "cost",
+      "share",
+    ])
+    expect(modelTable.rows.length).toBeGreaterThan(0)
+    expect(modelTable.rows.every((row) => row.row?.kind === "model")).toBe(true)
+    expect(modelTable.rows.every((row) => row.cells.length === modelTable.fields.length)).toBe(true)
     assertSchema(models, viewSchema)
 
     const providers = buildPanelView(request(db, { view: "models", dimension: "provider" })).view
-    expect(blocksOf(providers, "rows")[0]?.title).toBe("Providers")
-    expect(blocksOf(providers, "rows")[0]?.items.every((item) => item.row?.kind === "provider")).toBe(true)
+    expect(tableNamed(providers, "Providers").rows.every((row) => row.row?.kind === "provider")).toBe(true)
 
     const agents = buildPanelView(request(db, { view: "models", dimension: "agent" })).view
-    expect(blocksOf(agents, "rows")[0]?.title).toBe("Agents")
+    expect(tableNamed(agents, "Agents").fields[0]?.label).toBe("agent")
     assertSchema(agents, viewSchema)
     db.close()
   })
@@ -209,9 +235,8 @@ describe("native view models", () => {
     const slot = view.blocks.find((block) => block.kind === "slot")
     expect(slot).toEqual({ kind: "slot", slot: "fixedContext" })
     expect(blocksOf(view, "metrics")[0]?.title).toBe("Tokens")
-    expect(blocksOf(view, "rows").map((block) => block.title)).toEqual(
-      expect.arrayContaining(["Cost to start a session", "What to do"]),
-    )
+    expect(tablesOf(view).map((block) => block.title)).toContain("Cost to start a session")
+    expect(blocksOf(view, "rows").map((block) => block.title)).toEqual(["What to do"])
     db.close()
   })
 
@@ -220,7 +245,7 @@ describe("native view models", () => {
     const { view } = buildPanelView(request(db, { view: "cache" }))
     expect(blocksOf(view, "composition")[0]?.title).toBe("Cache")
     expect(blocksOf(view, "chart")[0]?.title).toBe("Cache hit rate")
-    expect(blocksOf(view, "rows").map((block) => block.title)).toEqual(
+    expect(tablesOf(view).map((block) => block.title)).toEqual(
       expect.arrayContaining(["Reuse losses", "Reuse by model", "Observed cache TTL bounds"]),
     )
     db.close()
@@ -250,15 +275,17 @@ describe("native view models", () => {
       ],
     })
     assertSchema(crafted, viewSchema)
-    const losses = blocksOf(crafted, "rows").find((block) => block.title === "Reuse losses")!
+    const losses = tableNamed(crafted, "Reuse losses")
     expect(losses.badge).toBe(LOSS_BADGE)
-    expect(losses.items[0]?.badge).toBe("⚠ expired")
-    expect(losses.items[0]?.loss).toBe(true)
-    const recent = blocksOf(crafted, "rows").find((block) => block.title === "Recent losses")!
+    expect(losses.fields.map((field) => field.label)).toEqual(["reason", "events", "tokens", "share"])
+    expect(losses.rows[0]?.cells[0]?.badge).toBe("⚠ expired")
+    expect(losses.rows[0]?.cells[3]?.meter).toBeCloseTo(1200 / 1200, 4)
+    const recent = tableNamed(crafted, "Recent losses")
     expect(recent.badge).toBe(LOSS_BADGE)
-    expect(recent.items[0]?.title).toBe("opencode/model-a")
-    expect(recent.items[0]?.badge).toBe("⚠ expired")
-    expect(recent.items[0]?.loss).toBe(true)
+    expect(recent.fields.map((field) => field.label)).toEqual(["when", "provider/model", "tokens", "idle", "reason"])
+    expect(recent.rows[0]?.cells[1]?.text).toBe("opencode/model-a")
+    expect(recent.rows[0]?.cells[4]?.badge).toBe("⚠ expired")
+    expect(recent.rows[0]?.cells[2]?.text).toContain("−1.2k")
     const chart = blocksOf(crafted, "chart")[0]!
     expect(chart.lossCount).toBe(1)
     expect(chart.columns?.[1]?.loss).toBe(true)
@@ -292,19 +319,31 @@ describe("native view models", () => {
     })
     const periods = buildPanelView(request(periodsDb, { view: "periods", granularity: "day", now: BASE + 2 * DAY })).view
     expect(blocksOf(periods, "chart")[0]?.title).toBe("Tokens per period")
-    const periodRows = blocksOf(periods, "rows")[0]!
-    expect(periodRows.items.some((item) => item.title === "Total" && item.tone === "accent")).toBe(true)
-    expect(periodRows.items.some((item) => item.row?.kind === "period")).toBe(true)
+    const periodTable = tableNamed(periods, "Periods")
+    expect(periodTable.fields.map((field) => field.label)).toEqual([
+      "period",
+      "steps",
+      "sess",
+      "prompt",
+      "cached",
+      "hit",
+      "out",
+      "cost",
+      "share",
+    ])
+    expect(periodTable.rows.some((row) => row.cells[0]?.text === "Total" && row.emphasis === true)).toBe(true)
+    expect(periodTable.rows.some((row) => row.row?.kind === "period")).toBe(true)
     periodsDb.close()
 
     const latency = buildPanelView(request(db, { view: "latency" })).view
-    const latencyRows = blocksOf(latency, "rows")
-    expect(latencyRows[0]?.items.map((item) => item.title)).toEqual(["wall", "stream", "ttft", "tps", "rtps"])
-    expect(latencyRows[0]?.items[0]?.stats?.some((stat) => stat.band !== undefined)).toBe(true)
-    expect(latencyRows.some((block) => block.title === "By group")).toBe(true)
+    const latencyTables = tablesOf(latency)
+    expect(latencyTables[0]?.title).toBe("Latency")
+    expect(latencyTables[0]?.rows.map((row) => row.cells[0]?.text)).toEqual(["wall", "stream", "ttft", "tps", "rtps"])
+    expect(latencyTables[0]?.rows[0]?.cells[1]?.band).toBeDefined()
+    expect(latencyTables.some((block) => block.title === "By group")).toBe(true)
 
     const sessions = buildPanelView(request(db, { view: "sessions" })).view
-    expect(blocksOf(sessions, "rows").map((block) => block.title)).toEqual(
+    expect(tablesOf(sessions).map((block) => block.title)).toEqual(
       expect.arrayContaining(["Sessions", "Largest conversations"]),
     )
     expect(textsOf(sessions)).toContain("↳ Subagent")
@@ -317,8 +356,7 @@ describe("native view models", () => {
 
     const dbView = buildPanelView(request(db, { view: "db", database: dbInfo(db, ":memory:", NOW) })).view
     expect(blocksOf(dbView, "kv")[0]?.title).toBe("Database")
-    const dbTitles = blocksOf(dbView, "rows").map((block) => block.title)
-    expect(dbTitles).toEqual(expect.arrayContaining(["What it holds", "Retention", "Maintenance"]))
+    expect(tablesOf(dbView).map((block) => block.title)).toEqual(expect.arrayContaining(["What it holds", "Retention"]))
     const maintenance = blocksOf(dbView, "rows").find((block) => block.title === "Maintenance")!
     expect(maintenance.items.map((item) => item.row?.kind)).toEqual(["backfill", "backfillHost", "vacuum", "wipe"])
     const noMaintenance = buildPanelView(
@@ -330,19 +368,20 @@ describe("native view models", () => {
 
   test("every drill-down row has a native detail view matching the contract", () => {
     const db = seed()
-    const rows: Array<{ view: PanelView; row: NonNullable<Extract<NativeBlock, { kind: "rows" }>["items"][number]["row"]> }> = []
+    const rows: Array<{ view: PanelView; row: PanelRow }> = []
+    const actionKinds = new Set(["prune", "wipe", "backfill", "vacuum", "backfillHost"])
     for (const view of PANEL_VIEWS) {
       const built = buildPanelView(
         request(db, { view, ...(view === "db" ? { database: dbInfo(db, ":memory:", NOW) } : {}) }),
       ).view
       for (const block of blocksOf(built, "rows")) {
         for (const item of block.items) {
-          if (
-            item.row !== undefined &&
-            !["prune", "wipe", "backfill", "vacuum", "backfillHost"].includes(item.row.kind)
-          ) {
-            rows.push({ view, row: item.row })
-          }
+          if (item.row !== undefined && !actionKinds.has(item.row.kind)) rows.push({ view, row: item.row })
+        }
+      }
+      for (const block of tablesOf(built)) {
+        for (const row of block.rows) {
+          if (row.row !== undefined && !actionKinds.has(row.row.kind)) rows.push({ view, row: row.row })
         }
       }
     }
@@ -367,6 +406,68 @@ describe("native view models", () => {
     expect(textsOf(recommendation)).toContain("threshold")
     assertSchema(recommendation, viewSchema)
     db.close()
+  })
+
+  test("long per-step and per-turn series are bucketed into readable native columns", () => {
+    const lossIndexes = new Set([0, 80, 160, 240, 320, 430])
+    const series: CacheSeriesPoint[] = Array.from({ length: 437 }, (_, index) => {
+      const loss = lossIndexes.has(index)
+      return {
+        at: index,
+        prompt: 100,
+        cached: loss ? 10 : 90,
+        fresh: loss ? 90 : 10,
+        write: 0,
+        hit: loss ? 0.1 : 0.9,
+        loss,
+      }
+    })
+    const view = cacheView({
+      drops: [],
+      evidence: [],
+      gap: undefined,
+      models: [],
+      summary: undefined,
+      series,
+    })
+    assertSchema(view, viewSchema)
+    const chart = blocksOf(view, "chart")[0]!
+    expect(chart.columns.length).toBeLessThanOrEqual(NATIVE_CHART_COLUMNS)
+    expect(chart.columns.length).toBeGreaterThan(1)
+    expect(chart.lossCount).toBe(6)
+    expect(chart.columns.filter((column) => column.loss === true)).toHaveLength(6)
+    expect(chart.axis?.map((label) => label.text)).toEqual(["#1", "#219", "#437"])
+    // With 28 native columns, 437 steps bucket into groups of 16: the first
+    // bucket holds the loss at step 1 and 15 full hits, so its weighted hit is 85%.
+    expect(chart.columns[0]!.value).toBeCloseTo(85, 4)
+
+    const turn = (index: number, drop: boolean): TurnUsage => ({
+      sessionID: "s1",
+      promptAt: index * 1_000,
+      endAt: index * 1_000 + 500,
+      durationMs: 500,
+      promptGapMs: 1_000,
+      providerID: "opencode",
+      modelID: "model-a",
+      variant: undefined,
+      providerChanged: false,
+      modelChanged: false,
+      steps: 1,
+      latest: { steps: 1, input: 100, cached: 900, cacheWrite: 0, output: 50, reasoning: 0, cost: 0.01, listCost: 0 },
+      totals: { steps: 1, input: 100, cached: 900, cacheWrite: 0, output: 50, reasoning: 0, cost: 0.01, listCost: 0 },
+      drops: drop ? [{ messageID: `m${index}`, tokens: 100, gapMs: 1_000 }] : [],
+      finish: "stop",
+      tps: 40,
+      requestTps: 30,
+      ttft: 200,
+    })
+    const turns = turnsView(Array.from({ length: 300 }, (_, index) => turn(index, index === 0 || index === 299)))
+    assertSchema(turns, viewSchema)
+    const turnChart = blocksOf(turns, "chart")[0]!
+    expect(turnChart.columns.length).toBeLessThanOrEqual(NATIVE_CHART_COLUMNS)
+    expect(turnChart.lossCount).toBe(2)
+    expect(turnChart.columns.filter((column) => column.loss === true)).toHaveLength(2)
+    expect(turnChart.axis?.map((label) => label.text)).toEqual(["#1", "#151", "#300"])
   })
 
   test("turns insights cards show the shared cache-loss badge and schema-valid history", () => {
@@ -397,12 +498,14 @@ describe("native view models", () => {
     expect(chart.lossCount).toBe(1)
     expect(chart.legend?.some((item) => item.loss === true && item.label === "cache loss")).toBe(true)
     const rows = blocksOf(view, "rows")[0]!
+    expect(rows.cards).toBe(true)
     const warned = rows.items.find((item) => item.loss === true)!
     expect(warned.badge).toBe("⚠ cache expired")
     expect(warned.badgeTone).toBe("warning")
     expect(warned.note).toContain("−900")
     expect(warned.subtitle).toContain("stop")
-    expect(warned.stats?.some((stat) => stat.label === "tps" && stat.text === "40")).toBe(true)
+    expect(warned.statRows?.[0]?.some((stat) => stat.label === "hit" && stat.meterWidth === 76)).toBe(true)
+    expect(warned.statRows?.[1]?.some((stat) => stat.label === "tps" && stat.text === "40")).toBe(true)
 
     const insights = turnsView([turn(NOW, false), turn(NOW + 60_000, true)], {})
     assertSchema(insights, viewSchema)
@@ -611,18 +714,19 @@ describe("native Context view", () => {
     expect(blocksOf(view, "chart")[0]?.title).toBe("Added over time")
     expect(blocksOf(view, "chart")[0]?.caption).toContain("peak +6k")
 
-    const rows = blocksOf(view, "rows")
-    const contextRows = rows.find((block) => block.title === "Context")!
-    expect(contextRows.items.find((item) => item.title === "Shell")).toMatchObject({
-      swatch: "success",
-      row: { kind: "fixedContextRow", value: "shell" },
-    })
-    const shell = contextRows.items.find((item) => item.title === "Shell")!
-    expect(shell.stats?.map((stat) => stat.text)).toEqual(expect.arrayContaining(["3k", "≈5k", "≈20k"]))
-    const setupRows = rows.find((block) => block.title === "Setup & rules")!
-    expect(setupRows.items.some((item) => item.title === "Tool catalog")).toBe(true)
-    expect(setupRows.items.some((item) => item.title === "Skills")).toBe(true)
-    expect(setupRows.items.every((item) => item.row?.kind === "fixedContextRow")).toBe(true)
+    const contextTable = tableNamed(view, "Context")
+    expect(contextTable.fields.map((field) => field.label)).toEqual(["part", "per req", "in period", "re-read", "share"])
+    expect(contextTable.rows.every((row) => row.cells.length === 5 && row.row?.kind === "fixedContextRow")).toBe(true)
+    const shellRow = contextTable.rows.find((row) => row.cells[0]?.text === "Shell")!
+    expect(shellRow.cells[0]?.swatch).toBe("success")
+    expect(shellRow.cells.slice(1, 4).map((cell) => cell.text)).toEqual(["3k", "≈5k", "≈20k"])
+    expect(shellRow.cells[4]?.meter).toBeCloseTo(3_000 / 12_000, 4)
+    expect(shellRow.row).toEqual({ kind: "fixedContextRow", value: "shell" })
+    const setupTable = tableNamed(view, "Setup & rules")
+    expect(setupTable.rows.map((row) => row.cells[0]?.text)).toEqual(
+      expect.arrayContaining(["Tool catalog", "Skills", "System"]),
+    )
+    expect(setupTable.rows.every((row) => row.cells.length === 5 && row.row?.kind === "fixedContextRow")).toBe(true)
 
     const samples = blocksOf(view, "metrics").find((block) => block.title === "Setup samples")!
     expect(samples.metrics.map((metric) => metric.label)).toEqual(["agents", "coverage", "per request"])
@@ -644,8 +748,7 @@ describe("native Context view", () => {
     }
     assertSchema(view, viewSchema)
     expect(blocksOf(view, "composition")).toHaveLength(0)
-    const rows = blocksOf(view, "rows")
-    expect(rows.some((block) => block.title === "Setup & rules")).toBe(true)
+    expect(tablesOf(view).some((block) => block.title === "Setup & rules")).toBe(true)
     const kv = blocksOf(view, "kv").find((block) => block.pairs.some((pair) => pair.label === "context window"))
     expect(kv?.pairs[0]?.value).toContain("12k / 200k")
     expect(kv?.pairs[0]?.value).toContain("compaction trigger 160k")
@@ -655,15 +758,15 @@ describe("native Context view", () => {
     const loading: NativeView = {
       blocks: contextBlocks({ measurements: [], totalSteps: 0, loading: true, unavailable: false }),
     }
-    expect(blocksOf(loading, "rows")[0]?.empty).toBe("measuring…")
+    expect(blocksOf(loading, "table")[0]?.empty).toBe("measuring…")
     const unavailable: NativeView = {
       blocks: contextBlocks({ measurements: [], totalSteps: 4, loading: false, unavailable: true }),
     }
-    expect(blocksOf(unavailable, "rows")[0]?.empty).toContain("not available")
+    expect(blocksOf(unavailable, "table")[0]?.empty).toContain("not available")
     const failed: NativeView = {
       blocks: contextBlocks({ measurements: [], totalSteps: 4, loading: false, unavailable: false, error: "boom" }),
     }
-    expect(blocksOf(failed, "rows")[0]?.empty).toContain("fixed context unavailable: boom")
+    expect(blocksOf(failed, "table")[0]?.empty).toContain("fixed context unavailable: boom")
     assertSchema(loading, viewSchema)
     assertSchema(unavailable, viewSchema)
     assertSchema(failed, viewSchema)
@@ -678,10 +781,12 @@ describe("native Context view", () => {
     expect(metrics.metrics.map((metric) => metric.label)).toEqual(
       expect.arrayContaining(["tokens", "of live context", "items"]),
     )
-    const items = blocksOf(shell, "rows")[0]!
-    expect(items.title).toBe("Items")
-    expect(items.items.map((item) => item.title)).toEqual(["bash · npm test", "bash · tsc"])
-    expect(items.items[0]?.stats?.map((stat) => stat.label)).toEqual(expect.arrayContaining(["tokens", "share", "ref"]))
+    const items = tableNamed(shell, "Items")
+    expect(items.fields.map((field) => field.label)).toEqual(["item", "tokens", "share", "ref"])
+    expect(items.rows.map((row) => row.cells[0]?.text)).toEqual(["bash · npm test", "bash · tsc"])
+    expect(items.rows[0]?.cells[1]?.text).toBe("2k")
+    expect(items.rows[0]?.cells[2]?.text).toBe("66.7%")
+    expect(items.rows[0]?.cells[3]?.text).toBe("part bash")
     expect(textsOf(shell)).toContain("measured through step sequence #42")
     assertSchema(shell, viewSchema)
 
@@ -691,11 +796,12 @@ describe("native Context view", () => {
     expect(setupMetrics.metrics.map((metric) => metric.label)).toEqual(
       expect.arrayContaining(["per request", "in period", "of setup", "items"]),
     )
-    const setupItems = blocksOf(setup, "rows")[0]!
-    expect(setupItems.items.map((item) => item.title)).toEqual(["shell", "read"])
-    expect(setupItems.items[0]?.stats?.map((stat) => stat.label)).toEqual(
-      expect.arrayContaining(["per request", "in period", "share"]),
-    )
+    const setupItems = tableNamed(setup, "Items")
+    expect(setupItems.fields.map((field) => field.label)).toEqual(["item", "per request", "in period", "share", "ref"])
+    expect(setupItems.rows.map((row) => row.cells[0]?.text)).toEqual(["shell", "read"])
+    expect(setupItems.rows[0]?.cells[1]?.text).toBe("3k")
+    expect(setupItems.rows[0]?.cells[2]?.text).toBe("24k")
+    expect(setupItems.rows[0]?.cells[3]?.meter).toBeDefined()
     assertSchema(setup, viewSchema)
   })
 
@@ -705,7 +811,7 @@ describe("native Context view", () => {
       "cm_catalog",
     )
     expect(blocksOf(liveOnly, "metrics")[0]?.metrics[0]?.label).toBe("tokens per request")
-    expect(blocksOf(liveOnly, "rows")[0]?.items.map((item) => item.title)).toEqual(["shell", "read"])
+    expect(tableNamed(liveOnly, "Items").rows.map((row) => row.cells[0]?.text)).toEqual(["shell", "read"])
     assertSchema(liveOnly, viewSchema)
 
     const missing = contextRowDetailView(

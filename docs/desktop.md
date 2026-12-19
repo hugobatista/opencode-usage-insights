@@ -24,8 +24,9 @@ Both panels render natively. When the Desktop requests the panel or turn
 history it sends `native: true`; the server builds the monospace `lines` and a
 structured `view` model in the same query pass. The Desktop draws `view` with
 `@opencode/ui` nodes — rounded cards, semantic-colour composition bars, native
-stacked column charts, metric grids, list rows with drill-down, warning badges
-and the shared `⚠ cache loss` marker — while the TUI and older servers keep the
+stacked column charts, metric grids, list rows with drill-down, native aligned data tables with rounded meters and band
+bars, warning badges and the shared `⚠ cache loss` marker — while the TUI and older
+servers keep the
 line renderer (and any response without `view` falls back to it). All
 drill-down details are native too, except the client-only fixed-context rows
 which the Desktop builds from the same live measurement. The Go forecast bars
