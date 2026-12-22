@@ -5,9 +5,8 @@
 
 Reads the raw captures in docs/images and writes *-annotated.png next to them.
 The raw files stay untouched; the README and the docs use the annotated copies.
-The Turns capture also gets the compact Go block the real panel renders when the
-allowance is on. Coordinates match the current 1168x768 Desktop captures; adjust
-them if a screenshot is recaptured. Requires Pillow (python3 -m pip install pillow).
+Coordinates match the current 945x1407 OpenCode Web captures; adjust them if a
+screenshot is recaptured. Requires Pillow (python3 -m pip install pillow).
 """
 
 from pathlib import Path
@@ -27,7 +26,6 @@ MONEY = "#e5c07b"
 
 FONT = "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf"
 FONT_BOLD = "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans-Bold.ttf"
-MONO = "/usr/share/fonts/adobe-source-code-pro-fonts/SourceCodePro-Medium.otf"
 
 STRIP_HEIGHT = 54
 
@@ -121,120 +119,90 @@ def annotate(source: str, target: str, callouts, legend, legend_font_size: int =
     canvas.save(IMAGES / target)
 
 
-def with_go_block(source: str = "desktop-turns.png", target: str = "desktop-turns-go.png") -> None:
-    """Insert the compact Go block the real Turns panel renders above the summary.
-
-    The demo capture predates the allowance fixture, so the block is rendered in
-    the same mono font and theme, and the session content moves down by its
-    height. The raw capture stays untouched.
-    """
-    image = Image.open(IMAGES / source).convert("RGBA")
-    shift = 86
-    body = image.crop((620, 138, 1140, 410))
-    draw = ImageDraw.Draw(image)
-    draw.rectangle((620, 138, 1140, 138 + shift), fill=BG)
-    image.paste(body, (620, 138 + shift))
-
-    draw = ImageDraw.Draw(image)
-    mono = ImageFont.truetype(MONO, 13)
-    block = [
-        ("OpenCode Go", ACCENT),
-        ("5h 2% · week 9% · month 40%", TEXT),
-        ("forecast ~75% at reset", MUTED),
-        ("renews 17 Dec 12:25", MUTED),
-    ]
-    for index, (text, color) in enumerate(block):
-        draw.text((637, 144 + index * 18), text, font=mono, fill=color)
-    draw.line((637, 216, 1128, 216), fill=BORDER, width=1)
-    image.save(IMAGES / target)
-
-
 annotate(
     "desktop-overview.png",
     "desktop-overview-annotated.png",
     [
         {
             "number": 1,
-            "rect": (527, 85, 596, 113),
-            "marker": (511, 99),
-            "line_end": (527, 99),
-            "color": MONEY,
-        },
-        {
-            "number": 2,
-            "rect": (631, 104, 735, 132),
-            "marker": (749, 118),
-            "line_end": (735, 118),
+            "rect": (388, 88, 538, 132),
+            "marker": (551, 110),
+            "line_end": (538, 110),
             "color": ACCENT,
         },
         {
+            "number": 2,
+            "rect": (6, 246, 939, 736),
+            "marker": (24, 751),
+            "line_end": (24, 736),
+            "color": MONEY,
+        },
+        {
             "number": 3,
-            "rect": (631, 369, 729, 390),
-            "marker": (743, 380),
-            "line_end": (729, 380),
+            "rect": (6, 760, 939, 996),
+            "marker": (24, 1011),
+            "line_end": (24, 996),
             "color": ACCENT,
         },
         {
             "number": 4,
-            "rect": (630, 516, 736, 535),
-            "marker": (750, 526),
-            "line_end": (736, 526),
+            "rect": (6, 1068, 939, 1338),
+            "marker": (928, 1054),
+            "line_end": (928, 1068),
             "color": ACCENT,
         },
     ],
     [
-        {"number": 1, "text": "Session spend", "color": MONEY},
-        {"number": 2, "text": "Usage insights panel", "color": ACCENT},
-        {"number": 3, "text": "Session totals", "color": ACCENT},
-        {"number": 4, "text": "Data coverage", "color": ACCENT},
+        {"number": 1, "text": "Usage insights panel", "color": ACCENT},
+        {"number": 2, "text": "All-time cache and totals", "color": MONEY},
+        {"number": 3, "text": "Activity chart", "color": ACCENT},
+        {"number": 4, "text": "This session totals", "color": ACCENT},
     ],
 )
 
-with_go_block()
-
 annotate(
-    "desktop-turns-go.png",
-    "desktop-turns-go-annotated.png",
+    "desktop-turns.png",
+    "desktop-turns-annotated.png",
     [
         {
             "number": 1,
-            "marker": (829, 186),
-            "line_end": (815, 186),
-            "color": MONEY,
+            "rect": (588, 88, 752, 132),
+            "marker": (765, 110),
+            "line_end": (752, 110),
+            "color": ACCENT,
         },
         {
             "number": 2,
-            "marker": (813, 204),
-            "line_end": (799, 204),
+            "rect": (6, 190, 939, 604),
+            "marker": (24, 619),
+            "line_end": (24, 604),
             "color": MONEY,
         },
         {
             "number": 3,
-            "rect": (645, 277, 888, 319),
-            "marker": (902, 298),
-            "line_end": (888, 298),
+            "rect": (6, 629, 939, 865),
+            "marker": (24, 880),
+            "line_end": (24, 865),
             "color": ACCENT,
         },
         {
             "number": 4,
-            "rect": (630, 331, 881, 406),
-            "marker": (895, 345),
-            "line_end": (881, 345),
+            "rect": (6, 890, 939, 1166),
+            "marker": (24, 1181),
+            "line_end": (24, 1166),
             "color": ACCENT,
         },
     ],
     [
-        {"number": 1, "text": "Go forecast", "color": MONEY},
-        {"number": 2, "text": "Renewal date", "color": MONEY},
-        {"number": 3, "text": "Request TPS, TTFT and spend", "color": ACCENT},
-        {
-            "number": 4,
-            "text": "Turn: tokens, hit, TPS, TTFT, cost",
-            "color": ACCENT,
-        },
+        {"number": 1, "text": "Turns insights panel", "color": ACCENT},
+        {"number": 2, "text": "Session summary", "color": MONEY},
+        {"number": 3, "text": "Tokens per turn", "color": ACCENT},
+        {"number": 4, "text": "Turn cards: cost and stats", "color": ACCENT},
     ],
 )
 
-(IMAGES / "desktop-turns-go.png").unlink()
+old = IMAGES / "desktop-turns-go-annotated.png"
+if old.exists():
+    old.unlink()
 
-print("wrote desktop-overview-annotated.png and desktop-turns-go-annotated.png")
+print("wrote desktop-overview-annotated.png and desktop-turns-annotated.png")

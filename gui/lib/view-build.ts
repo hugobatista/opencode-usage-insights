@@ -1886,7 +1886,7 @@ function turnRow(turn: TurnUsage, options: TurnViewOptions): NativeRow {
     {
       label: labels.input,
       text: `${formatTokens(display.input)}${display.prompt !== display.input ? ` (${formatTokens(display.prompt)})` : ""}`,
-      width: 86,
+      width: 106,
       help: "uncached part: fresh input + cache writes",
     },
     {

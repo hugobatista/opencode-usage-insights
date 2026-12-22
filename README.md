@@ -10,7 +10,7 @@ plugin keeps it in view. A telemetry line after each turn, the session's running
 spend, and a `/usage-insights` panel for cost, tokens, prompt-cache reuse and
 latency — in the TUI and in OpenCode Desktop.
 
-![Annotated Overview: session spend, Usage insights, session totals and data coverage](docs/images/desktop-overview-annotated.png)
+![Annotated Overview: Usage insights panel, all-time cache and totals, activity and this session totals](docs/images/desktop-overview-annotated.png)
 
 ```sh
 opencode plugin add opencode-usage-insights
@@ -112,9 +112,9 @@ across the window's servers. Cross-server live data is not supported in 2.6.7
 
 ## See it in action
 
-![Annotated Turns insights: Go forecast and renewal, request TPS/TTFT/spend and one line per turn](docs/images/desktop-turns-go-annotated.png)
+![Annotated Turns insights: session summary, tokens per turn chart and turn cards](docs/images/desktop-turns-annotated.png)
 
-*Turns insights: the Go forecast and renewal, the session summary, the tokens-per-turn chart and one compact card per turn with tokens, cache hit, TPS, RTPS, TTFT and cost.*
+*Turns insights: the session summary, the tokens-per-turn chart and one compact card per turn with cost, tokens, cache hit, TPS, RTPS, TTFT and Δ.*
 
 ![The TUI overview: steps, tokens, cache hit rate, TPS, TTFT and cost](docs/images/panel-overview.png)
 

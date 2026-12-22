@@ -349,7 +349,7 @@ describe("native Desktop renderer", () => {
               statRows: [
                 [
                   { label: "hit", text: "99.9%", meter: 0.999, meterTone: "success", meterWidth: 76, width: 132, help: "cached / prompt" },
-                  { label: "in", text: "193 (351.2k)", width: 86, help: "uncached part" },
+                  { label: "in", text: "193 (351.2k)", width: 106, help: "uncached part" },
                 ],
                 [
                   { label: "tps", text: "184", width: 56, help: "output / time" },
@@ -396,7 +396,7 @@ describe("native Desktop renderer", () => {
     // Fixed-width stat slots align values across cards and carry hover help.
     const hitStat = nodes(cards[0]!, (entry) => entry.type === "row" && entry.props.w === 132)[0]!
     expect(hitStat.props.help).toBe("cached / prompt")
-    const inStat = nodes(cards[0]!, (entry) => entry.type === "row" && entry.props.w === 86)[0]!
+    const inStat = nodes(cards[0]!, (entry) => entry.type === "row" && entry.props.w === 106)[0]!
     expect(inStat.props.help).toBe("uncached part")
     // The two stat groups render as separate rows rather than one dense line.
     const fullRows = nodes(cards[0]!, (entry) => entry.type === "row" && entry.props.w === "full")
