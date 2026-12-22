@@ -27,6 +27,7 @@ import {
   type NativeChartColumn,
   type NativeMetric,
   type NativePair,
+  type NativeSegment,
   type NativeTableCell,
   type NativeTableColumn,
   type NativeTableRow,
@@ -46,26 +47,26 @@ function meterToneOf(key: FixedContextRowKey): NativeTone {
 }
 
 const CONTEXT_FIELDS: readonly NativeTableColumn[] = [
-  { key: "part", label: "part", grow: 1.75 },
-  { key: "perRequest", label: "per req", align: "right", grow: 1.2 },
-  { key: "inPeriod", label: "in period", align: "right", grow: 1.35 },
-  { key: "reread", label: "re-read", align: "right", grow: 1.2 },
-  { key: "share", label: "share", align: "right", grow: 1.55 },
+  { key: "part", label: "part", grow: 1.75, help: "Fixed context category." },
+  { key: "perRequest", label: "per req", align: "right", grow: 1.2, help: "Tokens carried on every request before your message." },
+  { key: "inPeriod", label: "in period", align: "right", grow: 1.35, help: "Tokens sent across the period: per request × covered steps." },
+  { key: "reread", label: "re-read", align: "right", grow: 1.2, help: "Growth carried into later steps of the same chain (≈)." },
+  { key: "share", label: "share", align: "right", grow: 1.55, help: "Share of the total fixed context." },
 ]
 
 const LIVE_ITEM_FIELDS: readonly NativeTableColumn[] = [
-  { key: "item", label: "item", grow: 2 },
-  { key: "primary", label: "tokens", align: "right", grow: 1.05 },
-  { key: "share", label: "share", align: "right", grow: 1.4 },
-  { key: "ref", label: "ref", grow: 1.15, hideBelow: 430 },
+  { key: "item", label: "item", grow: 2, help: "Item reported by the host for this category." },
+  { key: "primary", label: "tokens", align: "right", grow: 1.05, help: "Tokens the host attributes to this item." },
+  { key: "share", label: "share", align: "right", grow: 1.4, help: "Share of this category's tokens." },
+  { key: "ref", label: "ref", grow: 1.15, hideBelow: 430, help: "Source reference reported by the host." },
 ]
 
 const SETUP_ITEM_FIELDS: readonly NativeTableColumn[] = [
-  { key: "item", label: "item", grow: 2 },
-  { key: "primary", label: "per request", align: "right", grow: 1.25 },
-  { key: "inPeriod", label: "in period", align: "right", grow: 1.15 },
-  { key: "share", label: "share", align: "right", grow: 1.4 },
-  { key: "ref", label: "ref", grow: 1.1, hideBelow: 520 },
+  { key: "item", label: "item", grow: 2, help: "Item in the fixed prefix sent with every request." },
+  { key: "primary", label: "per request", align: "right", grow: 1.25, help: "Tokens this item adds to every request." },
+  { key: "inPeriod", label: "in period", align: "right", grow: 1.15, help: "Tokens this item sent across the period." },
+  { key: "share", label: "share", align: "right", grow: 1.4, help: "Share of the total fixed context." },
+  { key: "ref", label: "ref", grow: 1.1, hideBelow: 520, help: "Source reference reported by the host." },
 ]
 
 function shareCell(share: number | undefined, tone: NativeTone, digits = 0): NativeTableCell {
@@ -277,13 +278,24 @@ export function contextBlocks(state: FixedContextState): NativeBlock[] {
     const cacheHit = contextCacheHitOf(session)
     const percent = limit !== undefined && limit > 0 ? (measured ?? 0) / limit : undefined
     const ratioTone: NativeTone = percent !== undefined && percent >= 0.9 ? "warning" : "base"
-    const segments = FIXED_CONTEXT_ROW_KEYS.map((key) => ({
-      value: session.rows[key] ?? 0,
-      tone: categoryTone(key),
-    })).filter((segment) => segment.value > 0)
     const capacity = limit !== undefined && limit > 0 ? limit : (measured ?? 0)
+    const segments: NativeSegment[] = FIXED_CONTEXT_ROW_KEYS.map((key) => {
+      const value = session.rows[key] ?? 0
+      const share = measured !== undefined && measured > 0 ? value / measured : undefined
+      return {
+        value,
+        tone: categoryTone(key),
+        help: `${FIXED_CONTEXT_ROW_NAMES[key]} · ${formatTokens(value)} · ${formatPercent(share, 0)} of live context`,
+      }
+    }).filter((segment) => segment.value > 0)
     const unused = Math.max(0, capacity - (measured ?? 0))
-    if (unused > 0 && segments.length > 0) segments.push({ value: unused, tone: "muted" })
+    if (unused > 0 && segments.length > 0) {
+      segments.push({
+        value: unused,
+        tone: "muted",
+        help: `unused window capacity · ${formatTokens(unused)}`,
+      })
+    }
     blocks.push({
       kind: "composition",
       title: "Live context",
@@ -293,6 +305,7 @@ export function contextBlocks(state: FixedContextState): NativeBlock[] {
           ? `${percentOf(percent)} of window · ${formatTokens(measured ?? 0)} / ${formatTokens(limit ?? 0)}`
           : `${formatTokens(measured ?? 0)} tokens`,
       ratioTone,
+      help: "The live context snapshot: fixed context categories plus unused window capacity.",
       segments,
       ...(cacheHit !== undefined
         ? {
@@ -300,6 +313,7 @@ export function contextBlocks(state: FixedContextState): NativeBlock[] {
               {
                 label: `cache hit ${formatPercent(cacheHit, 2)}`,
                 tone: cacheHit >= 0.85 ? "success" : "warning",
+                help: "cached prompt tokens / whole prompt of the live snapshot",
               },
             ],
           }
@@ -307,28 +321,74 @@ export function contextBlocks(state: FixedContextState): NativeBlock[] {
     })
     const meta: NativePair[] = []
     if (session.window?.compactionTrigger !== undefined) {
-      meta.push({ label: "trigger", value: formatTokens(session.window.compactionTrigger) })
+      meta.push({
+        label: "trigger",
+        value: formatTokens(session.window.compactionTrigger),
+        help: "context-window threshold that triggers compaction",
+      })
     }
-    if (session.window?.reserve !== undefined) meta.push({ label: "reserve", value: formatTokens(session.window.reserve) })
+    if (session.window?.reserve !== undefined) {
+      meta.push({
+        label: "reserve",
+        value: formatTokens(session.window.reserve),
+        help: "window tokens kept in reserve before compaction",
+      })
+    }
     if (session.compactionCount !== undefined || session.compacted !== undefined) {
-      meta.push({ label: "compacted", value: `${formatCount(session.compactionCount ?? 0)}×` })
+      meta.push({
+        label: "compacted",
+        value: `${formatCount(session.compactionCount ?? 0)}×`,
+        help: "times the host compacted this session's context",
+      })
     }
     if (session.estimatedTotal !== undefined && Math.abs(session.estimatedTotal - (measured ?? 0)) > 1) {
-      meta.push({ label: "total", value: `≈ ${formatTokens(session.estimatedTotal)}` })
+      meta.push({
+        label: "total",
+        value: `≈ ${formatTokens(session.estimatedTotal)}`,
+        help: "host-estimated total prompt tokens (may differ from the measured breakdown)",
+      })
     }
     if (session.window?.lastOutput !== undefined) {
-      meta.push({ label: "last out", value: formatTokens(session.window.lastOutput) })
+      meta.push({
+        label: "last out",
+        value: formatTokens(session.window.lastOutput),
+        help: "visible output tokens of the last step",
+      })
     }
     if (session.window?.lastReasoning !== undefined) {
-      meta.push({ label: "last thinking", value: formatTokens(session.window.lastReasoning) })
+      meta.push({
+        label: "last thinking",
+        value: formatTokens(session.window.lastReasoning),
+        help: "reasoning tokens of the last step",
+      })
     }
-    if (session.throughSeq !== undefined) meta.push({ label: "through", value: `#${session.throughSeq}` })
-    if (session.cache?.misses !== undefined) meta.push({ label: "cache misses", value: formatCount(session.cache.misses) })
+    if (session.throughSeq !== undefined) {
+      meta.push({
+        label: "through",
+        value: `#${session.throughSeq}`,
+        help: "last step sequence included in this measurement",
+      })
+    }
+    if (session.cache?.misses !== undefined) {
+      meta.push({
+        label: "cache misses",
+        value: formatCount(session.cache.misses),
+        help: "cache misses reported by the host for this session",
+      })
+    }
     if (session.media !== undefined) {
-      meta.push({ label: "media", value: `${formatCount(session.media.count)} · ${(session.media.bytes / 1024).toFixed(1)} KB` })
+      meta.push({
+        label: "media",
+        value: `${formatCount(session.media.count)} · ${(session.media.bytes / 1024).toFixed(1)} KB`,
+        help: "images and attachments included in the live context",
+      })
     }
-    if (session.window?.model !== undefined) meta.push({ label: "model", value: session.window.model })
-    if (meta.length > 0) blocks.push({ kind: "kv", pairs: meta })
+    if (session.window?.model !== undefined) {
+      meta.push({ label: "model", value: session.window.model, help: "model that produced the measured context" })
+    }
+    if (meta.length > 0) {
+      blocks.push({ kind: "kv", pairs: meta, help: "Live context metadata reported by the host." })
+    }
   }
 
   if (state.loading) blocks.push({ kind: "text", text: "refreshing…" })
@@ -373,12 +433,35 @@ export function contextBlocks(state: FixedContextState): NativeBlock[] {
       const group = steps.slice(start, start + bucket)
       let total = 0
       let primary: FixedContextRowKey | undefined
+      let primaryLabel: string | undefined
       for (let offset = 0; offset < group.length; offset += 1) {
         const step = group[offset]!
         total += useDelta ? positive[start + offset]! : Math.max(0, step.prompt)
-        if (primary === undefined && step.primary !== undefined) primary = step.primary
+        if (primary === undefined && step.primary !== undefined) {
+          primary = step.primary
+          primaryLabel = step.label ?? FIXED_CONTEXT_ROW_NAMES[step.primary]
+        }
       }
-      columns.push({ segments: [{ value: total, tone: primary !== undefined ? categoryTone(primary) : "accent" }] })
+      const firstSeq = group[0]!.seq ?? start + 1
+      const lastSeq = group[group.length - 1]!.seq ?? start + group.length
+      const span = group.length > 1 ? `#${firstSeq}–#${lastSeq}` : `#${firstSeq}`
+      const parts = [
+        span,
+        ...(group.length > 1 ? [count(group.length, "step")] : []),
+        useDelta ? `+${formatTokens(total)} added` : `${formatTokens(total)} context`,
+        ...(primaryLabel !== undefined ? [`primary ${primaryLabel}`] : []),
+      ]
+      const detail = parts.join(" · ")
+      columns.push({
+        label: detail,
+        segments: [
+          {
+            value: total,
+            tone: primary !== undefined ? categoryTone(primary) : "accent",
+            help: detail,
+          },
+        ],
+      })
     }
     const first = steps[0]!.seq
     const last = steps[steps.length - 1]!.seq
@@ -387,6 +470,9 @@ export function contextBlocks(state: FixedContextState): NativeBlock[] {
       kind: "chart",
       title: "Added over time",
       caption: `${count(steps.length, "step")}${useDelta && maxDelta > 0 ? ` · peak +${formatTokens(maxDelta)}` : ""}`,
+      help: useDelta
+        ? "Context growth added between steps, coloured by the primary item that grew."
+        : "Context prompt size over the session's steps.",
       columns,
       axis: [
         { index: 0, text: first !== undefined ? `#${first}` : "#1" },
@@ -401,8 +487,18 @@ export function contextBlocks(state: FixedContextState): NativeBlock[] {
   if (table !== undefined && measurements.length > 0) {
     const coverage = table.totalSteps > 0 ? table.coveredSteps / table.totalSteps : 0
     const metrics: NativeMetric[] = [
-      { label: "agents", text: count(table.agents, "agent"), value: table.agents },
-      { label: "coverage", text: formatPercent(coverage, 0), value: coverage },
+      {
+        label: "agents",
+        text: count(table.agents, "agent"),
+        value: table.agents,
+        help: "Agents sampled in this range.",
+      },
+      {
+        label: "coverage",
+        text: formatPercent(coverage, 0),
+        value: coverage,
+        help: "Share of steps in the range covered by the measured samples.",
+      },
       {
         label: "per request",
         text: `≈ ${formatTokens(table.perRequest)}${table.estimated ? " (estimated)" : ""}`,
@@ -422,8 +518,10 @@ export function contextBlocks(state: FixedContextState): NativeBlock[] {
           {
             label: "context window",
             value: `${formatTokens(table.window.measured)} / ${formatTokens(table.window.limit)}${trigger}`,
+            help: "Measured fixed prefix / model context window, with the compaction trigger when the host reports it.",
           },
         ],
+        help: "Context window reported by the host.",
       })
     }
   }
@@ -470,10 +568,27 @@ export function contextRowDetailView(state: FixedContextState, rowKey: FixedCont
     const bucketCount = session.counts[rowKey] ?? names.length
     const ratio = measured > 0 ? tokens / measured : undefined
     const metrics: NativeMetric[] = [
-      { label: "tokens", text: formatTokens(tokens), value: tokens },
-      { label: "of live context", text: formatPercent(ratio, 1), value: ratio },
+      {
+        label: "tokens",
+        text: formatTokens(tokens),
+        value: tokens,
+        help: "Tokens in this category in the live context snapshot.",
+      },
+      {
+        label: "of live context",
+        text: formatPercent(ratio, 1),
+        value: ratio,
+        help: "Share of the measured live context.",
+      },
     ]
-    if (bucketCount > 0) metrics.push({ label: "items", text: count(bucketCount, "item"), value: bucketCount })
+    if (bucketCount > 0) {
+      metrics.push({
+        label: "items",
+        text: count(bucketCount, "item"),
+        value: bucketCount,
+        help: "Items reported by the host for this category.",
+      })
+    }
     blocks.push({ kind: "metrics", metrics })
     if (session.promptSource !== "live") {
       blocks.push({ kind: "text", text: "host reported an estimated prompt composition (≈)" })
@@ -528,8 +643,18 @@ export function contextRowDetailView(state: FixedContextState, rowKey: FixedCont
       blocks.push({
         kind: "metrics",
         metrics: [
-          { label: "tokens per request", text: formatTokens(tokens), value: tokens },
-          { label: "of live context", text: formatPercent(ratio, 1), value: ratio },
+          {
+            label: "tokens per request",
+            text: formatTokens(tokens),
+            value: tokens,
+            help: "Tokens in this category carried on every request.",
+          },
+          {
+            label: "of live context",
+            text: formatPercent(ratio, 1),
+            value: ratio,
+            help: "Share of the measured live context.",
+          },
         ],
       })
       const mark = session.promptSource === "live" ? "" : "≈"
@@ -558,15 +683,33 @@ export function contextRowDetailView(state: FixedContextState, rowKey: FixedCont
   }
   const mark = table.estimated ? "≈" : ""
   const metrics: NativeMetric[] = [
-    { label: "per request", text: `${formatTokens(row?.perRequest ?? 0)}${mark}`, value: row?.perRequest ?? 0 },
+    {
+      label: "per request",
+      text: `${formatTokens(row?.perRequest ?? 0)}${mark}`,
+      value: row?.perRequest ?? 0,
+      help: "Tokens in this category carried on every request before your message.",
+    },
     {
       label: "in period",
       text: `${formatTokens((row?.inPeriod ?? 0) + (growth?.entered ?? 0))}${mark}`,
       value: (row?.inPeriod ?? 0) + (growth?.entered ?? 0),
+      help: "Tokens sent across the period: fixed per request × covered steps, plus growth.",
     },
-    { label: "of setup", text: formatPercent(row?.share, 0), value: row?.share },
+    {
+      label: "of setup",
+      text: formatPercent(row?.share, 0),
+      value: row?.share,
+      help: "Share of the total fixed context across the measured samples.",
+    },
   ]
-  if (row?.count !== undefined) metrics.push({ label: "items", text: count(row.count, "item"), value: row.count })
+  if (row?.count !== undefined) {
+    metrics.push({
+      label: "items",
+      text: count(row.count, "item"),
+      value: row.count,
+      help: "Distinct items attributed to this category.",
+    })
+  }
   blocks.push({ kind: "metrics", metrics })
   const covered = table.totalSteps > 0 ? table.coveredSteps / table.totalSteps : 0
   blocks.push({

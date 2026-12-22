@@ -15,6 +15,7 @@ import {
   DEFAULT_SETTINGS,
   PANEL_VIEWS,
   defaultSort,
+  desktopViewOrder,
   parseArgs,
   sanitizeSettings,
   type PanelSettings,
@@ -22,6 +23,7 @@ import {
 } from "./lib/panel-data"
 import { quotaNameOf } from "./lib/quota"
 import { errorMessage } from "./lib/text"
+import { VIEW_MENU_ID, renderViewMenu, type ViewPopoverService } from "./view-menu"
 
 const SAVE_DEBOUNCE_SECONDS = 0.2
 const REFRESH_THROTTLE_MS = 300
@@ -37,6 +39,13 @@ module.exports = plugin.defineWindow((ctx) => {
   const Dialog = ctx.GetService("Dialog")
   const Toast = ctx.GetService("Toast")
   const System = ctx.GetService("System")
+  let Popover: ViewPopoverService | undefined
+  try {
+    Popover = ctx.GetService("Popover") as unknown as ViewPopoverService
+  } catch {
+    Popover = undefined
+  }
+  const hasViewPopover = Popover !== undefined && typeof ctx.AddPopover === "function"
 
   const changed = ctx.CreateSignal()
   const panelStore = Store.Value("panel", DEFAULT_SETTINGS)
@@ -457,7 +466,33 @@ module.exports = plugin.defineWindow((ctx) => {
     bumpRefresh,
     openUsage,
     openTurns,
+    ...(hasViewPopover ? { popover: Popover } : {}),
   })
+
+  if (hasViewPopover && Popover !== undefined) {
+    const popover = Popover
+    ctx.AddPopover({
+      id: VIEW_MENU_ID,
+      title: t("panel.view"),
+      width: 240,
+      render: () =>
+        renderViewMenu({
+          views: desktopViewOrder(views()),
+          current: getPanelSettings().view,
+          title: t("panel.view"),
+          labelOf: (view) => t(`view.${view}`),
+          onPick: (view) => {
+            updatePanelSettings((draft) => {
+              draft.view = view
+              draft.sort = defaultSort(view)
+              draft.sortDesc = true
+            })
+            popover.Close()
+            changed.Fire()
+          },
+        }),
+    })
+  }
 
   settingsPage = createSettingsPage({
     server: Server,

@@ -48,6 +48,7 @@ import { renderGoQuotaView, renderLines, statusMessage, toolButton } from "./ui"
 import { renderGoCompactView, renderNativeView } from "./native"
 import { contextBlocks, contextRowDetailView } from "./lib/context-view"
 import { replaceContextSlot, type NativeView } from "./lib/view-model"
+import { VIEW_MENU_ID, type ViewPopoverService } from "./view-menu"
 
 const WIDTH_SETTLE_SECONDS = 0.3
 const LINE_GUTTER = 24
@@ -74,6 +75,8 @@ export type PanelsDeps = {
   readonly bumpRefresh: () => void
   readonly openUsage: (sessionId: string, view?: PanelView, toggle?: boolean) => void
   readonly openTurns: (sessionId: string) => void
+  /** Host popover service; absent on older hosts, which keep the native select. */
+  readonly popover?: ViewPopoverService | undefined
 }
 
 type QuotaEntry = {
@@ -880,25 +883,48 @@ export function createPanels(deps: PanelsDeps) {
   ): UiNode[] {
     const controls: UiNode[] = []
     const views = deps.getViews()
-    controls.push(
-      ui.select({
-        key: "usage-view",
-        label: t("panel.view"),
-        value: view,
-        options: desktopViewOrder(views).map((name) => ({ value: name, label: t(`view.${name}`) })),
-        onChange: (event) => {
-          const next = event.value as PanelView | undefined
-          if (next === undefined) return
-          updatePanel((draft) => {
-            draft.view = next
-            draft.sort = defaultSort(next)
-            draft.sortDesc = true
-          })
-          state.detail = undefined
-          deps.changed.Fire()
-        },
-      }),
-    )
+    if (deps.popover !== undefined) {
+      const popover = deps.popover
+      controls.push(
+        ui.button({
+          key: "usage-view",
+          text: `${t(`view.${view}`)} ▾`,
+          size: "small",
+          variant: "neutral",
+          help: `${t("panel.view")} · ${views.length} views`,
+          onPress: () => {
+            popover.Toggle({
+              id: VIEW_MENU_ID,
+              anchorKey: "usage-view",
+              triggerKey: "usage-view",
+              side: "bottom",
+              align: "start",
+              gap: 4,
+            })
+          },
+        }),
+      )
+    } else {
+      controls.push(
+        ui.select({
+          key: "usage-view",
+          label: t("panel.view"),
+          value: view,
+          options: desktopViewOrder(views).map((name) => ({ value: name, label: t(`view.${name}`) })),
+          onChange: (event) => {
+            const next = event.value as PanelView | undefined
+            if (next === undefined) return
+            updatePanel((draft) => {
+              draft.view = next
+              draft.sort = defaultSort(next)
+              draft.sortDesc = true
+            })
+            state.detail = undefined
+            deps.changed.Fire()
+          },
+        }),
+      )
+    }
     if (view !== QUOTA_VIEW) {
       controls.push(
         ui.select({

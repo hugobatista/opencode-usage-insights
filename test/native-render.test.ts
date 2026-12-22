@@ -19,6 +19,8 @@ const fakeUi = {
   box: fakeContainer("box"),
   row: fakeContainer("row"),
   col: fakeContainer("col"),
+  listbox: fakeContainer("listbox"),
+  option: fakeContainer("option"),
   text: (content: string | number, props?: Record<string, unknown>): FakeNode => ({
     type: "text",
     props: { ...(props ?? {}), content },
@@ -39,6 +41,7 @@ const fakeUi = {
 mock.module("@opencode/ui", () => ({ default: fakeUi }))
 
 const nativeModulePath = ["..", "gui", "native.ts"].join("/")
+const viewMenuModulePath = ["..", "gui", "view-menu.ts"].join("/")
 const native = (await import(nativeModulePath)) as {
   renderNativeView: (view: NativeView, options?: Record<string, unknown>) => FakeNode
   renderGoCompactView: (options: {
@@ -49,6 +52,17 @@ const native = (await import(nativeModulePath)) as {
     now: number
     onPress?: (() => void) | undefined
   }) => FakeNode | undefined
+}
+const viewMenu = (await import(viewMenuModulePath)) as {
+  renderViewMenu: (options: {
+    views: readonly string[]
+    current: string
+    title: string
+    labelOf: (view: string) => string
+    onPick: (view: string) => void
+  }) => FakeNode
+  VIEW_MENU_MAX_HEIGHT: number
+  VIEW_MENU_ID: string
 }
 
 function walk(node: FakeNode, out: FakeNode[] = []): FakeNode[] {
@@ -90,13 +104,13 @@ describe("native Desktop renderer", () => {
           ratioTone: "success",
           caption: "prompt tokens",
           segments: [
-            { value: 90, tone: "success" },
-            { value: 10, tone: "accent" },
-            { value: 5, tone: "muted" },
+            { value: 90, tone: "success", help: "90k cached" },
+            { value: 10, tone: "accent", help: "10k fresh" },
+            { value: 5, tone: "muted", help: "5k writes" },
           ],
           legend: [
-            { label: "cached 90k", tone: "success" },
-            { label: "cache loss", tone: "warning", loss: true },
+            { label: "cached 90k", tone: "success", help: "read from cache" },
+            { label: "cache loss", tone: "warning", loss: true, help: "lost cached tokens" },
           ],
         },
         {
@@ -145,7 +159,7 @@ describe("native Desktop renderer", () => {
             },
           ],
         },
-        { kind: "kv", title: "Database", pairs: [{ label: "schema", value: "v10" }] },
+        { kind: "kv", title: "Database", pairs: [{ label: "schema", value: "v10", help: "recorder schema" }] },
         { kind: "text", text: "note", tone: "muted" },
         { kind: "callout", title: "Warning", text: "the recorder is writing", tone: "warning" },
       ],
@@ -178,6 +192,10 @@ describe("native Desktop renderer", () => {
     // Loss marker sits above the bar in the chart.
     const lossMarkers = texts(root).filter((text) => text === "⚠")
     expect(lossMarkers.length).toBeGreaterThanOrEqual(1)
+    // Composition segments, legends and kv pairs carry hover explanations.
+    expect(nodes(root, (entry) => entry.props.help === "90k cached")).toHaveLength(1)
+    expect(nodes(root, (entry) => entry.props.help === "read from cache").length).toBeGreaterThan(0)
+    expect(nodes(root, (entry) => entry.props.help === "recorder schema").length).toBeGreaterThan(0)
 
     const button = nodes(root, (entry) => typeof entry.props.onPress === "function")[0]!
     expect(button.props.role).toBe("button")
@@ -213,8 +231,8 @@ describe("native Desktop renderer", () => {
             { index: 3, text: "#100" },
           ],
           legend: [
-            { label: "hit rate", tone: "accent" },
-            { label: "cache loss", tone: "warning", loss: true },
+            { label: "hit rate", tone: "accent", help: "cached / prompt" },
+            { label: "cache loss", tone: "warning", loss: true, help: "lost cached tokens" },
           ],
         },
       ],
@@ -224,6 +242,8 @@ describe("native Desktop renderer", () => {
     const barsRow = nodes(root, (entry) => entry.type === "row" && entry.props.h === 40)[0]!
     expect(texts(markerRow).filter((text) => text === "⚠")).toHaveLength(1)
     expect(texts(barsRow).filter((text) => text.startsWith("⚠"))).toHaveLength(0)
+    expect(nodes(root, (entry) => entry.props.help === "cached / prompt").length).toBeGreaterThan(0)
+    expect(nodes(root, (entry) => entry.props.help === "lost cached tokens").length).toBeGreaterThan(0)
 
     const columns = barsRow.children
     expect(columns).toHaveLength(4)
@@ -258,21 +278,22 @@ describe("native Desktop renderer", () => {
           badge: "⚠ cache loss",
           badgeTone: "warning",
           fields: [
-            { key: "part", label: "part", grow: 1.75 },
-            { key: "perRequest", label: "per req", align: "right", grow: 1.2 },
-            { key: "share", label: "share", align: "right", grow: 1.55 },
+            { key: "part", label: "part", grow: 1.75, help: "context category" },
+            { key: "perRequest", label: "per req", align: "right", grow: 1.2, help: "tokens per request" },
+            { key: "share", label: "share", align: "right", grow: 1.55, help: "share of context" },
             { key: "extra", label: "extra", align: "right", grow: 1, hideBelow: 500 },
           ],
           rows: [
             {
               key: "shell",
               cells: [
-                { text: "Shell", swatch: "success" },
+                { text: "Shell", swatch: "success", help: "shell tool output" },
                 { text: "143.5k" },
                 { text: "37%", meter: 0.37, meterTone: "success" },
                 { text: "hidden" },
               ],
               note: "growth note",
+              help: "Shell category detail",
               row: { kind: "fixedContextRow", value: "shell" },
             },
           ],
@@ -287,11 +308,18 @@ describe("native Desktop renderer", () => {
     expect(allTexts).not.toContain("hidden")
 
     const clickable = nodes(root, (entry) => entry.props.role === "button")[0]!
+    expect(clickable.props.help).toBe("Shell category detail")
     const swatch = nodes(clickable, (entry) => entry.type === "box" && entry.props.w === 8 && entry.props.radius === 999)[0]
     expect(swatch?.props.fill).toBe("status-success")
+    expect(swatch?.props.help).toBe("shell tool output")
     const shareMeter = nodes(clickable, (entry) => entry.props.label === "37%")[0]!
     expect(shareMeter.props.clip).toBe(true)
     expect(shareMeter.children[0]?.props.w).toBe("37%")
+    // Cells without their own help inherit the column header explanation.
+    expect(nodes(clickable, (entry) => entry.props.help === "share of context").length).toBeGreaterThan(0)
+    expect(nodes(root, (entry) => entry.type === "text" && entry.props.content === "per req")[0]?.props.help).toBe(
+      "tokens per request",
+    )
     ;(clickable.props.onPress as () => void)()
     expect(drilled).toEqual([{ kind: "fixedContextRow", value: "shell" }])
 
@@ -437,5 +465,48 @@ describe("native Desktop renderer", () => {
     expect(
       native.renderGoCompactView({ state: { kind: "none", reason: "subscription" }, loading: false, name: "Go", now }),
     ).toBeUndefined()
+  })
+
+  test("renders the scrollable view menu with every view and a selection callback", () => {
+    const picked: string[] = []
+    const views = ["overview", "go", "models", "tokens", "cache", "periods", "latency", "sessions", "turns", "db"]
+    const menu = viewMenu.renderViewMenu({
+      views,
+      current: "overview",
+      title: "View",
+      labelOf: (view) => view.toUpperCase(),
+      onPick: (view) => picked.push(view),
+    })
+    // The popover draws its own card surface and explicit width; the host
+    // popover frame is transparent in some Desktop versions.
+    expect(menu.type).toBe("col")
+    expect(menu.props.w).toBe(232)
+    expect(menu.props.fill).toBe("surface-2")
+    const listbox = menu.children[0]!
+    expect(listbox.type).toBe("listbox")
+    expect(listbox.props.w).toBe("full")
+    expect(listbox.props.maxH).toBe(viewMenu.VIEW_MENU_MAX_HEIGHT)
+    expect(listbox.props.scrollY).toBe(true)
+    expect(listbox.props.focusGroup).toBe(true)
+    expect(listbox.props.role).toBeUndefined()
+    expect(listbox.children).toHaveLength(views.length)
+    expect(listbox.children[0]?.props.w).toBe("full")
+    expect(listbox.children[0]?.props.selected).toBe(true)
+    expect(listbox.children[0]?.props.fill).toBe("surface-selected")
+    expect(listbox.children[1]?.props.selected).toBe(false)
+    expect(listbox.children[1]?.props.fill).toBeUndefined()
+    expect(listbox.children[0]?.props.role).toBeUndefined()
+    const optionText = nodes(listbox.children[0]!, (entry) => entry.type === "text" && entry.props.content === "OVERVIEW")[0]!
+    expect(optionText.props.size).toBe(14)
+    expect(optionText.props.lineHeight).toBe(20)
+    expect(optionText.props.weight).toBeUndefined()
+    expect(optionText.props.color).toBe("text-chrome")
+    const check = nodes(listbox.children[0]!, (entry) => entry.type === "text" && entry.props.content === "✓")[0]!
+    expect(check.props.color).toBe("text-chrome")
+    expect(texts(menu)).toContain("OVERVIEW")
+    expect(texts(menu)).toContain("✓")
+    ;(listbox.children[2]!.props.onPress as () => void)()
+    expect(picked).toEqual(["models"])
+    expect(viewMenu.VIEW_MENU_ID).toBe("usage-views")
   })
 })

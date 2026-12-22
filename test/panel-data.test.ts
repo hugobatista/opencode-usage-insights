@@ -381,6 +381,7 @@ describe("overviewLines", () => {
           models: 3,
           providers: 2,
           missingModel: 1,
+          missingProvider: 0,
           unsettled: 0,
           missingTps: 1,
           missingFirstToken: 6,

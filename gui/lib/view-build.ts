@@ -42,6 +42,7 @@ import {
 import { billedTokens, modelKey } from "./usage"
 import {
   LOSS_BADGE,
+  PROMPT_LEGEND_HELP,
   lossBadge,
   lossLegend,
   nativeTone,
@@ -104,6 +105,27 @@ type ScopeUsage = {
 }
 
 const HEADING_TONE: NativeTone = "accent"
+
+const COLUMN_HELP = {
+  model: "Model and variant (or model family).",
+  provider: "Provider id, or unknown when the step had none.",
+  agent: "Agent that produced the step.",
+  steps: "Steps recorded in this selection.",
+  sessions: "Sessions with at least one step in this selection.",
+  prompts: "Prompts recorded in this selection.",
+  prompt: "Everything the provider saw: cached + fresh + writes.",
+  cached: "Prompt tokens read from the provider prompt cache.",
+  write: "Prompt tokens written into the provider prompt cache.",
+  hit: "cached / prompt, weighted over the selection.",
+  hitP50: "Median of the per-step cache hit rate: spots a split pattern.",
+  out: "Everything generated: visible output + reasoning.",
+  cost: "Money, not tokens: a turn sums every step; $0 is left out.",
+  share: "Share of prompt tokens in the selection.",
+  tps: "Tokens/second from first streamed token to last chunk (p50).",
+  ttft: "Milliseconds from request dispatch to first streamed token (p50).",
+  wall: "Request to completed step (p50).",
+  stream: "Request to last streamed chunk (p50).",
+} as const
 
 function spendText(usage: { cost: number; listCost: number }, estimates: boolean): string {
   return (estimates ? formatMoney(usage.cost, usage.listCost) : undefined) ?? formatCost(usage.cost)
@@ -189,9 +211,9 @@ function scopeBlocks(usage: ScopeUsage, scope: "all" | "session", estimates: boo
   const buckets = usageBuckets(usage)
   const fresh = Math.max(0, buckets.prompt - buckets.cached - buckets.cacheWrite)
   const segments = [
-    { value: buckets.cached, tone: "success" as NativeTone },
-    { value: fresh, tone: "accent" as NativeTone },
-    { value: buckets.cacheWrite, tone: "muted" as NativeTone },
+    { value: buckets.cached, tone: "success" as NativeTone, help: `${formatTokens(buckets.cached)} cached · ${formatPercent(buckets.hit, 1)} of prompt` },
+    { value: fresh, tone: "accent" as NativeTone, help: `${formatTokens(fresh)} fresh · ${formatPercent(buckets.prompt > 0 ? fresh / buckets.prompt : undefined, 1)} of prompt` },
+    { value: buckets.cacheWrite, tone: "muted" as NativeTone, help: `${formatTokens(buckets.cacheWrite)} cache writes · ${formatPercent(buckets.prompt > 0 ? buckets.cacheWrite / buckets.prompt : undefined, 1)} of prompt` },
   ].filter((segment) => segment.value > 0)
   const composition: NativeBlock = {
     kind: "composition",
@@ -200,9 +222,9 @@ function scopeBlocks(usage: ScopeUsage, scope: "all" | "session", estimates: boo
     ratioTone: hitViewTone(buckets.hit),
     segments,
     legend: [
-      { label: `cached ${formatTokens(buckets.cached)}`, tone: "success" },
-      { label: `fresh ${formatTokens(fresh)}`, tone: "accent" },
-      { label: `write ${formatTokens(buckets.cacheWrite)}`, tone: "muted" },
+      { label: `cached ${formatTokens(buckets.cached)}`, tone: "success", help: PROMPT_LEGEND_HELP.cached },
+      { label: `fresh ${formatTokens(fresh)}`, tone: "accent", help: PROMPT_LEGEND_HELP.fresh },
+      { label: `write ${formatTokens(buckets.cacheWrite)}`, tone: "muted", help: PROMPT_LEGEND_HELP.write },
     ],
   }
   const window = scope === "session" ? "this session" : "this range"
@@ -318,26 +340,53 @@ function activityBlock(activity: readonly ActivityPoint[]): NativeBlock | undefi
   if (activity.length <= 1) return undefined
   const bucket = chartBucketSize(activity.length)
   const points: ActivityPoint[] = []
+  const columns: NativeChartColumn[] = []
   for (let start = 0; start < activity.length; start += bucket) {
     const group = activity.slice(start, start + bucket)
     const first = group[0]!
-    points.push({
-      at: first.at,
-      bucketMs: first.bucketMs,
-      steps: group.reduce((sum, point) => sum + point.steps, 0),
-      fresh: group.reduce((sum, point) => sum + point.fresh, 0),
-      cached: group.reduce((sum, point) => sum + point.cached, 0),
-      write: group.reduce((sum, point) => sum + point.write, 0),
+    const last = group[group.length - 1]!
+    const steps = group.reduce((sum, point) => sum + point.steps, 0)
+    const fresh = group.reduce((sum, point) => sum + point.fresh, 0)
+    const cached = group.reduce((sum, point) => sum + point.cached, 0)
+    const write = group.reduce((sum, point) => sum + point.write, 0)
+    const point: ActivityPoint = { at: first.at, bucketMs: first.bucketMs, steps, fresh, cached, write }
+    points.push(point)
+    const prompt = cached + fresh + write
+    const hit = prompt > 0 ? cached / prompt : undefined
+    const firstLabel = bucketLabel(first.at, first.bucketMs)
+    const lastLabel = bucketLabel(last.at, last.bucketMs)
+    const range = group.length > 1 ? `${firstLabel} – ${lastLabel}` : firstLabel
+    const parts = [
+      range,
+      ...(group.length > 1 ? [count(group.length, "bucket")] : []),
+      count(steps, "step"),
+      `${formatTokens(prompt)} prompt`,
+      `${formatPercent(hit, 1)} hit`,
+      `cached ${formatTokens(cached)}`,
+      `fresh ${formatTokens(fresh)}`,
+      `write ${formatTokens(write)}`,
+    ]
+    columns.push({
+      label: parts.join(" · "),
+      segments: [
+        {
+          value: cached,
+          tone: "success",
+          help: `${formatTokens(cached)} cached · ${formatPercent(prompt > 0 ? cached / prompt : undefined, 1)} of prompt`,
+        },
+        {
+          value: fresh,
+          tone: "accent",
+          help: `${formatTokens(fresh)} fresh · ${formatPercent(prompt > 0 ? fresh / prompt : undefined, 1)} of prompt`,
+        },
+        {
+          value: write,
+          tone: "muted",
+          help: `${formatTokens(write)} cache writes · ${formatPercent(prompt > 0 ? write / prompt : undefined, 1)} of prompt`,
+        },
+      ],
     })
   }
-  const columns: NativeChartColumn[] = points.map((point) => ({
-    label: bucketLabel(point.at, point.bucketMs),
-    segments: [
-      { value: point.cached, tone: "success" },
-      { value: point.fresh, tone: "accent" },
-      { value: point.write, tone: "muted" },
-    ],
-  }))
   const middle = Math.floor(points.length / 2)
   const axis: NativeAxisLabel[] = [
     { index: 0, text: bucketLabel(points[0]!.at, points[0]!.bucketMs) },
@@ -350,71 +399,126 @@ function activityBlock(activity: readonly ActivityPoint[]): NativeBlock | undefi
     kind: "chart",
     title: "Activity",
     caption: `${count(activity.length, "bucket")} · prompt tokens${bucket > 1 ? " · grouped" : ""}`,
+    help: "prompt tokens per time bucket, split into cached, fresh and cache-write tokens",
     columns,
     axis,
     legend: [
-      { label: "cached", tone: "success" },
-      { label: "fresh", tone: "accent" },
-      { label: "write", tone: "muted" },
+      { label: "cached", tone: "success", help: PROMPT_LEGEND_HELP.cached },
+      { label: "fresh", tone: "accent", help: PROMPT_LEGEND_HELP.fresh },
+      { label: "write", tone: "muted", help: PROMPT_LEGEND_HELP.write },
     ],
   }
 }
 
-function coverageCell(ratio: number, text: string): NativeTableCell {
-  return { text, tone: "base", meter: Math.max(0, Math.min(1, ratio)), meterTone: "accent" }
+function coverageCell(ratio: number, text: string, help?: string): NativeTableCell {
+  return {
+    text,
+    tone: "base",
+    meter: Math.max(0, Math.min(1, ratio)),
+    meterTone: "accent",
+    ...(help !== undefined ? { help } : {}),
+  }
 }
 
 function coverageBlock(coverage: CoverageReport): NativeBlock {
   const share = (missing: number): string =>
     coverage.steps === 0 ? "–" : `${((missing / coverage.steps) * 100).toFixed(1)}%`
   const ratioOf = (missing: number): number => (coverage.steps === 0 ? 1 : 1 - missing / coverage.steps)
+  const eligibleTps = Math.max(0, coverage.steps - coverage.missingTps)
+  const ttftRatio = eligibleTps === 0 ? 1 : Math.max(0, Math.min(1, 1 - coverage.missingFirstToken / eligibleTps))
+  const ttftMissingShare =
+    eligibleTps === 0 ? "–" : `${((coverage.missingFirstToken / eligibleTps) * 100).toFixed(1)}%`
+  const stepsText = count(coverage.steps, "step")
   const fields: readonly NativeTableColumn[] = [
-    { key: "item", label: "item", grow: 1.3 },
-    { key: "coverage", label: "coverage", align: "right", grow: 1.3 },
-    { key: "detail", label: "detail", align: "right", grow: 1.9 },
+    { key: "item", label: "item", grow: 1.3, help: "What the row measures." },
+    {
+      key: "coverage",
+      label: "coverage",
+      align: "right",
+      grow: 1.3,
+      help: "Share of steps in the selected range with this data recorded.",
+    },
+    {
+      key: "detail",
+      label: "detail",
+      align: "right",
+      grow: 1.9,
+      help: "Counts and shares of the steps that are missing this data.",
+    },
   ]
+  const modelsRatio = ratioOf(coverage.missingModel)
+  const modelsHelp = `Known model on ${formatPercent(modelsRatio, 1)} of ${stepsText} (${formatCount(
+    coverage.missingModel,
+  )} missing). ${formatCount(coverage.models)} distinct model/variant identities.`
+  const providersRatio = ratioOf(coverage.missingProvider)
+  const providersHelp = `Known provider on ${formatPercent(providersRatio, 1)} of ${stepsText} (${formatCount(
+    coverage.missingProvider,
+  )} missing). ${formatCount(coverage.providers)} distinct providers.`
+  const tpsRatio = ratioOf(coverage.missingTps)
+  const tpsHelp = `Valid tokens/second timing on ${formatPercent(tpsRatio, 1)} of ${stepsText} (${formatCount(
+    coverage.missingTps,
+  )} no tps). ${formatCount(coverage.unsettled)} unsettled steps have no finish reason yet.`
+  const ttftHelp = `First-token timing on ${formatPercent(ttftRatio, 1)} of ${formatCount(
+    eligibleTps,
+  )} TPS-eligible steps (${formatCount(coverage.missingFirstToken)} missing, ${ttftMissingShare}). Steps without TPS timing are excluded.`
+  const windowHelp = `First and last recorded step in the selected range.`
   const rows: NativeTableRow[] = [
     {
       key: "models",
       cells: [
-        textCell("Models"),
-        coverageCell(ratioOf(coverage.missingModel), formatPercent(ratioOf(coverage.missingModel), 1)),
-        textCell(`${formatCount(coverage.models)} · unknown ${share(coverage.missingModel)}`),
+        { text: "Models", help: modelsHelp },
+        coverageCell(modelsRatio, formatPercent(modelsRatio, 1), modelsHelp),
+        { text: `${formatCount(coverage.models)} distinct · unknown ${share(coverage.missingModel)}`, help: modelsHelp },
       ],
+      help: modelsHelp,
     },
     {
       key: "providers",
       cells: [
-        textCell("Providers"),
-        coverageCell(1, "100%"),
-        textCell(formatCount(coverage.providers)),
+        { text: "Providers", help: providersHelp },
+        coverageCell(providersRatio, formatPercent(providersRatio, 1), providersHelp),
+        { text: `${formatCount(coverage.providers)} distinct · unknown ${share(coverage.missingProvider)}`, help: providersHelp },
       ],
+      help: providersHelp,
     },
     {
       key: "unsettled",
       cells: [
-        textCell("Unsettled"),
-        coverageCell(ratioOf(coverage.missingTps), formatPercent(ratioOf(coverage.missingTps), 1)),
-        textCell(`${formatCount(coverage.unsettled)} · no tps ${share(coverage.missingTps)}`),
+        { text: "TPS timing", help: tpsHelp },
+        coverageCell(tpsRatio, formatPercent(tpsRatio, 1), tpsHelp),
+        { text: `${formatCount(coverage.unsettled)} unsettled · no tps ${share(coverage.missingTps)}`, help: tpsHelp },
       ],
+      help: tpsHelp,
     },
     {
       key: "no-ttft",
       cells: [
-        textCell("No TTFT"),
-        coverageCell(ratioOf(coverage.missingFirstToken), formatPercent(ratioOf(coverage.missingFirstToken), 1)),
-        textCell(share(coverage.missingFirstToken)),
+        { text: "TTFT", help: ttftHelp },
+        coverageCell(ttftRatio, formatPercent(ttftRatio, 1), ttftHelp),
+        { text: `${formatCount(coverage.missingFirstToken)} missing · ${ttftMissingShare}`, help: ttftHelp },
       ],
+      help: ttftHelp,
     },
     {
       key: "window",
-      cells: [textCell("Window"), { text: "" }, { text: "" }],
+      cells: [
+        { text: "Window", help: windowHelp },
+        { text: "", help: windowHelp },
+        { text: "", help: windowHelp },
+      ],
       note: `${coverage.firstAt === undefined ? "–" : new Date(coverage.firstAt).toLocaleString("en-GB")} → ${
         coverage.lastAt === undefined ? "–" : new Date(coverage.lastAt).toLocaleString("en-GB")
       }`,
+      help: windowHelp,
     },
   ]
-  return { kind: "table", title: "Data coverage", fields, rows }
+  return {
+    kind: "table",
+    title: "Data coverage",
+    help: "How complete the recorded data is for the selected range: share of steps with each field recorded.",
+    fields,
+    rows,
+  }
 }
 
 export function overviewView(
@@ -474,29 +578,33 @@ export function modelsView(
   const totalPrompt = rows.reduce((sum, row) => sum + (prompts.get(row) ?? 0), 0)
   const top = [...rows].sort((left, right) => (prompts.get(right) ?? 0) - (prompts.get(left) ?? 0)).slice(0, 6)
   if (totalPrompt > 0) {
+    const shareOf = (row: ModelUsage): number => (prompts.get(row) ?? 0) / totalPrompt
     blocks.push({
       kind: "composition",
       title: "Share of prompt tokens",
       caption: `${count(rows.length, "model")} · top models`,
+      help: "Prompt tokens by model; each segment is a model's share of the total prompt.",
       segments: top.map((row, index) => ({
         value: prompts.get(row) ?? 0,
         tone: MODEL_TONES[index % MODEL_TONES.length]!,
+        help: `${modelLabel(row.modelID, row.variant)} · ${formatTokens(prompts.get(row) ?? 0)} prompt · ${formatPercent(shareOf(row), 0)}`,
       })),
       legend: top.map((row, index) => ({
-        label: `${modelLabel(row.modelID, row.variant)} ${formatPercent((prompts.get(row) ?? 0) / totalPrompt, 0)}`,
+        label: `${modelLabel(row.modelID, row.variant)} ${formatPercent(shareOf(row), 0)}`,
         tone: MODEL_TONES[index % MODEL_TONES.length]!,
+        help: `${formatTokens(prompts.get(row) ?? 0)} prompt tokens`,
       })),
     })
   }
   const fields: readonly NativeTableColumn[] = [
-    { key: "model", label: "model", grow: 1.9 },
-    { key: "steps", label: "steps", align: "right", grow: 0.7 },
-    { key: "prompt", label: "prompt", align: "right", grow: 0.95, hideBelow: 320 },
-    { key: "cached", label: "cached", align: "right", grow: 0.95, hideBelow: 390 },
-    { key: "hit", label: "hit", align: "right", grow: 1.35 },
-    { key: "out", label: "out", align: "right", grow: 0.8, hideBelow: 470 },
-    { key: "cost", label: "cost", align: "right", grow: 1 },
-    { key: "share", label: "share", align: "right", grow: 1.3, hideBelow: 420 },
+    { key: "model", label: "model", grow: 1.9, help: COLUMN_HELP.model },
+    { key: "steps", label: "steps", align: "right", grow: 0.7, help: COLUMN_HELP.steps },
+    { key: "prompt", label: "prompt", align: "right", grow: 0.95, hideBelow: 320, help: COLUMN_HELP.prompt },
+    { key: "cached", label: "cached", align: "right", grow: 0.95, hideBelow: 390, help: COLUMN_HELP.cached },
+    { key: "hit", label: "hit", align: "right", grow: 1.35, help: COLUMN_HELP.hit },
+    { key: "out", label: "out", align: "right", grow: 0.8, hideBelow: 470, help: COLUMN_HELP.out },
+    { key: "cost", label: "cost", align: "right", grow: 1, help: COLUMN_HELP.cost },
+    { key: "share", label: "share", align: "right", grow: 1.3, hideBelow: 420, help: COLUMN_HELP.share },
   ]
   const tableRows: NativeTableRow[] = rows.slice(0, limit).map((model) => {
     const buckets = usageBuckets(model.totals)
@@ -555,17 +663,17 @@ export function modelsView(
 }
 
 const PROVIDER_FIELDS: readonly NativeTableColumn[] = [
-  { key: "provider", label: "provider", grow: 1.65 },
-  { key: "models", label: "models", align: "right", grow: 0.7, hideBelow: 390 },
-  { key: "steps", label: "steps", align: "right", grow: 0.8 },
-  { key: "share", label: "share", align: "right", grow: 1.25, hideBelow: 330 },
-  { key: "prompt", label: "prompt", align: "right", grow: 1, hideBelow: 360 },
-  { key: "cached", label: "cached", align: "right", grow: 1, hideBelow: 420 },
-  { key: "hit", label: "hit", align: "right", grow: 1.3 },
-  { key: "tps", label: "tps p50", align: "right", grow: 0.9, hideBelow: 480 },
-  { key: "ttft", label: "ttft p50", align: "right", grow: 0.9, hideBelow: 520 },
-  { key: "wall", label: "wall", align: "right", grow: 0.8, hideBelow: 560 },
-  { key: "cost", label: "cost", align: "right", grow: 1 },
+  { key: "provider", label: "provider", grow: 1.65, help: COLUMN_HELP.provider },
+  { key: "models", label: "models", align: "right", grow: 0.7, hideBelow: 390, help: "Distinct models seen through this provider." },
+  { key: "steps", label: "steps", align: "right", grow: 0.8, help: COLUMN_HELP.steps },
+  { key: "share", label: "share", align: "right", grow: 1.25, hideBelow: 330, help: COLUMN_HELP.share },
+  { key: "prompt", label: "prompt", align: "right", grow: 1, hideBelow: 360, help: COLUMN_HELP.prompt },
+  { key: "cached", label: "cached", align: "right", grow: 1, hideBelow: 420, help: COLUMN_HELP.cached },
+  { key: "hit", label: "hit", align: "right", grow: 1.3, help: COLUMN_HELP.hit },
+  { key: "tps", label: "tps p50", align: "right", grow: 0.9, hideBelow: 480, help: COLUMN_HELP.tps },
+  { key: "ttft", label: "ttft p50", align: "right", grow: 0.9, hideBelow: 520, help: COLUMN_HELP.ttft },
+  { key: "wall", label: "wall", align: "right", grow: 0.8, hideBelow: 560, help: COLUMN_HELP.wall },
+  { key: "cost", label: "cost", align: "right", grow: 1, help: COLUMN_HELP.cost },
 ]
 
 function providerSummaryRows(
@@ -622,15 +730,15 @@ export function providerSummaryView(
 export function agentsView(rows: readonly AgentUsage[], limit = 40, estimates = true): NativeView {
   const totalPrompt = rows.reduce((sum, row) => sum + promptOf(row.usage), 0)
   const fields: readonly NativeTableColumn[] = [
-    { key: "agent", label: "agent", grow: 1.7 },
-    { key: "steps", label: "steps", align: "right", grow: 0.75 },
-    { key: "sess", label: "sess", align: "right", grow: 0.7, hideBelow: 380 },
-    { key: "prompt", label: "prompt", align: "right", grow: 1, hideBelow: 330 },
-    { key: "cached", label: "cached", align: "right", grow: 1, hideBelow: 400 },
-    { key: "hit", label: "hit", align: "right", grow: 1.3 },
-    { key: "out", label: "out", align: "right", grow: 0.85, hideBelow: 480 },
-    { key: "cost", label: "cost", align: "right", grow: 0.95 },
-    { key: "share", label: "share", align: "right", grow: 1.3, hideBelow: 400 },
+    { key: "agent", label: "agent", grow: 1.7, help: COLUMN_HELP.agent },
+    { key: "steps", label: "steps", align: "right", grow: 0.75, help: COLUMN_HELP.steps },
+    { key: "sess", label: "sess", align: "right", grow: 0.7, hideBelow: 380, help: COLUMN_HELP.sessions },
+    { key: "prompt", label: "prompt", align: "right", grow: 1, hideBelow: 330, help: COLUMN_HELP.prompt },
+    { key: "cached", label: "cached", align: "right", grow: 1, hideBelow: 400, help: COLUMN_HELP.cached },
+    { key: "hit", label: "hit", align: "right", grow: 1.3, help: COLUMN_HELP.hit },
+    { key: "out", label: "out", align: "right", grow: 0.85, hideBelow: 480, help: COLUMN_HELP.out },
+    { key: "cost", label: "cost", align: "right", grow: 0.95, help: COLUMN_HELP.cost },
+    { key: "share", label: "share", align: "right", grow: 1.3, hideBelow: 400, help: COLUMN_HELP.share },
   ]
   const tableRows: NativeTableRow[] = rows.slice(0, limit).map((row) => {
     const prompt = promptOf(row.usage)
@@ -681,11 +789,11 @@ export function tokensView(data: {
   recommendations: readonly Recommendation[]
 }): NativeView {
   const metrics: NativeMetric[] = [
-    { label: "tokens", text: formatTokens(data.tokens), value: data.tokens },
-    { label: "steps", text: formatCount(data.steps), value: data.steps },
-    { label: "conversations", text: formatCount(data.conversations), value: data.conversations },
-    { label: "sub-agents", text: formatCount(data.subagents), value: data.subagents },
-    { label: "cache hit", text: formatPercent(data.cacheHit, 0), value: data.cacheHit },
+    { label: "tokens", text: formatTokens(data.tokens), value: data.tokens, help: "Billed tokens: prompt + output (with reasoning) over the range." },
+    { label: "steps", text: formatCount(data.steps), value: data.steps, help: "Steps recorded in this range." },
+    { label: "conversations", text: formatCount(data.conversations), value: data.conversations, help: "Conversation roots in this range." },
+    { label: "sub-agents", text: formatCount(data.subagents), value: data.subagents, help: "Sub-agent sessions in this range." },
+    { label: "cache hit", text: formatPercent(data.cacheHit, 0), value: data.cacheHit, help: "cached / prompt, weighted over the range." },
     {
       label: "last 5h tokens",
       text: formatTokens(data.burn.tokens),
@@ -698,8 +806,8 @@ export function tokensView(data: {
       value: data.burn.perHour,
       help: "tokens per hour over the last 5 hours",
     },
-    { label: "context mean", text: formatTokens(data.context.meanContext), value: data.context.meanContext },
-    { label: "context max", text: formatTokens(data.context.maxContext), value: data.context.maxContext },
+    { label: "context mean", text: formatTokens(data.context.meanContext), value: data.context.meanContext, help: "Mean prompt size per step in the range." },
+    { label: "context max", text: formatTokens(data.context.maxContext), value: data.context.maxContext, help: "Largest prompt recorded in a step in the range." },
     {
       label: "over 300k",
       text: `${formatCount(data.context.stepsOver300k)} steps`,
@@ -707,13 +815,22 @@ export function tokensView(data: {
       help: `of ${formatCount(data.context.steps)} steps in the range`,
     },
   ]
-  const blocks: NativeBlock[] = [{ kind: "metrics", title: "Tokens", metrics }, { kind: "slot", slot: "fixedContext" }]
+  const blocks: NativeBlock[] = [
+    { kind: "metrics", title: "Tokens", metrics, help: "Token totals, cache reuse, burn and context size in this range." },
+    { kind: "slot", slot: "fixedContext" },
+  ]
 
   const maxMedian = Math.max(0, ...data.start.map((row) => row.median))
   const startFields: readonly NativeTableColumn[] = [
-    { key: "agent", label: "agent", grow: 1.8 },
-    { key: "median", label: "median tokens", align: "right", grow: 1.8 },
-    { key: "samples", label: "new sessions", align: "right", grow: 1.1, hideBelow: 300 },
+    { key: "agent", label: "agent", grow: 1.8, help: COLUMN_HELP.agent },
+    {
+      key: "median",
+      label: "median tokens",
+      align: "right",
+      grow: 1.8,
+      help: "Median prompt tokens of the first step of a new session, before your message.",
+    },
+    { key: "samples", label: "new sessions", align: "right", grow: 1.1, hideBelow: 300, help: "New sessions sampled for this agent." },
   ]
   blocks.push({
     kind: "table",
@@ -744,6 +861,7 @@ export function tokensView(data: {
       key: row.rule,
       title: `${index + 1}. ${row.figure}`,
       subtitle: `${row.advice}${row.setting === undefined ? "" : ` · setting ${row.setting}`}`,
+      help: row.advice,
       row: { kind: "recommendation", value: row.rule },
     })),
     ...(data.recommendations.length === 0 ? { empty: "nothing stands out in this range" } : {}),
@@ -766,27 +884,45 @@ export function cacheChartBlocks(
   // on any bucket that contains a loss; the hit rate stays token-weighted.
   const bucket = chartBucketSize(series.length)
   const buckets: CacheSeriesPoint[] = []
+  const columns: NativeChartColumn[] = []
   for (let start = 0; start < series.length; start += bucket) {
     const group = series.slice(start, start + bucket)
     const prompt = group.reduce((sum, point) => sum + point.prompt, 0)
     const cached = group.reduce((sum, point) => sum + point.cached, 0)
     const fresh = group.reduce((sum, point) => sum + point.fresh, 0)
     const write = group.reduce((sum, point) => sum + point.write, 0)
-    buckets.push({
+    const hit = prompt > 0 ? cached / prompt : undefined
+    const lossesInGroup = group.reduce((sum, point) => sum + (point.loss ? 1 : 0), 0)
+    const point: CacheSeriesPoint = {
       at: group[0]!.at,
       prompt,
       cached,
       fresh,
       write,
-      hit: prompt > 0 ? cached / prompt : undefined,
-      loss: group.some((point) => point.loss),
+      hit,
+      loss: lossesInGroup > 0,
+    }
+    buckets.push(point)
+    const span = group.length > 1 ? `#${start + 1}–#${start + group.length}` : `#${start + 1}`
+    const parts = [
+      span,
+      ...(group.length > 1 ? [`${count(group.length, "step")}`] : []),
+      `${formatPercent(hit, 1)} hit`,
+      `${formatTokens(prompt)} prompt`,
+      `cached ${formatTokens(cached)}`,
+      `fresh ${formatTokens(fresh)}`,
+      `write ${formatTokens(write)}`,
+      ...(lossesInGroup > 0
+        ? [`⚠ ${lossesInGroup} ${lossesInGroup === 1 ? "cache loss" : "cache losses"}`]
+        : []),
+    ]
+    columns.push({
+      label: parts.join(" · "),
+      value: hit === undefined ? 0 : hit * 100,
+      tone: hitViewTone(hit),
+      ...(point.loss ? { loss: true } : {}),
     })
   }
-  const columns: NativeChartColumn[] = buckets.map((point) => ({
-    value: point.hit === undefined ? 0 : point.hit * 100,
-    tone: hitViewTone(point.hit),
-    ...(point.loss ? { loss: true } : {}),
-  }))
   const middle = Math.floor(series.length / 2)
   const middleColumn = Math.floor(buckets.length / 2)
   const axis: NativeAxisLabel[] = [
@@ -801,11 +937,12 @@ export function cacheChartBlocks(
       caption: `per step${bucket > 1 ? ` · ${bucket} steps/column` : ""}${
         options?.summaryHit !== undefined ? ` · ${formatPercent(options.summaryHit, 1)} overall` : ""
       }`,
+      help: "Cached share of prompt tokens per step (token-weighted when steps are grouped).",
       columns,
       max: 100,
       axis,
       legend: [
-        { label: "hit rate", tone: "accent" },
+        { label: "hit rate", tone: "accent", help: "cached / prompt tokens for each step or step group" },
         ...(losses > 0 ? [lossLegend()] : []),
       ],
       ...(losses > 0 ? { lossCount: losses, lossLabel: losses === 1 ? "miss" : "misses" } : {}),
@@ -826,9 +963,21 @@ export function cacheView(data: {
     const summary = data.summary
     const fresh = Math.max(0, summary.prompt - summary.cached - summary.cacheWrite)
     const segments = [
-      { value: summary.cached, tone: "success" as NativeTone },
-      { value: fresh, tone: "accent" as NativeTone },
-      { value: summary.cacheWrite, tone: "muted" as NativeTone },
+      {
+        value: summary.cached,
+        tone: "success" as NativeTone,
+        help: `${formatTokens(summary.cached)} cached · ${formatPercent(summary.prompt > 0 ? summary.cached / summary.prompt : undefined, 1)} of prompt`,
+      },
+      {
+        value: fresh,
+        tone: "accent" as NativeTone,
+        help: `${formatTokens(fresh)} fresh · ${formatPercent(summary.prompt > 0 ? fresh / summary.prompt : undefined, 1)} of prompt`,
+      },
+      {
+        value: summary.cacheWrite,
+        tone: "muted" as NativeTone,
+        help: `${formatTokens(summary.cacheWrite)} cache writes · ${formatPercent(summary.prompt > 0 ? summary.cacheWrite / summary.prompt : undefined, 1)} of prompt`,
+      },
     ].filter((segment) => segment.value > 0)
     blocks.push({
       kind: "composition",
@@ -836,19 +985,25 @@ export function cacheView(data: {
       ratio: summary.hit,
       ratioText: `${formatPercent(summary.hit, 1)} cache hit`,
       ratioTone: hitViewTone(summary.hit),
+      help: "Cached, fresh and cache-write prompt tokens in this range.",
       segments,
       legend: [
-        { label: `cached ${formatTokens(summary.cached)}`, tone: "success" },
-        { label: `fresh ${formatTokens(fresh)}`, tone: "accent" },
-        { label: `write ${formatTokens(summary.cacheWrite)}`, tone: "muted" },
+        { label: `cached ${formatTokens(summary.cached)}`, tone: "success", help: PROMPT_LEGEND_HELP.cached },
+        { label: `fresh ${formatTokens(fresh)}`, tone: "accent", help: PROMPT_LEGEND_HELP.fresh },
+        { label: `write ${formatTokens(summary.cacheWrite)}`, tone: "muted", help: PROMPT_LEGEND_HELP.write },
       ],
     })
     const metrics: NativeMetric[] = [
-      { label: "prompt", text: formatTokens(summary.prompt), value: summary.prompt },
-      { label: "steps", text: formatCount(summary.steps), value: summary.steps },
+      { label: "prompt", text: formatTokens(summary.prompt), value: summary.prompt, help: "everything the provider saw: cached + fresh + writes" },
+      { label: "steps", text: formatCount(summary.steps), value: summary.steps, help: "steps recorded in this range" },
     ]
     if (summary.hitP50 !== undefined) {
-      metrics.push({ label: "hit p50", text: formatPercent(summary.hitP50), value: summary.hitP50 })
+      metrics.push({
+        label: "hit p50",
+        text: formatPercent(summary.hitP50),
+        value: summary.hitP50,
+        help: "median of the per-step cache hit rate: spots a split pattern",
+      })
     }
     blocks.push({ kind: "metrics", metrics })
   }
@@ -858,10 +1013,10 @@ export function cacheView(data: {
 
   const total = data.drops.reduce((sum, drop) => sum + drop.tokens, 0)
   const reasonFields: readonly NativeTableColumn[] = [
-    { key: "reason", label: "reason", grow: 1.25 },
-    { key: "events", label: "events", align: "right", grow: 0.8 },
-    { key: "tokens", label: "tokens", align: "right", grow: 1.05 },
-    { key: "share", label: "share", align: "right", grow: 1.5 },
+    { key: "reason", label: "reason", grow: 1.25, help: "Why the provider dropped cached prompt tokens." },
+    { key: "events", label: "events", align: "right", grow: 0.8, help: "Number of cache-loss events." },
+    { key: "tokens", label: "tokens", align: "right", grow: 1.05, help: "Prompt tokens that stopped being cached." },
+    { key: "share", label: "share", align: "right", grow: 1.5, help: "Share of all lost cache tokens." },
   ]
   const reasonRows: NativeTableRow[] = []
   if (data.drops.length > 0) {
@@ -891,6 +1046,7 @@ export function cacheView(data: {
     kind: "table",
     title: "Reuse losses",
     caption: `${count(data.drops.length, "event")} · ${formatTokens(total)} tokens`,
+    help: "Cache-loss events grouped by cause; tokens are prompt tokens that stopped being cached.",
     ...(data.drops.length > 0 ? { badge: LOSS_BADGE, badgeTone: "warning" as NativeTone } : {}),
     fields: reasonFields,
     rows: reasonRows,
@@ -899,13 +1055,13 @@ export function cacheView(data: {
 
   if (data.models !== undefined && data.models.length > 0) {
     const reuseFields: readonly NativeTableColumn[] = [
-      { key: "model", label: "model", grow: 1.8 },
-      { key: "steps", label: "steps", align: "right", grow: 0.7, hideBelow: 360 },
-      { key: "prompt", label: "prompt", align: "right", grow: 1, hideBelow: 340 },
-      { key: "cached", label: "cached", align: "right", grow: 1, hideBelow: 400 },
-      { key: "write", label: "write", align: "right", grow: 0.8, hideBelow: 470 },
-      { key: "hit", label: "hit", align: "right", grow: 1.35 },
-      { key: "hitP50", label: "hit p50", align: "right", grow: 1, hideBelow: 520 },
+      { key: "model", label: "model", grow: 1.8, help: COLUMN_HELP.model },
+      { key: "steps", label: "steps", align: "right", grow: 0.7, hideBelow: 360, help: COLUMN_HELP.steps },
+      { key: "prompt", label: "prompt", align: "right", grow: 1, hideBelow: 340, help: COLUMN_HELP.prompt },
+      { key: "cached", label: "cached", align: "right", grow: 1, hideBelow: 400, help: COLUMN_HELP.cached },
+      { key: "write", label: "write", align: "right", grow: 0.8, hideBelow: 470, help: COLUMN_HELP.write },
+      { key: "hit", label: "hit", align: "right", grow: 1.35, help: COLUMN_HELP.hit },
+      { key: "hitP50", label: "hit p50", align: "right", grow: 1, hideBelow: 520, help: COLUMN_HELP.hitP50 },
     ]
     blocks.push({
       kind: "table",
@@ -935,11 +1091,11 @@ export function cacheView(data: {
   if (data.gap !== undefined && data.gap.samples > 0) {
     const buckets = data.gap.buckets.filter((bucket) => bucket.samples > 0)
     const gapFields: readonly NativeTableColumn[] = [
-      { key: "gap", label: "gap", grow: 1.3 },
-      { key: "pairs", label: "pairs", align: "right", grow: 0.8, hideBelow: 320 },
-      { key: "kept", label: "kept", align: "right", grow: 1.5 },
-      { key: "drops", label: "drops", align: "right", grow: 0.75, hideBelow: 420 },
-      { key: "lost", label: "lost", align: "right", grow: 0.95, hideBelow: 480 },
+      { key: "gap", label: "gap", grow: 1.3, help: "Idle gap between consecutive steps." },
+      { key: "pairs", label: "pairs", align: "right", grow: 0.8, hideBelow: 320, help: "Step pairs observed in this gap bucket." },
+      { key: "kept", label: "kept", align: "right", grow: 1.5, help: "Reuse still hit after the idle gap." },
+      { key: "drops", label: "drops", align: "right", grow: 0.75, hideBelow: 420, help: "Pairs where cached prompt tokens were lost." },
+      { key: "lost", label: "lost", align: "right", grow: 0.95, hideBelow: 480, help: "Prompt tokens lost in this gap bucket." },
     ]
     const anyDrops = buckets.some((bucket) => bucket.drops > 0) || data.gap.providers.some((row) => row.drops > 0)
     blocks.push({
@@ -961,10 +1117,10 @@ export function cacheView(data: {
     })
     if (data.gap.providers.length > 1) {
       const providerFields: readonly NativeTableColumn[] = [
-        { key: "provider", label: "provider", grow: 1.6 },
-        { key: "pairs", label: "pairs", align: "right", grow: 0.8 },
-        { key: "kept", label: "kept", align: "right", grow: 1.5 },
-        { key: "lost", label: "lost", align: "right", grow: 0.95, hideBelow: 400 },
+        { key: "provider", label: "provider", grow: 1.6, help: COLUMN_HELP.provider },
+        { key: "pairs", label: "pairs", align: "right", grow: 0.8, help: "Step pairs observed for this provider." },
+        { key: "kept", label: "kept", align: "right", grow: 1.5, help: "Reuse still hit after the idle gap." },
+        { key: "lost", label: "lost", align: "right", grow: 0.95, hideBelow: 400, help: "Prompt tokens lost after idle gaps." },
       ]
       blocks.push({
         kind: "table",
@@ -987,14 +1143,15 @@ export function cacheView(data: {
   }
 
   const ttlFields: readonly NativeTableColumn[] = [
-    { key: "model", label: "model", grow: 1.8 },
-    { key: "hits", label: "hits up to", align: "right", grow: 1.1 },
-    { key: "drops", label: "drops from", align: "right", grow: 1.1 },
-    { key: "samples", label: "samples", align: "right", grow: 0.8, hideBelow: 360 },
+    { key: "model", label: "model", grow: 1.8, help: COLUMN_HELP.model },
+    { key: "hits", label: "hits up to", align: "right", grow: 1.1, help: "Longest idle gap after which reuse still hit." },
+    { key: "drops", label: "drops from", align: "right", grow: 1.1, help: "Shortest idle gap after which reuse dropped." },
+    { key: "samples", label: "samples", align: "right", grow: 0.8, hideBelow: 360, help: "Comparable step pairs behind these bounds." },
   ]
   blocks.push({
     kind: "table",
     title: "Observed cache TTL bounds",
+    help: "Observed idle-time bounds for cache survival: hits up to the longest hit gap and drops from the shortest drop gap.",
     fields: ttlFields,
     rows: data.evidence.slice(0, 10).map((row, index) => ({
       key: `${row.providerID}/${row.modelID}#${index}`,
@@ -1010,15 +1167,16 @@ export function cacheView(data: {
 
   if (data.drops.length > 0) {
     const lossFields: readonly NativeTableColumn[] = [
-      { key: "when", label: "when", grow: 0.9 },
-      { key: "model", label: "provider/model", grow: 1.8 },
-      { key: "tokens", label: "tokens", align: "right", grow: 0.95 },
-      { key: "idle", label: "idle", align: "right", grow: 0.85, hideBelow: 420 },
-      { key: "reason", label: "reason", align: "right", grow: 1.3 },
+      { key: "when", label: "when", grow: 0.9, help: "Time of the cache-loss event." },
+      { key: "model", label: "provider/model", grow: 1.8, help: "Provider and model of the step that lost cached prompt tokens." },
+      { key: "tokens", label: "tokens", align: "right", grow: 0.95, help: "Prompt tokens that stopped being cached." },
+      { key: "idle", label: "idle", align: "right", grow: 0.85, hideBelow: 420, help: "Idle gap since the previous step." },
+      { key: "reason", label: "reason", align: "right", grow: 1.3, help: "Why the cache was lost: expired, compaction or unknown." },
     ]
     blocks.push({
       kind: "table",
       title: "Recent losses",
+      help: "Most recent cache-loss events with tokens lost and idle gap.",
       badge: LOSS_BADGE,
       badgeTone: "warning",
       fields: lossFields,
@@ -1084,20 +1242,55 @@ export function periodsView(
       let cached = 0
       let fresh = 0
       let write = 0
+      let steps = 0
+      let sessions = 0
+      let cost = 0
+      let listCost = 0
       for (const row of group) {
         const buckets = usageBuckets(row.usage)
         cached += buckets.cached
         fresh += Math.max(0, buckets.input - buckets.cacheWrite)
         write += buckets.cacheWrite
+        steps += row.usage.steps
+        sessions += row.sessions
+        cost += row.usage.cost
+        listCost += row.usage.listCost
       }
+      const prompt = cached + fresh + write
+      const hit = prompt > 0 ? cached / prompt : undefined
       const first = group[0]!.label
       const last = group[group.length - 1]!.label
+      const range = group.length > 1 ? `${first} – ${last}` : first
+      const parts = [
+        range,
+        ...(group.length > 1 ? [count(group.length, "period")] : []),
+        count(steps, "step"),
+        ...(sessions > 0 ? [count(sessions, "session")] : []),
+        `${formatTokens(prompt)} prompt`,
+        `${formatPercent(hit, 1)} hit`,
+        `cached ${formatTokens(cached)}`,
+        `fresh ${formatTokens(fresh)}`,
+        `write ${formatTokens(write)}`,
+        spendText({ cost, listCost }, estimates),
+      ]
       columns.push({
-        label: group.length > 1 ? `${first} – ${last}` : first,
+        label: parts.join(" · "),
         segments: [
-          { value: cached, tone: "success" },
-          { value: fresh, tone: "accent" },
-          { value: write, tone: "muted" },
+          {
+            value: cached,
+            tone: "success",
+            help: `${formatTokens(cached)} cached · ${formatPercent(prompt > 0 ? cached / prompt : undefined, 1)} of prompt`,
+          },
+          {
+            value: fresh,
+            tone: "accent",
+            help: `${formatTokens(fresh)} fresh · ${formatPercent(prompt > 0 ? fresh / prompt : undefined, 1)} of prompt`,
+          },
+          {
+            value: write,
+            tone: "muted",
+            help: `${formatTokens(write)} cache writes · ${formatPercent(prompt > 0 ? write / prompt : undefined, 1)} of prompt`,
+          },
         ],
       })
     }
@@ -1107,6 +1300,7 @@ export function periodsView(
       kind: "chart",
       title: "Tokens per period",
       caption: `cached / fresh / write${bucket > 1 ? ` · ${bucket} periods/column` : ""}`,
+      help: "Prompt tokens per period, split into cached, fresh and cache-write tokens.",
       columns,
       axis: [
         { index: 0, text: ordered[0]!.label },
@@ -1114,23 +1308,23 @@ export function periodsView(
         { index: columns.length - 1, text: ordered[ordered.length - 1]!.label },
       ],
       legend: [
-        { label: "cached", tone: "success" },
-        { label: "fresh", tone: "accent" },
-        { label: "write", tone: "muted" },
+        { label: "cached", tone: "success", help: PROMPT_LEGEND_HELP.cached },
+        { label: "fresh", tone: "accent", help: PROMPT_LEGEND_HELP.fresh },
+        { label: "write", tone: "muted", help: PROMPT_LEGEND_HELP.write },
       ],
     })
   }
   const share = (prompt: number): number | undefined => (overall.prompt > 0 ? prompt / overall.prompt : undefined)
   const periodFields: readonly NativeTableColumn[] = [
-    { key: "period", label: "period", grow: 1.4 },
-    { key: "steps", label: "steps", align: "right", grow: 0.75 },
-    { key: "sessions", label: "sess", align: "right", grow: 0.7, hideBelow: 480 },
-    { key: "prompt", label: "prompt", align: "right", grow: 0.95, hideBelow: 320 },
-    { key: "cached", label: "cached", align: "right", grow: 0.95, hideBelow: 380 },
-    { key: "hit", label: "hit", align: "right", grow: 1.3 },
-    { key: "out", label: "out", align: "right", grow: 0.85, hideBelow: 460 },
-    { key: "cost", label: "cost", align: "right", grow: 0.95 },
-    { key: "share", label: "share", align: "right", grow: 1.25, hideBelow: 420 },
+    { key: "period", label: "period", grow: 1.4, help: "Calendar period in the selected range." },
+    { key: "steps", label: "steps", align: "right", grow: 0.75, help: "Steps recorded in the period." },
+    { key: "sessions", label: "sess", align: "right", grow: 0.7, hideBelow: 480, help: "Sessions with a step in the period." },
+    { key: "prompt", label: "prompt", align: "right", grow: 0.95, hideBelow: 320, help: "Everything the provider saw: cached + fresh + writes." },
+    { key: "cached", label: "cached", align: "right", grow: 0.95, hideBelow: 380, help: "Prompt tokens read from the provider prompt cache." },
+    { key: "hit", label: "hit", align: "right", grow: 1.3, help: "cached / prompt, weighted over the period." },
+    { key: "out", label: "out", align: "right", grow: 0.85, hideBelow: 460, help: "Everything generated: visible output + reasoning." },
+    { key: "cost", label: "cost", align: "right", grow: 0.95, help: "Money, not tokens: a turn sums every step; $0 is left out." },
+    { key: "share", label: "share", align: "right", grow: 1.25, hideBelow: 420, help: "Share of prompt tokens in the range." },
   ]
   const rowFor = (
     key: string,
@@ -1209,12 +1403,17 @@ export function latencyView(
   const timeMax = Math.max(report.wall.p99 ?? 0, report.stream.p99 ?? 0, report.ttft.p99 ?? 0, 0)
   const rateMax = Math.max(report.tps.p99 ?? 0, report.requestTps.p99 ?? 0, 0)
   const metricFields: readonly NativeTableColumn[] = [
-    { key: "metric", label: "metric", grow: 1.1 },
-    { key: "range", label: "p50 → p90 → p99", grow: 1.5 },
-    { key: "p50", label: "p50", align: "right", grow: 0.9 },
-    { key: "p90", label: "p90", align: "right", grow: 0.9 },
-    { key: "p99", label: "p99", align: "right", grow: 0.9 },
-    { key: "n", label: "n", align: "right", grow: 0.7, hideBelow: 300 },
+    { key: "metric", label: "metric", grow: 1.1, help: "Latency or throughput metric." },
+    {
+      key: "range",
+      label: "p50 → p90 → p99",
+      grow: 1.5,
+      help: "Distribution bar: dark = p50 → p90, light tail = p90 → p99.",
+    },
+    { key: "p50", label: "p50", align: "right", grow: 0.9, help: "Median (50th percentile)." },
+    { key: "p90", label: "p90", align: "right", grow: 0.9, help: "90th percentile." },
+    { key: "p99", label: "p99", align: "right", grow: 0.9, help: "99th percentile." },
+    { key: "n", label: "n", align: "right", grow: 0.7, hideBelow: 300, help: "Number of steps behind the percentiles." },
   ]
   const metricRow = (
     key: string,
@@ -1223,29 +1422,57 @@ export function latencyView(
     format: (value: number | undefined) => string,
     max: number,
     tone: NativeTone,
-  ): NativeTableRow => ({
-    key,
-    cells: [
-      textCell(label),
-      { text: "", band: { p50: stats.p50, p90: stats.p90, p99: stats.p99, max, tone } },
-      textCell(format(stats.p50)),
-      textCell(format(stats.p90)),
-      textCell(format(stats.p99)),
-      textCell(formatCount(stats.count)),
-    ],
-  })
+    description: string,
+  ): NativeTableRow => {
+    const bandHelp = `p50 ${format(stats.p50)} · p90 ${format(stats.p90)} · p99 ${format(stats.p99)} · n ${formatCount(
+      stats.count,
+    )} · bar = p50→p90 · tail = p90→p99`
+    return {
+      key,
+      cells: [
+        { text: label, help: description },
+        {
+          text: "",
+          band: { p50: stats.p50, p90: stats.p90, p99: stats.p99, max, tone },
+          help: bandHelp,
+        },
+        textCell(format(stats.p50)),
+        textCell(format(stats.p90)),
+        textCell(format(stats.p99)),
+        textCell(formatCount(stats.count)),
+      ],
+      help: description,
+    }
+  }
   const metricRows: NativeTableRow[] = [
-    metricRow("wall", "wall", report.wall, formatMs, timeMax, "accent"),
-    metricRow("stream", "stream", report.stream, formatMs, timeMax, "accent"),
-    metricRow("ttft", "ttft", report.ttft, formatMs, timeMax, "accent"),
-    metricRow("tps", "tps", report.tps, formatTps, rateMax, "success"),
-    metricRow("rtps", "rtps", report.requestTps, formatTps, rateMax, "success"),
+    metricRow("wall", "wall", report.wall, formatMs, timeMax, "accent", "Request dispatch → completed step."),
+    metricRow("stream", "stream", report.stream, formatMs, timeMax, "accent", "Request dispatch → last streamed chunk."),
+    metricRow("ttft", "ttft", report.ttft, formatMs, timeMax, "accent", "Request dispatch → first streamed token."),
+    metricRow(
+      "tps",
+      "tps",
+      report.tps,
+      formatTps,
+      rateMax,
+      "success",
+      "Output + reasoning tokens / first token → last chunk (OpenCode).",
+    ),
+    metricRow(
+      "rtps",
+      "rtps",
+      report.requestTps,
+      formatTps,
+      rateMax,
+      "success",
+      "Output + reasoning tokens / request → last chunk (includes TTFT).",
+    ),
   ]
   const blocks: NativeBlock[] = [
     {
       kind: "table",
       title: "Latency",
       caption: "p50 / p90 / p99",
+      help: "Latency and throughput percentiles over completed steps in the selected range.",
       fields: metricFields,
       rows: metricRows,
     },
@@ -1258,16 +1485,16 @@ export function latencyView(
   if (groups !== undefined && groups.length > 0) {
     const maxWall = Math.max(0, ...groups.map((row) => row.wall.p99 ?? 0))
     const groupFields: readonly NativeTableColumn[] = [
-      { key: "group", label: "group", grow: 1.6 },
-      { key: "n", label: "n", align: "right", grow: 0.65 },
-      { key: "band", label: "wall band", grow: 1.3 },
-      { key: "wallP50", label: "wall p50", align: "right", grow: 0.85, hideBelow: 500 },
-      { key: "wallP90", label: "wall p90", align: "right", grow: 0.85, hideBelow: 540 },
-      { key: "stream", label: "stream", align: "right", grow: 0.8, hideBelow: 460 },
-      { key: "tpsP50", label: "tps p50", align: "right", grow: 0.85, hideBelow: 500 },
-      { key: "tpsP90", label: "tps p90", align: "right", grow: 0.85, hideBelow: 580 },
-      { key: "ttftP50", label: "ttft p50", align: "right", grow: 0.85, hideBelow: 460 },
-      { key: "cost", label: "cost", align: "right", grow: 0.9 },
+      { key: "group", label: "group", grow: 1.6, help: "Model, provider or agent group." },
+      { key: "n", label: "n", align: "right", grow: 0.65, help: "Number of steps in the group." },
+      { key: "band", label: "wall band", grow: 1.3, help: "Wall-time distribution: dark = p50 → p90, tail = p90 → p99." },
+      { key: "wallP50", label: "wall p50", align: "right", grow: 0.85, hideBelow: 500, help: "Median request → completed step." },
+      { key: "wallP90", label: "wall p90", align: "right", grow: 0.85, hideBelow: 540, help: "90th percentile request → completed step." },
+      { key: "stream", label: "stream", align: "right", grow: 0.8, hideBelow: 460, help: "Median request → last streamed chunk." },
+      { key: "tpsP50", label: "tps p50", align: "right", grow: 0.85, hideBelow: 500, help: "Median tokens/second from first token to last chunk." },
+      { key: "tpsP90", label: "tps p90", align: "right", grow: 0.85, hideBelow: 580, help: "90th percentile tokens/second." },
+      { key: "ttftP50", label: "ttft p50", align: "right", grow: 0.85, hideBelow: 460, help: "Median request → first streamed token." },
+      { key: "cost", label: "cost", align: "right", grow: 0.9, help: COLUMN_HELP.cost },
     ]
     const payload: NativeTableRow[] = groups.slice(0, limit).map((row) => ({
       key: row.key,
@@ -1277,6 +1504,9 @@ export function latencyView(
         {
           text: "",
           band: { p50: row.wall.p50, p90: row.wall.p90, p99: row.wall.p99, max: maxWall, tone: "accent" },
+          help: `p50 ${formatMs(row.wall.p50)} · p90 ${formatMs(row.wall.p90)} · p99 ${formatMs(
+            row.wall.p99,
+          )} · n ${formatCount(row.count)} · bar = p50→p90 · tail = p90→p99`,
         },
         textCell(formatMs(row.wall.p50)),
         textCell(formatMs(row.wall.p90)),
@@ -1293,6 +1523,7 @@ export function latencyView(
       kind: "table",
       title: groupTitle,
       caption: "n < 5 is dimmed: too few samples to compare",
+      help: "Latency and throughput by group; groups with fewer than 5 steps are dimmed.",
       fields: groupFields,
       rows: payload,
       ...(groups.length > limit ? { more: `… ${count(groups.length - limit, "more group")}` } : {}),
@@ -1306,11 +1537,11 @@ export function latencyView(
 // ---------------------------------------------------------------------------
 
 const CONVERSATION_FIELDS: readonly NativeTableColumn[] = [
-  { key: "title", label: "title", grow: 1.8 },
-  { key: "sess", label: "sess", align: "right", grow: 0.8, hideBelow: 380 },
-  { key: "tokens", label: "tokens", align: "right", grow: 0.95 },
-  { key: "share", label: "share", align: "right", grow: 1.2, hideBelow: 360 },
-  { key: "cost", label: "cost", align: "right", grow: 0.95 },
+  { key: "title", label: "title", grow: 1.8, help: "Conversation title (root prompt)." },
+  { key: "sess", label: "sess", align: "right", grow: 0.8, hideBelow: 380, help: "Sessions in the conversation, including sub-agents." },
+  { key: "tokens", label: "tokens", align: "right", grow: 0.95, help: "Billed tokens: prompt + output (with reasoning)." },
+  { key: "share", label: "share", align: "right", grow: 1.2, hideBelow: 360, help: "Share of billed tokens in the range." },
+  { key: "cost", label: "cost", align: "right", grow: 0.95, help: COLUMN_HELP.cost },
 ]
 
 export function conversationRows(
@@ -1356,14 +1587,14 @@ export function sessionsView(
   const children = rows.filter((row) => row.parentID !== undefined && byID.has(row.parentID))
   const orderedAll = [...ordered, ...children]
   const sessionFields: readonly NativeTableColumn[] = [
-    { key: "title", label: "title", grow: 1.8 },
-    { key: "steps", label: "steps", align: "right", grow: 0.75 },
-    { key: "prompt", label: "prompt", align: "right", grow: 0.95, hideBelow: 330 },
-    { key: "cached", label: "cached", align: "right", grow: 0.95, hideBelow: 400 },
-    { key: "hit", label: "hit", align: "right", grow: 1.25 },
-    { key: "out", label: "out", align: "right", grow: 0.85, hideBelow: 480 },
-    { key: "cost", label: "cost", align: "right", grow: 0.95 },
-    { key: "share", label: "share", align: "right", grow: 1.2, hideBelow: 420 },
+    { key: "title", label: "title", grow: 1.8, help: "Session title; sub-agent sessions are indented with ↳." },
+    { key: "steps", label: "steps", align: "right", grow: 0.75, help: COLUMN_HELP.steps },
+    { key: "prompt", label: "prompt", align: "right", grow: 0.95, hideBelow: 330, help: COLUMN_HELP.prompt },
+    { key: "cached", label: "cached", align: "right", grow: 0.95, hideBelow: 400, help: COLUMN_HELP.cached },
+    { key: "hit", label: "hit", align: "right", grow: 1.25, help: COLUMN_HELP.hit },
+    { key: "out", label: "out", align: "right", grow: 0.85, hideBelow: 480, help: COLUMN_HELP.out },
+    { key: "cost", label: "cost", align: "right", grow: 0.95, help: COLUMN_HELP.cost },
+    { key: "share", label: "share", align: "right", grow: 1.2, hideBelow: 420, help: "Share of billed tokens in the range." },
   ]
   const tableRows: NativeTableRow[] = orderedAll.slice(0, limit).map((row) => {
     const child = row.parentID !== undefined && byID.has(row.parentID)
@@ -1445,27 +1676,31 @@ export function dbView(data: {
     {
       kind: "kv",
       title: "Database",
+      help: "SQLite file used by the recorder on the server.",
       pairs: [
-        { label: "path", value: info.path },
+        { label: "path", value: info.path, help: "SQLite database file path." },
         {
           label: "size",
           value: `${size(info.bytes)}${info.walBytes === undefined ? "" : ` + ${size(info.walBytes)} wal`}`,
+          help: "Database file size, plus the write-ahead log when present.",
         },
-        { label: "schema", value: `v${info.schemaVersion}` },
+        { label: "schema", value: `v${info.schemaVersion}`, help: "Recorder schema version." },
         {
           label: "window",
           value: `${
             info.firstAt === undefined ? "–" : new Date(info.firstAt).toLocaleDateString("en-GB")
           } → ${info.lastAt === undefined ? "–" : new Date(info.lastAt).toLocaleDateString("en-GB")}`,
+          help: "First and last recorded step date in the database.",
         },
       ],
     },
     {
       kind: "table",
       title: "What it holds",
+      help: "Row counts per table in the local SQLite database.",
       fields: [
-        { key: "table", label: "table", grow: 2 },
-        { key: "rows", label: "rows", align: "right", grow: 1 },
+        { key: "table", label: "table", grow: 2, help: "Table name." },
+        { key: "rows", label: "rows", align: "right", grow: 1, help: "Rows stored in the table." },
       ],
       rows: info.tables.map((table) => ({
         key: table.name,
@@ -1477,10 +1712,11 @@ export function dbView(data: {
       kind: "table",
       title: "Retention",
       caption: "removable history by cutoff",
+      help: "History that a prune would delete for each retention cutoff.",
       fields: [
-        { key: "cutoff", label: "cutoff", grow: 1.3 },
-        { key: "steps", label: "removes", align: "right", grow: 1.2 },
-        { key: "older", label: "older than", align: "right", grow: 1.3, hideBelow: 360 },
+        { key: "cutoff", label: "cutoff", grow: 1.3, help: "Retention age cutoff." },
+        { key: "steps", label: "removes", align: "right", grow: 1.2, help: "Steps older than the cutoff that prune would delete." },
+        { key: "older", label: "older than", align: "right", grow: 1.3, hideBelow: 360, help: "Calendar date of the cutoff." },
       ],
       rows: info.removable.map((option) => ({
         key: String(option.days),
@@ -1520,6 +1756,7 @@ export function dbView(data: {
         key: "backfill",
         title: "Backfill list-price estimates",
         subtitle: priceDetail,
+        help: "Fill missing list-price estimates for $0 steps with today's catalog prices.",
         tone: priceTone,
         row: { kind: "backfill", value: "prices" },
       },
@@ -1527,18 +1764,21 @@ export function dbView(data: {
         key: "backfill-host",
         title: "Backfill from OpenCode database",
         subtitle: "agents, prompt and tool sizes, no content",
+        help: "Import agent names and prompt/tool sizes from OpenCode's database; no prompts or responses are copied.",
         row: { kind: "backfillHost", value: "host" },
       },
       {
         key: "vacuum",
         title: "Compact database",
         subtitle: "rewrite the file to reclaim deleted space",
+        help: "Run SQLite VACUUM to reclaim space from deleted rows; needs the recorder idle.",
         row: { kind: "vacuum", value: "compact" },
       },
       {
         key: "wipe",
         title: "Wipe everything",
         subtitle: `${formatCount(steps)} steps · ${formatCount(sessions)} sessions · cannot be undone`,
+        help: "Delete all recorded usage, prompts, compactions and sessions; cannot be undone.",
         tone: steps === 0 && sessions === 0 ? "muted" : "warning",
         row: { kind: "wipe", value: "all" },
       },
@@ -1754,6 +1994,7 @@ function turnsChartBlock(rows: readonly TurnUsage[], estimates = true): NativeBl
     kind: "chart",
     title: "Tokens per turn",
     caption: `${count(rows.length, "turn")}${bucket > 1 ? ` · ${bucket} turns/column` : ""}`,
+    help: "Prompt tokens per turn, split into cached, fresh and cache-write tokens; cost and hit rate are in each column's tooltip.",
     columns,
     axis: [
       { index: 0, text: "#1" },
@@ -1761,9 +2002,9 @@ function turnsChartBlock(rows: readonly TurnUsage[], estimates = true): NativeBl
       { index: columns.length - 1, text: `#${ordered.length}` },
     ],
     legend: [
-      { label: "cached", tone: "success" },
-      { label: "fresh", tone: "accent" },
-      { label: "write", tone: "muted" },
+      { label: "cached", tone: "success", help: PROMPT_LEGEND_HELP.cached },
+      { label: "fresh", tone: "accent", help: PROMPT_LEGEND_HELP.fresh },
+      { label: "write", tone: "muted", help: PROMPT_LEGEND_HELP.write },
       ...(losses > 0 ? [lossLegend()] : []),
     ],
     ...(losses > 0 ? { lossCount: losses, lossLabel: losses === 1 ? "cache loss" : "cache losses" } : {}),
@@ -1887,17 +2128,17 @@ export function turnsInsightsView(
 // ---------------------------------------------------------------------------
 
 const PROVIDER_ROW_FIELDS: readonly NativeTableColumn[] = [
-  { key: "model", label: "model", grow: 1.55 },
-  { key: "provider", label: "provider", grow: 1.05 },
-  { key: "steps", label: "steps", align: "right", grow: 0.7 },
-  { key: "share", label: "share", align: "right", grow: 1.2, hideBelow: 340 },
-  { key: "prompt", label: "prompt", align: "right", grow: 0.95, hideBelow: 360 },
-  { key: "cached", label: "cached", align: "right", grow: 0.95, hideBelow: 420 },
-  { key: "hit", label: "hit", align: "right", grow: 1.25 },
-  { key: "tps", label: "tps p50", align: "right", grow: 0.85, hideBelow: 480 },
-  { key: "ttft", label: "ttft p50", align: "right", grow: 0.85, hideBelow: 520 },
-  { key: "wall", label: "wall", align: "right", grow: 0.8, hideBelow: 560 },
-  { key: "cost", label: "cost", align: "right", grow: 0.95 },
+  { key: "model", label: "model", grow: 1.55, help: COLUMN_HELP.model },
+  { key: "provider", label: "provider", grow: 1.05, help: COLUMN_HELP.provider },
+  { key: "steps", label: "steps", align: "right", grow: 0.7, help: COLUMN_HELP.steps },
+  { key: "share", label: "share", align: "right", grow: 1.2, hideBelow: 340, help: COLUMN_HELP.share },
+  { key: "prompt", label: "prompt", align: "right", grow: 0.95, hideBelow: 360, help: COLUMN_HELP.prompt },
+  { key: "cached", label: "cached", align: "right", grow: 0.95, hideBelow: 420, help: COLUMN_HELP.cached },
+  { key: "hit", label: "hit", align: "right", grow: 1.25, help: COLUMN_HELP.hit },
+  { key: "tps", label: "tps p50", align: "right", grow: 0.85, hideBelow: 480, help: COLUMN_HELP.tps },
+  { key: "ttft", label: "ttft p50", align: "right", grow: 0.85, hideBelow: 520, help: COLUMN_HELP.ttft },
+  { key: "wall", label: "wall", align: "right", grow: 0.8, hideBelow: 560, help: COLUMN_HELP.wall },
+  { key: "cost", label: "cost", align: "right", grow: 0.95, help: COLUMN_HELP.cost },
 ]
 
 function providerRowItems(
@@ -1951,13 +2192,18 @@ export function providerRowsBlock(
 
 export function cacheStatsMetrics(stats: CacheStats): NativeMetric[] {
   const metrics: NativeMetric[] = [
-    { label: "steps", text: formatCount(stats.steps), value: stats.steps },
-    { label: "in", text: formatTokens(stats.prompt - stats.cached), value: stats.prompt - stats.cached },
-    { label: "prompt", text: formatTokens(stats.prompt), value: stats.prompt },
-    { label: "cached", text: formatTokens(stats.cached), value: stats.cached },
-    { label: "write", text: formatTokens(stats.cacheWrite), value: stats.cacheWrite },
-    { label: "hit", text: formatPercent(stats.hit) },
-    { label: "p50", text: formatPercent(stats.hitP50) },
+    { label: "steps", text: formatCount(stats.steps), value: stats.steps, help: COLUMN_HELP.steps },
+    {
+      label: "in",
+      text: formatTokens(stats.prompt - stats.cached),
+      value: stats.prompt - stats.cached,
+      help: "uncached part: fresh input + cache writes",
+    },
+    { label: "prompt", text: formatTokens(stats.prompt), value: stats.prompt, help: COLUMN_HELP.prompt },
+    { label: "cached", text: formatTokens(stats.cached), value: stats.cached, help: COLUMN_HELP.cached },
+    { label: "write", text: formatTokens(stats.cacheWrite), value: stats.cacheWrite, help: COLUMN_HELP.write },
+    { label: "hit", text: formatPercent(stats.hit), help: COLUMN_HELP.hit },
+    { label: "p50", text: formatPercent(stats.hitP50), help: COLUMN_HELP.hitP50 },
   ]
   return metrics
 }
@@ -2002,7 +2248,7 @@ export function periodDetailView(
   const estimates = data.estimates !== false
   const providerRows = providerSummaryRows(data.providers, 40, estimates)
   const blocks: NativeBlock[] = [
-    { kind: "metrics", metrics: [{ label: "steps", text: formatCount(data.steps), value: data.steps }] },
+    { kind: "metrics", metrics: [{ label: "steps", text: formatCount(data.steps), value: data.steps, help: COLUMN_HELP.steps }] },
     ...cacheChartBlocks(data.series),
     {
       kind: "table",

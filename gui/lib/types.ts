@@ -129,6 +129,8 @@ export type CoverageReport = {
   /** Providers the steps ran through. A step whose provider is unknown is counted nowhere. */
   providers: number
   missingModel: number
+  /** Steps with no provider id; excluded from `providers`. */
+  missingProvider: number
   unsettled: number
   missingTps: number
   /**

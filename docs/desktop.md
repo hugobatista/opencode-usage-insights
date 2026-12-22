@@ -69,14 +69,23 @@ clients; the CLI report shows every database-backed section but cannot measure
 it live.
 The database view offers the same maintenance actions as the TUI, as buttons in
 the same order. The view menu lists
-**OpenCode Go** immediately after **Overview**. In the `go` view each meter's
-value and fill use the same warning/danger band as the forecast: accent
-normally, warning from 90%, danger at 100% or when the host marks the meter
-limited. The monthly forecast card carries the projected percentage even past
-the limit (`~113% at reset`), the cycle's average pace (`Averaging 3.5% a day`)
-and, when the allowance runs out early, the exhaustion instant. The compact Go
-block in Turns insights colours each of the three meter values independently and
-opens the `go` view in Usage insights when clicked.
+**OpenCode Go** immediately after **Overview** and opens as a scrollable popover
+that shows every view (falling back to the host select on older hosts). In the
+`go` view each meter's value and fill use the same warning/danger band as the
+forecast: accent normally, warning from 90%, danger at 100% or when the host
+marks the meter limited. The monthly forecast card carries the projected
+percentage even past the limit (`~113% at reset`), the cycle's average pace
+(`Averaging 3.5% a day`) and, when the allowance runs out early, the exhaustion
+instant. The compact Go block in Turns insights colours each of the three meter
+values independently and opens the `go` view in Usage insights when clicked.
+
+Every chart column, composition segment, legend, metric, table header/cell, KV
+pair and Go meter has a hover explanation with the underlying values: Activity
+shows the bucket range, steps, prompt tokens and cache split; Cache hit rate
+shows the step range, hit, prompt tokens and losses; Tokens per period shows the
+period, steps, prompt, cache split and cost; Added over time shows the step span,
+added context and primary item. Data coverage explains each row and measures
+providers and TTFT with the correct denominators (TTFT over TPS-eligible steps).
 
 ![The tokens view in OpenCode Desktop: merged Context section, live host categories, Setup & rules per request and growth/re-read, start cost and advice](images/desktop-tokens.png)
 

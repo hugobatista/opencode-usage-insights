@@ -30,11 +30,11 @@ function textCell(text: string, tone?: "base" | "muted" | "accent" | "success" |
 }
 
 const SOURCE_FIELDS: readonly NativeTableColumn[] = [
-  { key: "source", label: "source", grow: 1.8 },
-  { key: "items", label: "items", align: "right", grow: 0.75, hideBelow: 320 },
-  { key: "entered", label: "entered", align: "right", grow: 1.05 },
-  { key: "reread", label: "re-read", align: "right", grow: 1.05 },
-  { key: "share", label: "share", align: "right", grow: 1.2 },
+  { key: "source", label: "source", grow: 1.8, help: "Context source attributed to the recommendation." },
+  { key: "items", label: "items", align: "right", grow: 0.75, hideBelow: 320, help: "Items or events attributed to this source." },
+  { key: "entered", label: "entered", align: "right", grow: 1.05, help: "Context growth entered by this source (≈ attributed by size)." },
+  { key: "reread", label: "re-read", align: "right", grow: 1.05, help: "Growth carried into later steps of the same chain (≈)." },
+  { key: "share", label: "share", align: "right", grow: 1.2, help: "Share of the re-read cost attributed to this source." },
 ]
 
 export function recommendationDetailView(
@@ -59,13 +59,25 @@ export function recommendationDetailView(
       blocks.push({
         kind: "metrics",
         title: "Measured context",
+        help: "Context size measured across the steps in the selected range.",
         metrics: [
-          { label: "mean context", text: formatTokens(stats.meanContext), value: stats.meanContext },
-          { label: "max context", text: formatTokens(stats.maxContext), value: stats.maxContext },
+          {
+            label: "mean context",
+            text: formatTokens(stats.meanContext),
+            value: stats.meanContext,
+            help: "Mean prompt size per step in the range.",
+          },
+          {
+            label: "max context",
+            text: formatTokens(stats.maxContext),
+            value: stats.maxContext,
+            help: "Largest prompt recorded in a step in the range.",
+          },
           {
             label: "over 300k",
             text: `${formatCount(stats.stepsOver300k)} of ${formatCount(stats.steps)} steps`,
             value: stats.stepsOver300k,
+            help: "Steps whose prompt exceeded 300k tokens.",
           },
         ],
       })
@@ -156,9 +168,15 @@ export function recommendationDetailView(
   } else if (rule === "heavy-start") {
     const start = data !== undefined && data.rule === "heavy-start" ? data.start : []
     const fields: readonly NativeTableColumn[] = [
-      { key: "agent", label: "agent", grow: 1.8 },
-      { key: "median", label: "median tokens", align: "right", grow: 1.4 },
-      { key: "samples", label: "new sessions", align: "right", grow: 1, hideBelow: 320 },
+      { key: "agent", label: "agent", grow: 1.8, help: "Agent that started the session." },
+      {
+        key: "median",
+        label: "median tokens",
+        align: "right",
+        grow: 1.4,
+        help: "Median prompt tokens of the first step of a new session, before your message.",
+      },
+      { key: "samples", label: "new sessions", align: "right", grow: 1, hideBelow: 320, help: "New sessions sampled for this agent." },
     ]
     const rows: NativeTableRow[] = start.slice(0, 20).map((entry) => {
       const heavy = entry.median > 40_000
@@ -188,11 +206,11 @@ export function recommendationDetailView(
       .filter((entry) => entry.spanMs > 86_400_000)
       .sort((a, b) => billedTokens(b.usage) - billedTokens(a.usage))
     const fields: readonly NativeTableColumn[] = [
-      { key: "title", label: "title", grow: 1.8 },
-      { key: "span", label: "span", align: "right", grow: 0.9, hideBelow: 380 },
-      { key: "tokens", label: "tokens", align: "right", grow: 0.95 },
-      { key: "share", label: "share", align: "right", grow: 1.2, hideBelow: 340 },
-      { key: "cost", label: "cost", align: "right", grow: 0.95 },
+      { key: "title", label: "title", grow: 1.8, help: "Conversation title (root prompt)." },
+      { key: "span", label: "span", align: "right", grow: 0.9, hideBelow: 380, help: "Time between the first and last step." },
+      { key: "tokens", label: "tokens", align: "right", grow: 0.95, help: "Billed tokens: prompt + output (with reasoning)." },
+      { key: "share", label: "share", align: "right", grow: 1.2, hideBelow: 340, help: "Share of billed tokens in the range." },
+      { key: "cost", label: "cost", align: "right", grow: 0.95, help: "Money, not tokens: $0 is left out." },
     ]
     const rows: NativeTableRow[] = long.slice(0, 15).map((entry) => {
       const tokens = billedTokens(entry.usage)

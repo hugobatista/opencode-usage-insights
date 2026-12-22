@@ -135,12 +135,15 @@ function meterView(label: string, meter: GoMeter, now: number): UiNode {
   const reached = meter.limited || percent >= 100
   const countdown = formatCountdown(meter.resetsAt, now)
   const valueColor = severity === "normal" ? "text-muted" : severityColor(severity)
-  return ui.col({ w: "full", gap: 5 }, [
-    ui.row({ w: "full", gap: 4, justify: "between", align: "start", wrap: true }, [
-      ui.text(label, { size: 12, lineHeight: 16, weight: "medium" }),
+  const help = `${label} window: ${percent}% used, ${Math.max(0, 100 - percent)}% remaining · ${
+    countdown === "due" ? "resets due" : `resets in ${countdown}`
+  }`
+  return ui.col({ w: "full", gap: 5, help }, [
+    ui.row({ w: "full", gap: 4, justify: "between", align: "start", wrap: true, help }, [
+      ui.text(label, { size: 12, lineHeight: 16, weight: "medium", help }),
       ui.text(
         `${reached ? "rate-limited" : `${percent}% used`} · ${countdown === "due" ? "resets due" : `resets in ${countdown}`}`,
-        { size: 12, lineHeight: 16, color: valueColor, tabular: true, noWrap: true },
+        { size: 12, lineHeight: 16, color: valueColor, tabular: true, noWrap: true, help },
       ),
     ]),
     ui.row(
@@ -152,6 +155,7 @@ function meterView(label: string, meter: GoMeter, now: number): UiNode {
         clip: true,
         role: "img",
         label: `${label}: ${percent}% used`,
+        help,
       },
       [ui.box({ w: `${percent}%`, h: 10, fill: severityColor(severity), radius: 999 })],
     ),
@@ -226,15 +230,18 @@ export function renderGoQuotaView(options: GoQuotaViewOptions): UiNode {
     ]),
   ])
 
+  const forecastHelp =
+    "Now = current monthly usage; forecast = projected percentage at reset from the cycle's average pace; headroom = 100% - forecast."
   const forecast = ui.col({ w: "full", gap: 7, pad: 3, border: "border-weak", borderWidth: 1, radius: 8, fill: "surface-1" }, [
-    ui.row({ w: "full", gap: 4, justify: "between", align: "center", wrap: true }, [
-      ui.text("Forecast at renewal", { size: 12, lineHeight: 16, weight: "semibold" }),
+    ui.row({ w: "full", gap: 4, justify: "between", align: "center", wrap: true, help: forecastHelp }, [
+      ui.text("Forecast at renewal", { size: 12, lineHeight: 16, weight: "semibold", help: forecastHelp }),
       ui.text(forecastValue, {
         size: 12,
         lineHeight: 16,
         color: chart.severity === "normal" ? "text-muted" : severityColor(chart.severity),
         tabular: true,
         wrap: true,
+        help: forecastHelp,
       }),
     ]),
     ui.row(
@@ -246,6 +253,7 @@ export function renderGoQuotaView(options: GoQuotaViewOptions): UiNode {
         clip: true,
         role: "img",
         label: `Monthly forecast: ${current}% now, ~${projectedPercent}% at reset`,
+        help: forecastHelp,
       },
       [
         ui.box({ w: `${current}%`, h: 10, fill: chart.reached ? "status-danger" : "accent" }),
@@ -261,21 +269,21 @@ export function renderGoQuotaView(options: GoQuotaViewOptions): UiNode {
         : []),
       ],
     ),
-    ui.row({ w: "full", gap: 6, wrap: true }, [
-      ui.text(`Now ${current}%`, { size: 11, lineHeight: 15, color: "text-muted", tabular: true }),
-      ui.text(`Forecast ~${projectedPercent}%`, { size: 11, lineHeight: 15, color: "text-muted", tabular: true }),
-      ui.text(`${Math.max(0, 100 - projectedPercent)}% headroom`, { size: 11, lineHeight: 15, color: "text-muted", tabular: true }),
+    ui.row({ w: "full", gap: 6, wrap: true, help: forecastHelp }, [
+      ui.text(`Now ${current}%`, { size: 11, lineHeight: 15, color: "text-muted", tabular: true, help: forecastHelp }),
+      ui.text(`Forecast ~${projectedPercent}%`, { size: 11, lineHeight: 15, color: "text-muted", tabular: true, help: forecastHelp }),
+      ui.text(`${Math.max(0, 100 - projectedPercent)}% headroom`, { size: 11, lineHeight: 15, color: "text-muted", tabular: true, help: forecastHelp }),
     ]),
     ...(average !== undefined
-      ? [ui.text(`Averaging ${average}% a day`, { size: 12, lineHeight: 16, color: "text-muted", tabular: true })]
+      ? [ui.text(`Averaging ${average}% a day`, { size: 12, lineHeight: 16, color: "text-muted", tabular: true, help: "Average monthly-cycle usage pace since the cycle started." })]
       : []),
     ui.text(
       chart.reached
         ? `Renews ${renewal}`
         : `Renews ${renewal} · ${renewalCountdown === "due" ? "renewal due" : `in ${renewalCountdown}`}`,
-      { size: 12, lineHeight: 16, color: "text-base", tabular: true, wrap: true },
+      { size: 12, lineHeight: 16, color: "text-base", tabular: true, wrap: true, help: "Monthly allowance reset reported by the host." },
     ),
-    ui.text(forecastNote, { size: 11, lineHeight: 15, color: "text-muted", wrap: true }),
+    ui.text(forecastNote, { size: 11, lineHeight: 15, color: "text-muted", wrap: true, help: forecastHelp }),
   ])
 
   const footer: UiNode[] = []

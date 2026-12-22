@@ -1170,7 +1170,13 @@ export function overviewLines(
         `${formatCount(coverage.models)} · unknown ${share(coverage.missingModel)}`,
       ),
     )
-    lines.push(coverageLine("providers", 1, formatCount(coverage.providers)))
+    lines.push(
+      coverageLine(
+        "providers",
+        coverage.steps > 0 ? 1 - coverage.missingProvider / coverage.steps : 1,
+        `${formatCount(coverage.providers)} · unknown ${share(coverage.missingProvider)}`,
+      ),
+    )
     lines.push(
       coverageLine(
         "unsettled",
@@ -1178,13 +1184,18 @@ export function overviewLines(
         `${formatCount(coverage.unsettled)} · no tps ${share(coverage.missingTps)}`,
       ),
     )
-    lines.push(
-      coverageLine(
-        "no ttft",
-        coverage.steps > 0 ? 1 - coverage.missingFirstToken / coverage.steps : 1,
-        share(coverage.missingFirstToken),
-      ),
-    )
+    {
+      const eligible = Math.max(0, coverage.steps - coverage.missingTps)
+      const eligibleShare =
+        eligible === 0 ? "–" : `${((coverage.missingFirstToken / eligible) * 100).toFixed(1)}%`
+      lines.push(
+        coverageLine(
+          "no ttft",
+          eligible > 0 ? Math.max(0, 1 - coverage.missingFirstToken / eligible) : 1,
+          eligibleShare,
+        ),
+      )
+    }
     lines.push(
       richLine(
         truncateRich(

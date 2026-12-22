@@ -257,6 +257,7 @@ export function coverageOf(db: Database, options?: Options): CoverageReport {
               COUNT(DISTINCT CASE WHEN model_id IS NOT NULL THEN model_id || '#' || COALESCE(variant, '') END) AS models,
               COUNT(DISTINCT provider_id) AS providers,
               COALESCE(SUM(CASE WHEN model_id IS NULL THEN 1 ELSE 0 END), 0) AS missingModel,
+              COALESCE(SUM(CASE WHEN provider_id IS NULL THEN 1 ELSE 0 END), 0) AS missingProvider,
               COALESCE(SUM(CASE WHEN completed_at IS NOT NULL OR finish IS NOT NULL THEN 0 ELSE 1 END), 0) AS unsettled,
               COALESCE(SUM(CASE WHEN (output_tokens + reasoning_tokens) > 0 AND created_at IS NOT NULL AND streamed_at IS NOT NULL AND streamed_at > created_at THEN 0 ELSE 1 END), 0) AS missingTps,
               COALESCE(SUM(CASE WHEN (output_tokens + reasoning_tokens) > 0 AND created_at IS NOT NULL AND streamed_at IS NOT NULL AND streamed_at > created_at AND first_token_at IS NULL THEN 1 ELSE 0 END), 0) AS missingFirstToken,
@@ -269,6 +270,7 @@ export function coverageOf(db: Database, options?: Options): CoverageReport {
     models: number
     providers: number
     missingModel: number
+    missingProvider: number
     unsettled: number
     missingTps: number
     missingFirstToken: number
@@ -280,6 +282,7 @@ export function coverageOf(db: Database, options?: Options): CoverageReport {
     models: row.models,
     providers: row.providers,
     missingModel: row.missingModel,
+    missingProvider: row.missingProvider,
     unsettled: row.unsettled,
     missingTps: row.missingTps,
     missingFirstToken: row.missingFirstToken,

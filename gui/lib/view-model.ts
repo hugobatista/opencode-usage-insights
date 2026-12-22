@@ -21,6 +21,8 @@ export type NativeMetric = {
 export type NativeSegment = {
   value: number
   tone?: NativeTone | undefined
+  /** Hover detail for this segment (tokens and share). */
+  help?: string | undefined
 }
 
 export type NativeLegend = {
@@ -28,6 +30,8 @@ export type NativeLegend = {
   tone?: NativeTone | undefined
   /** Cache loss legend: rendered with the shared `⚠` marker in the warning tone. */
   loss?: boolean | undefined
+  /** Hover explanation for the legend item. */
+  help?: string | undefined
 }
 
 export type NativeChartColumn = {
@@ -84,6 +88,8 @@ export type NativeRow = {
   badgeTone?: NativeTone | undefined
   /** Cache-loss rows keep the shared `⚠ cache loss` warning treatment. */
   loss?: boolean | undefined
+  /** Hover explanation for the row, when the title alone is not enough. */
+  help?: string | undefined
   row?: PanelRow | undefined
 }
 
@@ -91,6 +97,7 @@ export type NativePair = {
   label: string
   value: string
   tone?: NativeTone | undefined
+  help?: string | undefined
 }
 
 export type NativeTableColumn = {
@@ -101,6 +108,8 @@ export type NativeTableColumn = {
   grow?: number | undefined
   /** Hide this secondary column when the panel is narrower than this many points. */
   hideBelow?: number | undefined
+  /** Hover explanation for the column header (and cells without their own help). */
+  help?: string | undefined
 }
 
 export type NativeTableCell = {
@@ -116,6 +125,8 @@ export type NativeTableCell = {
   /** Optional warning chip rendered after the text. */
   badge?: string | undefined
   badgeTone?: NativeTone | undefined
+  /** Row-specific hover explanation; overrides the column help. */
+  help?: string | undefined
 }
 
 export type NativeTableRow = {
@@ -126,11 +137,12 @@ export type NativeTableRow = {
   note?: string | undefined
   noteTone?: NativeTone | undefined
   emphasis?: boolean | undefined
+  help?: string | undefined
 }
 
 export type NativeBlock =
-  | { kind: "heading"; title: string; caption?: string | undefined; tone?: NativeTone | undefined }
-  | { kind: "metrics"; title?: string | undefined; metrics: readonly NativeMetric[] }
+  | { kind: "heading"; title: string; caption?: string | undefined; tone?: NativeTone | undefined; help?: string | undefined }
+  | { kind: "metrics"; title?: string | undefined; metrics: readonly NativeMetric[]; help?: string | undefined }
   | {
       kind: "composition"
       title?: string | undefined
@@ -140,6 +152,7 @@ export type NativeBlock =
       caption?: string | undefined
       segments: readonly NativeSegment[]
       legend?: readonly NativeLegend[] | undefined
+      help?: string | undefined
     }
   | {
       kind: "chart"
@@ -151,6 +164,7 @@ export type NativeBlock =
       axis?: readonly NativeAxisLabel[] | undefined
       lossCount?: number | undefined
       lossLabel?: string | undefined
+      help?: string | undefined
     }
   | {
       kind: "rows"
@@ -163,8 +177,9 @@ export type NativeBlock =
       cards?: boolean | undefined
       empty?: string | undefined
       more?: string | undefined
+      help?: string | undefined
     }
-  | { kind: "kv"; title?: string | undefined; pairs: readonly NativePair[] }
+  | { kind: "kv"; title?: string | undefined; pairs: readonly NativePair[]; help?: string | undefined }
   | {
       kind: "table"
       title?: string | undefined
@@ -175,9 +190,10 @@ export type NativeBlock =
       rows: readonly NativeTableRow[]
       empty?: string | undefined
       more?: string | undefined
+      help?: string | undefined
     }
-  | { kind: "text"; text: string; tone?: NativeTone | undefined }
-  | { kind: "callout"; title?: string | undefined; text: string; tone?: NativeTone | undefined }
+  | { kind: "text"; text: string; tone?: NativeTone | undefined; help?: string | undefined }
+  | { kind: "callout"; title?: string | undefined; text: string; tone?: NativeTone | undefined; help?: string | undefined }
   | { kind: "slot"; slot: "fixedContext" }
 
 /** A whole native panel body. `title` is the drill-down header when set. */
@@ -202,8 +218,20 @@ export function nativeTone(tone: string | undefined): NativeTone {
 }
 
 export function lossLegend(label = "cache loss"): NativeLegend {
-  return { label, tone: "warning", loss: true }
+  return {
+    label,
+    tone: "warning",
+    loss: true,
+    help: "cache loss: cached prompt tokens the provider no longer read from the prompt cache",
+  }
 }
+
+/** Shared hover explanations for the three prompt-token segments. */
+export const PROMPT_LEGEND_HELP = {
+  cached: "prompt tokens read from the provider prompt cache",
+  fresh: "prompt tokens sent fresh (not cached)",
+  write: "prompt tokens written into the provider prompt cache",
+} as const
 
 export function lossBadge(reason: string): string {
   return `⚠ ${reason}`
