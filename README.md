@@ -10,7 +10,7 @@ plugin keeps it in view. A telemetry line after each turn, the session's running
 spend, and a `/usage-insights` panel for cost, tokens, prompt-cache reuse and
 latency — in the TUI and in OpenCode Desktop.
 
-![Annotated Overview: Usage insights panel, all-time cache and totals, activity and this session totals](docs/images/desktop-overview-annotated.png)
+<img src="docs/images/desktop-overview-annotated.png" alt="Annotated Overview: Usage insights panel, all-time cache and totals, activity and this session totals" width="460">
 
 ```sh
 opencode plugin add opencode-usage-insights
@@ -112,15 +112,15 @@ across the window's servers. Cross-server live data is not supported in 2.6.7
 
 ## See it in action
 
-![Annotated Turns insights: session summary, tokens per turn chart and turn cards](docs/images/desktop-turns-annotated.png)
+<img src="docs/images/desktop-turns-annotated.png" alt="Annotated Turns insights: session summary, tokens per turn chart and turn cards" width="460">
 
 *Turns insights: the session summary, the tokens-per-turn chart and one compact card per turn with cost, tokens, cache hit, TPS, RTPS, TTFT and Δ.*
 
-![The TUI overview: steps, tokens, cache hit rate, TPS, TTFT and cost](docs/images/panel-overview.png)
+<img src="docs/images/panel-overview.png" alt="The TUI overview: steps, tokens, cache hit rate, TPS, TTFT and cost" width="760">
 
 *The TUI overview: cost, cache and rates at a glance.*
 
-![The tokens view in OpenCode Desktop: merged Context section, Setup & rules and growth/re-read, start cost and advice](docs/images/desktop-tokens.png)
+<img src="docs/images/desktop-tokens.png" alt="The tokens view in OpenCode Desktop: merged Context section, Setup &amp; rules and growth/re-read, start cost and advice" width="460">
 
 *The tokens view: live host Context composition, the Setup & rules prefix every request carries, growth/re-read, start cost and advice.*
 
