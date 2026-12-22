@@ -4,10 +4,10 @@ Generated with `bun run demo 100` against a seeded throwaway database (times
 render in the local timezone). `bun run docs:images` captures the TUI
 screenshots from the same database, through the same components the TUI
 renders. The annotated images are produced by `bun run docs:annotate` (needs
-Pillow). The TUI sidebar capture uses a demo OpenCode Go subscription so the
-forecast and renewal are visible. The Desktop overview, Turns insights and
-tokens images are captured from OpenCode Web against the same demo dataset; the
-settings image remains illustrative. See [desktop.md](desktop.md).
+Pillow). The sidebar and Turns captures use a demo OpenCode Go subscription so
+the forecast and renewal are visible. The Desktop images are illustrative
+mockups of the same demo dataset (including the tokens view in
+`desktop-tokens.png`); see [desktop.md](desktop.md).
 
 ## The line
 
@@ -36,9 +36,9 @@ settings image remains illustrative. See [desktop.md](desktop.md).
 The Desktop images use the same demo dataset; the overview and the history are
 annotated.
 
-![Annotated Usage insights: Usage insights panel, all-time cache and totals, activity and this session totals](images/desktop-overview-annotated.png)
+![Annotated Usage insights in OpenCode Desktop](images/desktop-overview-annotated.png)
 
-![Annotated Turns insights: session summary, tokens per turn chart and turn cards](images/desktop-turns-annotated.png)
+![Annotated Turns insights in OpenCode Desktop](images/desktop-turns-go-annotated.png)
 
 ![Usage insights in OpenCode Desktop: the tokens view](images/desktop-tokens.png)
 

@@ -11,9 +11,8 @@ built from `@opencode/ui` nodes and semantic theme tokens. The recorder,
 database and worker stay in the server, and the window calls the same RPCs the
 TUI uses over `Server.RpcAsync` plus the host's local HTTP routes for
 the Go allowance, transcript tail, model catalog and fixed-context measurement.
-The overview, Turns insights and tokens images below were captured from
-OpenCode Web against the demo dataset; the settings image remains illustrative.
-See [demo.md](demo.md) for the rest.
+The images below are illustrative mockups using the demo dataset; see
+[demo.md](demo.md) for the rest.
 
 The manifest requests one capability, `server-write`, for RPC calls and
 maintenance actions. Desktop's trust prompt shows the manifest folder provenance
@@ -37,9 +36,9 @@ which the Desktop builds from the same live measurement. The Go forecast bars
 are native `ui.box` tracks and fills with the same severity bands rather than
 CSS gradients; the compact Go block in Turns insights is native as well.
 
-![Annotated Usage insights: Usage insights panel, all-time cache and totals, activity and this session totals](images/desktop-overview-annotated.png)
+![Annotated Usage insights in OpenCode Desktop](images/desktop-overview-annotated.png)
 
-*1 Usage insights panel · 2 all-time cache and totals · 3 activity chart · 4 this session totals.*
+*1 session spend · 2 Usage insights panel · 3 session totals · 4 data coverage.*
 
 ## The cost badge
 
@@ -113,9 +112,10 @@ The TUI's always-visible sidebar has no Desktop slot. Panel state is stored
 separately from the TUI: opening the Desktop panel does not move the TUI panel,
 and vice versa.
 
-![Annotated Turns insights: session summary, tokens per turn chart and turn cards](images/desktop-turns-annotated.png)
+![Annotated Turns insights in OpenCode Desktop](images/desktop-turns-go-annotated.png)
 
-*1 Turns insights panel · 2 session summary · 3 tokens per turn · 4 turn cards with cost and stats.*
+*1 the Go forecast · 2 the renewal date · 3 request TPS, TTFT and spend ·
+4 one line per turn.*
 
 ## Settings
 
