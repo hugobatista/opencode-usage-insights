@@ -468,6 +468,11 @@ describe("native view models", () => {
     expect(turnChart.lossCount).toBe(2)
     expect(turnChart.columns.filter((column) => column.loss === true)).toHaveLength(2)
     expect(turnChart.axis?.map((label) => label.text)).toEqual(["#1", "#151", "#300"])
+    // Each bucketed column carries a hover detail: span, turn count, prompt, hit, cost and losses.
+    expect(turnChart.columns[0]?.label).toMatch(/^#1–#\d+ · \d+ turns? · .+ prompt · .+ hit · \$/)
+    expect(turnChart.columns[0]?.label).toContain("⚠ 1 cache loss")
+    expect(turnChart.columns[1]?.label).not.toContain("⚠")
+    expect(turnChart.columns.at(-1)?.label).toContain("⚠ 1 cache loss")
   })
 
   test("turns insights cards show the shared cache-loss badge and schema-valid history", () => {
@@ -497,6 +502,23 @@ describe("native view models", () => {
     const chart = blocksOf(view, "chart")[0]!
     expect(chart.lossCount).toBe(1)
     expect(chart.legend?.some((item) => item.loss === true && item.label === "cache loss")).toBe(true)
+    expect(chart.columns[0]?.label).toMatch(/^#1 · \d\d:\d\d · .+ prompt · .+ hit · \$/)
+    expect(chart.columns[0]?.label).not.toContain("⚠")
+    expect(chart.columns[1]?.label).toContain("⚠ 1 cache loss")
+    const turnMetrics = blocksOf(view, "metrics")[0]!.metrics
+    const firstMetric = turnMetrics.find((metric) => metric.label === "first")!
+    const lastMetric = turnMetrics.find((metric) => metric.label === "last")!
+    expect(firstMetric.text).toBe(new Date(NOW - 5_000).toLocaleString("en-GB"))
+    expect(lastMetric.text).toBe(new Date(NOW + 60_000).toLocaleString("en-GB"))
+    expect(firstMetric.help).toBe("first recorded step in this session")
+    expect(lastMetric.help).toBe("last recorded step in this session")
+    for (const label of ["prompt", "in", "out", "cost", "steps", "first", "last"]) {
+      expect(turnMetrics.find((metric) => metric.label === label)?.help, `${label} help`).toBeTruthy()
+    }
+    // Every metric in the grid explains its value on hover.
+    for (const metric of turnMetrics) {
+      expect(metric.help, `${metric.label} help`).toBeTruthy()
+    }
     const rows = blocksOf(view, "rows")[0]!
     expect(rows.cards).toBe(true)
     const warned = rows.items.find((item) => item.loss === true)!
@@ -504,8 +526,17 @@ describe("native view models", () => {
     expect(warned.badgeTone).toBe("warning")
     expect(warned.note).toContain("−900")
     expect(warned.subtitle).toContain("stop")
-    expect(warned.statRows?.[0]?.some((stat) => stat.label === "hit" && stat.meterWidth === 76)).toBe(true)
+    // The cost is a prominent trailing stat, no longer buried in the subtitle.
+    expect(warned.subtitle).not.toContain("$")
+    expect(warned.trailing?.[0]?.text).toContain("$0.1000")
+    expect(warned.trailing?.[0]?.help).toContain("every step")
+    expect(warned.statRows?.[0]?.some((stat) => stat.label === "hit" && stat.meterWidth === 76 && stat.width === 132)).toBe(true)
     expect(warned.statRows?.[1]?.some((stat) => stat.label === "tps" && stat.text === "40")).toBe(true)
+    // Every turn stat aligns across cards and explains its value on hover.
+    for (const stat of warned.statRows?.flat() ?? []) {
+      expect(stat.width, `${stat.label} width`).toBeGreaterThan(0)
+      expect(stat.help, `${stat.label} help`).toBeTruthy()
+    }
 
     const insights = turnsView([turn(NOW, false), turn(NOW + 60_000, true)], {})
     assertSchema(insights, viewSchema)
@@ -600,6 +631,12 @@ describe("native service integration", () => {
     expect(turnsNative.view?.blocks.length).toBeGreaterThan(0)
     assertSchema(turnsNative.view, viewSchema)
     expect(JSON.stringify(turnsNative.view)).not.toContain("⚠ cache loss")
+    const turnsMetrics = (turnsNative.view?.blocks.find((block) => block.kind === "metrics") as Extract<NativeBlock, { kind: "metrics" }>).metrics
+    expect(turnsMetrics.map((metric) => metric.label)).toEqual(expect.arrayContaining(["first", "last", "turns"]))
+    expect(turnsMetrics.find((metric) => metric.label === "first")?.text).not.toBe("–")
+    for (const metric of turnsMetrics) {
+      expect(metric.help, `${metric.label} help`).toBeTruthy()
+    }
     const turnsPlain = service.turnHistory({ sessionID: "s1", limit: 5, width: 80 })
     expect("view" in turnsPlain).toBe(false)
     expect(turnsPlain.history).toEqual(turnsNative.history)

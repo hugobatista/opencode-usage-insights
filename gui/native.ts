@@ -143,8 +143,15 @@ function bandBar(band: NativeBand, key: string, width = 54): UiNode {
 }
 
 function statNode(stat: NativeStat, key: string): UiNode {
+  const fixed = stat.width !== undefined
   const children: UiNode[] = [
-    ui.text(stat.label, { size: 10, lineHeight: 14, color: "text-muted", noWrap: true }),
+    ui.text(stat.label, {
+      size: 10,
+      lineHeight: 14,
+      color: "text-muted",
+      noWrap: true,
+      ...(fixed ? { shrink: false } : {}),
+    }),
   ]
   if (stat.meter !== undefined) {
     children.push(meter(stat.meter, stat.meterTone ?? stat.tone ?? "accent", stat.meterWidth ?? 34, `${key}-m`))
@@ -158,6 +165,7 @@ function statNode(stat: NativeStat, key: string): UiNode {
         color: textColor(stat.tone ?? "base"),
         tabular: true,
         noWrap: true,
+        ...(fixed ? { grow: 1, minW: 0, truncate: true } : {}),
       }),
     )
   }
@@ -167,6 +175,7 @@ function statNode(stat: NativeStat, key: string): UiNode {
       gap: 3,
       align: "center",
       minW: 0,
+      ...(fixed ? { w: stat.width, shrink: false } : {}),
       ...(stat.help !== undefined ? { help: stat.help } : {}),
     },
     children,
@@ -229,6 +238,23 @@ function rowNode(row: NativeRow, index: number, context: RenderContext, card = f
       help: row.title,
     }),
   )
+  if (row.trailing !== undefined) {
+    row.trailing.forEach((stat, statIndex) => {
+      titleChildren.push(
+        ui.text(stat.text, {
+          key: `${key}-t${statIndex}`,
+          size: 12,
+          lineHeight: 16,
+          weight: "semibold",
+          color: textColor(stat.tone ?? "base"),
+          tabular: true,
+          noWrap: true,
+          shrink: false,
+          ...(stat.help !== undefined ? { help: stat.help } : {}),
+        }),
+      )
+    })
+  }
   if (row.badge !== undefined) {
     titleChildren.push(badgeNode(row.badge, row.badgeTone ?? "warning", `${key}-badge`))
   }
@@ -342,20 +368,22 @@ function chartNode(
     const fraction = clamp01(total / maxValue)
     const barHeight = Math.max(2, Math.round(fraction * barsHeight))
     const columnChildren: UiNode[] = []
+    const help = column.label !== undefined ? { help: column.label } : {}
     if (column.segments !== undefined && column.segments.length > 0) {
       const visible = column.segments.filter((segment) => segment.value > 0)
       if (visible.length === 0 || total <= 0) {
-        columnChildren.push(ui.box({ w: "full", h: 2, radius: 1, fill: "surface-3" }))
+        columnChildren.push(ui.box({ w: "full", h: 2, radius: 1, fill: "surface-3", ...help }))
       } else {
         columnChildren.push(
           ui.col(
-            { w: "full", h: barHeight, gap: 0, radius: 2, clip: true },
+            { w: "full", h: barHeight, gap: 0, radius: 2, clip: true, ...help },
             visible.map((segment, segmentIndex) =>
               ui.box({
                 key: `${key}-c${index}-s${segmentIndex}`,
                 w: "full",
                 h: percentWidth(segment.value / total),
                 fill: fillColor(segment.tone ?? "accent"),
+                ...help,
               }),
             ),
           ),
@@ -364,12 +392,13 @@ function chartNode(
     } else if (column.value !== undefined) {
       columnChildren.push(
         total <= 0
-          ? ui.box({ w: "full", h: 2, radius: 1, fill: "surface-3" })
+          ? ui.box({ w: "full", h: 2, radius: 1, fill: "surface-3", ...help })
           : ui.box({
               w: "full",
               h: barHeight,
               radius: 2,
               fill: fillColor(column.tone ?? "accent"),
+              ...help,
             }),
       )
     }
@@ -380,6 +409,7 @@ function chartNode(
         minW: 0,
         h: barsHeight,
         justify: "end",
+        hover: "surface-hover",
         ...(column.label !== undefined ? { help: column.label } : {}),
       },
       columnChildren,
@@ -1025,6 +1055,8 @@ export function renderGoCompactView(options: {
   error?: string | undefined
   name: string
   now: number
+  /** Clicking the card opens the `go` view in Usage insights. */
+  onPress?: (() => void) | undefined
 }): UiNode | undefined {
   if (options.state?.kind !== "ok") return undefined
   const quota = options.state.quota
@@ -1052,6 +1084,18 @@ export function renderGoCompactView(options: {
       fill: "surface-1",
       border: "border-weak",
       borderWidth: 1,
+      ...(options.onPress !== undefined
+        ? {
+            hover: "surface-hover",
+            press: "surface-press",
+            cursor: "pointer",
+            role: "button",
+            focusable: true,
+            label: "Open OpenCode Go in Usage insights",
+            help: "open OpenCode Go in Usage insights",
+            onPress: options.onPress,
+          }
+        : {}),
     },
     [
       ui.row({ w: "full", gap: 8, align: "center", justify: "between", minW: 0 }, [

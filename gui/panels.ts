@@ -1376,6 +1376,7 @@ export function createPanels(deps: PanelsDeps) {
               error: quotaEntry.error,
               name: quotaName,
               now,
+              onPress: () => deps.openUsage(props.sessionId, QUOTA_VIEW),
             })
           : undefined
 

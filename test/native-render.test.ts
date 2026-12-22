@@ -47,6 +47,7 @@ const native = (await import(nativeModulePath)) as {
     error?: string | undefined
     name: string
     now: number
+    onPress?: (() => void) | undefined
   }) => FakeNode | undefined
 }
 
@@ -201,10 +202,10 @@ describe("native Desktop renderer", () => {
           lossLabel: "miss",
           max: 100,
           columns: [
-            { value: 100, tone: "success" },
-            { value: 50, tone: "warning", loss: true },
-            { value: 0, tone: "muted" },
-            { value: 90, tone: "success" },
+            { value: 100, tone: "success", label: "#1 · 12:00 · 1k prompt · 100% hit · $0.01" },
+            { value: 50, tone: "warning", loss: true, label: "#2 · 12:05 · 1k prompt · 50% hit · $0.02 · ⚠ 1 cache loss" },
+            { value: 0, tone: "muted", label: "#3 · empty" },
+            { value: 90, tone: "success", label: "#4 · 12:10 · 1k prompt · 90% hit · $0.01" },
           ],
           axis: [
             { index: 0, text: "#1" },
@@ -238,6 +239,12 @@ describe("native Desktop renderer", () => {
     expect(heights[3]!.h).toBe(36)
     // The markers are in the row above the bars, not floating at different heights.
     expect(markerRow.children.filter((cell) => texts(cell).includes("⚠"))).toHaveLength(1)
+    // Hovering a bar shows the column detail; the column also has hover feedback.
+    expect(columns[0]!.props.help).toBe("#1 · 12:00 · 1k prompt · 100% hit · $0.01")
+    expect(columns[0]!.props.hover).toBe("surface-hover")
+    expect(columns[0]!.children[0]!.props.help).toBe("#1 · 12:00 · 1k prompt · 100% hit · $0.01")
+    expect(columns[1]!.children[0]!.props.help).toContain("⚠ 1 cache loss")
+    expect(columns[2]!.children[0]!.props.help).toBe("#3 · empty")
   })
 
   test("renders aligned tables with headers, swatches, meters and responsive columns", () => {
@@ -308,14 +315,15 @@ describe("native Desktop renderer", () => {
               badge: "⚠ cache expired",
               badgeTone: "warning",
               loss: true,
+              trailing: [{ label: "cost", text: "$0.042", help: "sum over every step of this turn" }],
               statRows: [
                 [
-                  { label: "hit", text: "99.9%", meter: 0.999, meterTone: "success", meterWidth: 76 },
-                  { label: "in", text: "193 (351.2k)" },
+                  { label: "hit", text: "99.9%", meter: 0.999, meterTone: "success", meterWidth: 76, width: 132, help: "cached / prompt" },
+                  { label: "in", text: "193 (351.2k)", width: 86, help: "uncached part" },
                 ],
                 [
-                  { label: "tps", text: "184" },
-                  { label: "ttft", text: "10.8s" },
+                  { label: "tps", text: "184", width: 56, help: "output / time" },
+                  { label: "ttft", text: "10.8s", width: 62, help: "request to first token" },
                 ],
               ],
               note: "−837.6k · 0s idle",
@@ -349,6 +357,17 @@ describe("native Desktop renderer", () => {
     expect(firstTitle?.props.weight).toBe("semibold")
     const hitMeter = nodes(cards[0]!, (entry) => entry.type === "box" && entry.props.role === "img" && entry.props.w === 76)[0]
     expect(hitMeter).toBeDefined()
+    // The cost is a prominent trailing stat on the title row with its tooltip.
+    const costText = nodes(cards[0]!, (entry) => entry.type === "text" && entry.props.content === "$0.042")[0]!
+    expect(costText.props.weight).toBe("semibold")
+    expect(costText.props.help).toContain("every step")
+    const titleRow = nodes(cards[0]!, (entry) => entry.type === "row" && entry.children.some((child) => child === costText))[0]!
+    expect(titleRow).toBeDefined()
+    // Fixed-width stat slots align values across cards and carry hover help.
+    const hitStat = nodes(cards[0]!, (entry) => entry.type === "row" && entry.props.w === 132)[0]!
+    expect(hitStat.props.help).toBe("cached / prompt")
+    const inStat = nodes(cards[0]!, (entry) => entry.type === "row" && entry.props.w === 86)[0]!
+    expect(inStat.props.help).toBe("uncached part")
     // The two stat groups render as separate rows rather than one dense line.
     const fullRows = nodes(cards[0]!, (entry) => entry.type === "row" && entry.props.w === "full")
     expect(fullRows.length).toBeGreaterThanOrEqual(3)
@@ -362,6 +381,7 @@ describe("native Desktop renderer", () => {
 
   test("renders the compact native Go card and skips it when quota is absent", () => {
     const now = 1_800_000_000_000
+    let opened = 0
     const card = native.renderGoCompactView({
       state: {
         kind: "ok",
@@ -376,9 +396,17 @@ describe("native Desktop renderer", () => {
       loading: false,
       name: "OpenCode Go",
       now,
+      onPress: () => {
+        opened += 1
+      },
     })
     expect(card).toBeDefined()
     expect(card!.props.radius).toBe(8)
+    expect(card!.props.role).toBe("button")
+    expect(card!.props.hover).toBe("surface-hover")
+    expect(card!.props.cursor).toBe("pointer")
+    ;(card!.props.onPress as () => void)()
+    expect(opened).toBe(1)
     const body = texts(card!)
     expect(body).toEqual(
       expect.arrayContaining(["OpenCode Go", "· Default", "5h", "weekly", "monthly", "2%", "40%"]),
@@ -387,6 +415,24 @@ describe("native Desktop renderer", () => {
     expect(forecast).toBeDefined()
     expect(forecast).toContain("%/day")
     expect(body.some((text) => text.startsWith("renews "))).toBe(true)
+    // Without an onPress handler the card stays a plain card.
+    const plain = native.renderGoCompactView({
+      state: {
+        kind: "ok",
+        quota: {
+          workspace: { id: "wrk", name: "Default" },
+          rolling: { percent: 2, limited: false, resetsAt: now + 5 * 3_600_000 },
+          weekly: { percent: 9, limited: false, resetsAt: now + 6 * 86_400_000 },
+          monthly: { percent: 40, limited: false, resetsAt: now + 14 * 86_400_000 },
+          observedAt: now,
+        },
+      },
+      loading: false,
+      name: "OpenCode Go",
+      now,
+    })
+    expect(plain?.props.role).toBeUndefined()
+    expect(plain?.props.onPress).toBeUndefined()
 
     expect(
       native.renderGoCompactView({ state: { kind: "none", reason: "subscription" }, loading: false, name: "Go", now }),

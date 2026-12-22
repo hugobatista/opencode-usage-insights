@@ -60,6 +60,8 @@ export type NativeStat = {
   meterTone?: NativeTone | undefined
   /** Meter width in points; defaults to 34. */
   meterWidth?: number | undefined
+  /** Fixed slot width in points so the same stat aligns across rows. */
+  width?: number | undefined
   band?: NativeBand | undefined
   help?: string | undefined
 }
@@ -74,6 +76,8 @@ export type NativeRow = {
   stats?: readonly NativeStat[] | undefined
   /** Stats split into separate rows (turns use one row for tokens and one for rates). */
   statRows?: readonly (readonly NativeStat[])[] | undefined
+  /** Prominent right-aligned stats on the title row (a turn's cost). */
+  trailing?: readonly NativeStat[] | undefined
   note?: string | undefined
   noteTone?: NativeTone | undefined
   badge?: string | undefined

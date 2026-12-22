@@ -205,38 +205,105 @@ function scopeBlocks(usage: ScopeUsage, scope: "all" | "session", estimates: boo
       { label: `write ${formatTokens(buckets.cacheWrite)}`, tone: "muted" },
     ],
   }
+  const window = scope === "session" ? "this session" : "this range"
   const metrics: NativeMetric[] = [
-    { label: "prompt", text: formatTokens(buckets.prompt), value: buckets.prompt },
-    { label: "in", text: formatTokens(buckets.input), value: buckets.input },
-    { label: "out", text: formatTokens(buckets.output), value: buckets.output },
+    {
+      label: "prompt",
+      text: formatTokens(buckets.prompt),
+      value: buckets.prompt,
+      help: "everything the provider saw: cached + fresh + writes",
+    },
+    {
+      label: "in",
+      text: formatTokens(buckets.input),
+      value: buckets.input,
+      help: "uncached part: fresh input + cache writes",
+    },
+    {
+      label: "out",
+      text: formatTokens(buckets.output),
+      value: buckets.output,
+      help: "everything generated: visible output + reasoning",
+    },
   ]
   if (buckets.reasoning > 0) {
-    metrics.push({ label: "reasoning", text: formatTokens(buckets.reasoning), value: buckets.reasoning })
+    metrics.push({
+      label: "reasoning",
+      text: formatTokens(buckets.reasoning),
+      value: buckets.reasoning,
+      help: "part of out",
+    })
   }
-  metrics.push({ label: "cost", text: spendText(buckets, estimates), value: buckets.cost })
-  if (usage.tps !== undefined) metrics.push({ label: "tps", text: formatTps(usage.tps), value: usage.tps })
-  if (usage.requestTps !== undefined) metrics.push({ label: "rtps", text: formatTps(usage.requestTps), value: usage.requestTps })
-  if (usage.ttft !== undefined) metrics.push({ label: "ttft p50", text: formatMs(usage.ttft), value: usage.ttft })
-  metrics.push({ label: "steps", text: formatCount(buckets.steps), value: buckets.steps })
+  metrics.push({
+    label: "cost",
+    text: spendText(buckets, estimates),
+    value: buckets.cost,
+    help: "money, not tokens: a turn sums every step; $0 is left out",
+  })
+  if (usage.tps !== undefined) {
+    metrics.push({
+      label: "tps",
+      text: formatTps(usage.tps),
+      value: usage.tps,
+      help: "output+reasoning / first token → last chunk (OpenCode)",
+    })
+  }
+  if (usage.requestTps !== undefined) {
+    metrics.push({
+      label: "rtps",
+      text: formatTps(usage.requestTps),
+      value: usage.requestTps,
+      help: "output+reasoning / request → last chunk (includes TTFT)",
+    })
+  }
+  if (usage.ttft !== undefined) {
+    metrics.push({
+      label: "ttft p50",
+      text: formatMs(usage.ttft),
+      value: usage.ttft,
+      help: "request → first streamed token · median over steps",
+    })
+  }
+  metrics.push({
+    label: "steps",
+    text: formatCount(buckets.steps),
+    value: buckets.steps,
+    help: `steps recorded in ${window}`,
+  })
   if (scope === "all" && usage.sessions !== undefined) {
-    metrics.push({ label: "sessions", text: formatCount(usage.sessions), value: usage.sessions })
+    metrics.push({
+      label: "sessions",
+      text: formatCount(usage.sessions),
+      value: usage.sessions,
+      help: "sessions with at least one recorded step",
+    })
   }
   if (scope === "all" && usage.prompts !== undefined) {
-    metrics.push({ label: "prompts", text: formatCount(usage.prompts), value: usage.prompts })
+    metrics.push({
+      label: "prompts",
+      text: formatCount(usage.prompts),
+      value: usage.prompts,
+      help: "prompts recorded in this range",
+    })
   }
   if ((usage.otherCost ?? 0) > 0) {
-    metrics.push({ label: "other", text: `${formatCost(usage.otherCost ?? 0)} comp/title`, value: usage.otherCost })
-  }
-  if (scope === "all") {
     metrics.push({
-      label: "first",
-      text: usage.firstAt === undefined ? "–" : new Date(usage.firstAt).toLocaleString("en-GB"),
-    })
-    metrics.push({
-      label: "last",
-      text: usage.lastAt === undefined ? "–" : new Date(usage.lastAt).toLocaleString("en-GB"),
+      label: "other",
+      text: `${formatCost(usage.otherCost ?? 0)} comp/title`,
+      value: usage.otherCost,
+      help: "compaction/title usage: money with no assistant step",
     })
   }
+  metrics.push({
+    label: "first",
+    text: usage.firstAt === undefined ? "–" : new Date(usage.firstAt).toLocaleString("en-GB"),
+    help: `first recorded step in ${window}`,
+  })
+  metrics.push({
+    label: "last",
+    text: usage.lastAt === undefined ? "–" : new Date(usage.lastAt).toLocaleString("en-GB"),
+    help: `last recorded step in ${window}`,
+  })
   return [composition, { kind: "metrics", metrics }]
 }
 
@@ -1511,33 +1578,79 @@ function turnRow(turn: TurnUsage, options: TurnViewOptions): NativeRow {
   if (fields.turn && turn.steps > 0) subtitleParts.push(`${turn.steps} ${turn.steps === 1 ? "step" : "steps"}`)
   if (turn.durationMs !== undefined) subtitleParts.push(formatDuration(turn.durationMs))
   if (turn.finish !== undefined && turn.finish !== "") subtitleParts.push(turn.finish)
-  if (fields.cost) {
-    const cost = estimates
-      ? formatMoney(turn.totals.cost, turn.totals.listCost, labels.estimate) ?? formatCost(turn.totals.cost)
-      : formatCost(turn.totals.cost)
-    subtitleParts.push(cost)
-  }
   subtitleParts.push(...changed)
+  const cost = estimates
+    ? formatMoney(turn.totals.cost, turn.totals.listCost, labels.estimate) ?? formatCost(turn.totals.cost)
+    : formatCost(turn.totals.cost)
   const hit = display.prompt > 0 ? display.cached / display.prompt : undefined
   const hitValue = hitStat(hit)
   const tokenStats: NativeStat[] = [
-    hit !== undefined ? { ...hitValue, meterWidth: 76 } : hitValue,
+    hit !== undefined
+      ? {
+          ...hitValue,
+          meterWidth: 76,
+          width: 132,
+          help: "cached / prompt for this turn",
+        }
+      : { ...hitValue, help: "cached / prompt for this turn" },
     {
       label: labels.input,
       text: `${formatTokens(display.input)}${display.prompt !== display.input ? ` (${formatTokens(display.prompt)})` : ""}`,
+      width: 86,
+      help: "uncached part: fresh input + cache writes",
     },
-    { label: labels.cached, text: formatTokens(display.cached) },
+    {
+      label: labels.cached,
+      text: formatTokens(display.cached),
+      width: 78,
+      help: "prompt read from the provider prompt cache",
+    },
   ]
-  if (display.cacheWrite > 0) tokenStats.push({ label: "write", text: formatTokens(display.cacheWrite) })
-  tokenStats.push({ label: labels.output, text: formatTokens(display.output) })
+  if (display.cacheWrite > 0) {
+    tokenStats.push({
+      label: "write",
+      text: formatTokens(display.cacheWrite),
+      width: 68,
+      help: "part of in: prompt written into that cache",
+    })
+  }
+  tokenStats.push({
+    label: labels.output,
+    text: formatTokens(display.output),
+    width: 62,
+    help: "visible output + reasoning",
+  })
   if (fields.reasoning && display.reasoning > 0) {
-    tokenStats.push({ label: labels.reasoning, text: formatTokens(display.reasoning) })
+    tokenStats.push({
+      label: labels.reasoning,
+      text: formatTokens(display.reasoning),
+      width: 92,
+      help: "part of out",
+    })
   }
   const rateStats: NativeStat[] = []
-  if (turn.tps !== undefined) rateStats.push({ label: "tps", text: formatRateValue(turn.tps) })
-  if (turn.requestTps !== undefined) rateStats.push({ label: "rtps", text: formatRateValue(turn.requestTps) })
-  if (turn.ttft !== undefined) rateStats.push({ label: "ttft", text: formatMs(turn.ttft) })
-  if (fields.delta && turn.promptGapMs !== undefined) rateStats.push({ label: labels.delta, text: formatGap(turn.promptGapMs) })
+  if (turn.tps !== undefined) {
+    rateStats.push({ label: "tps", text: formatRateValue(turn.tps), width: 56, help: "output+reasoning / first token → last chunk (OpenCode)" })
+  }
+  if (turn.requestTps !== undefined) {
+    rateStats.push({
+      label: "rtps",
+      text: formatRateValue(turn.requestTps),
+      width: 62,
+      help: "output+reasoning / request → last chunk (includes TTFT)",
+    })
+  }
+  if (turn.ttft !== undefined) {
+    rateStats.push({ label: "ttft", text: formatMs(turn.ttft), width: 62, help: "request → first streamed token" })
+  }
+  if (fields.delta && turn.promptGapMs !== undefined) {
+    rateStats.push({
+      label: labels.delta,
+      text: formatGap(turn.promptGapMs),
+      width: 62,
+      help: "time between the previous turn and this one",
+    })
+  }
   const statRows: NativeStat[][] = [tokenStats]
   if (rateStats.length > 0) statRows.push(rateStats)
 
@@ -1549,6 +1662,17 @@ function turnRow(turn: TurnUsage, options: TurnViewOptions): NativeRow {
     title,
     ...(subtitleParts.length > 0 ? { subtitle: subtitleParts.join(" · ") } : {}),
     ...(turn.drops.length > 0 || turn.providerChanged ? { tone: "warning" as NativeTone } : {}),
+    ...(fields.cost
+      ? {
+          trailing: [
+            {
+              label: "cost",
+              text: cost,
+              help: "sum over every step of this turn; $0 is left out",
+            },
+          ],
+        }
+      : {}),
     statRows,
     ...(drops.length > 0
       ? {
@@ -1572,7 +1696,7 @@ export function turnRows(rows: readonly TurnUsage[], options: TurnViewOptions = 
   })
 }
 
-function turnsChartBlock(rows: readonly TurnUsage[]): NativeBlock | undefined {
+function turnsChartBlock(rows: readonly TurnUsage[], estimates = true): NativeBlock | undefined {
   if (rows.length < 2) return undefined
   const ordered = [...rows].sort((left, right) => (left.endAt ?? left.promptAt ?? 0) - (right.endAt ?? right.promptAt ?? 0))
   const losses = ordered.reduce((sum, turn) => sum + (turn.drops.length > 0 ? 1 : 0), 0)
@@ -1583,15 +1707,39 @@ function turnsChartBlock(rows: readonly TurnUsage[]): NativeBlock | undefined {
     let cached = 0
     let fresh = 0
     let write = 0
+    let cost = 0
+    let listCost = 0
     let loss = false
+    let lossesInGroup = 0
     for (const turn of group) {
       const display = displayTotals(turn.totals)
       cached += display.cached
       fresh += Math.max(0, display.prompt - display.cached - display.cacheWrite)
       write += display.cacheWrite
-      if (turn.drops.length > 0) loss = true
+      cost += turn.totals.cost
+      listCost += turn.totals.listCost
+      if (turn.drops.length > 0) {
+        loss = true
+        lossesInGroup += 1
+      }
+    }
+    const prompt = cached + fresh + write
+    const hit = prompt > 0 ? cached / prompt : undefined
+    const span = bucket > 1 ? `#${start + 1}–#${start + group.length}` : `#${start + 1}`
+    const firstTurn = group[0]!
+    const clock = firstTurn.endAt !== undefined ? formatClock(firstTurn.endAt).slice(0, 5) : "--:--"
+    const parts = [
+      span,
+      ...(bucket > 1 ? [`${count(group.length, "turn")}`] : [clock]),
+      `${formatTokens(prompt)} prompt`,
+      `${formatPercent(hit, 1)} hit`,
+      spendText({ cost, listCost }, estimates),
+    ]
+    if (lossesInGroup > 0) {
+      parts.push(`⚠ ${lossesInGroup} ${lossesInGroup === 1 ? "cache loss" : "cache losses"}`)
     }
     columns.push({
+      label: parts.join(" · "),
       segments: [
         { value: cached, tone: "success" },
         { value: fresh, tone: "accent" },
@@ -1619,6 +1767,21 @@ function turnsChartBlock(rows: readonly TurnUsage[]): NativeBlock | undefined {
       ...(losses > 0 ? [lossLegend()] : []),
     ],
     ...(losses > 0 ? { lossCount: losses, lossLabel: losses === 1 ? "cache loss" : "cache losses" } : {}),
+  }
+}
+
+function turnRange(rows: readonly TurnUsage[]): { firstAt?: number; lastAt?: number } {
+  let firstAt: number | undefined
+  let lastAt: number | undefined
+  for (const turn of rows) {
+    const start = turn.promptAt ?? turn.endAt
+    const end = turn.endAt ?? turn.promptAt
+    if (start !== undefined) firstAt = firstAt === undefined ? start : Math.min(firstAt, start)
+    if (end !== undefined) lastAt = lastAt === undefined ? end : Math.max(lastAt, end)
+  }
+  return {
+    ...(firstAt !== undefined ? { firstAt } : {}),
+    ...(lastAt !== undefined ? { lastAt } : {}),
   }
 }
 
@@ -1654,7 +1817,7 @@ export function turnsView(rows: readonly TurnUsage[], options: TurnViewOptions =
     },
     { steps: 0, input: 0, cached: 0, cacheWrite: 0, output: 0, reasoning: 0, cost: 0, listCost: 0 },
   )
-  const aggregate: ScopeUsage = { ...totals }
+  const aggregate: ScopeUsage = { ...totals, ...turnRange(rows) }
   const blocks: NativeBlock[] = [
     {
       kind: "heading",
@@ -1663,7 +1826,7 @@ export function turnsView(rows: readonly TurnUsage[], options: TurnViewOptions =
     },
     ...scopeBlocks(aggregate, "session", estimates),
   ]
-  const chart = turnsChartBlock(rows)
+  const chart = turnsChartBlock(rows, estimates)
   if (chart !== undefined) blocks.push(chart)
   blocks.push({
     kind: "rows",
@@ -1681,7 +1844,13 @@ export function turnsInsightsView(
 ): NativeView {
   const estimates = options.estimates !== false
   const losses = rows.filter((turn) => turn.drops.length > 0).length
-  const [baseComposition, baseMetrics] = scopeBlocks(usage, "session", estimates)
+  const range = turnRange(rows)
+  const scoped: ScopeUsage = {
+    ...usage,
+    ...(usage.firstAt === undefined && range.firstAt !== undefined ? { firstAt: range.firstAt } : {}),
+    ...(usage.lastAt === undefined && range.lastAt !== undefined ? { lastAt: range.lastAt } : {}),
+  }
+  const [baseComposition, baseMetrics] = scopeBlocks(scoped, "session", estimates)
   const composition: NativeBlock =
     baseComposition.kind === "composition"
       ? {
@@ -1698,12 +1867,12 @@ export function turnsInsightsView(
           ...baseMetrics,
           metrics: [
             ...baseMetrics.metrics,
-            { label: "turns", text: formatCount(rows.length), value: rows.length },
+            { label: "turns", text: formatCount(rows.length), value: rows.length, help: "finished turns in this session" },
           ],
         }
       : baseMetrics
   const blocks: NativeBlock[] = [composition, metrics]
-  const chart = turnsChartBlock(rows)
+  const chart = turnsChartBlock(rows, estimates)
   if (chart !== undefined) blocks.push(chart)
   if (rows.length === 0) {
     blocks.push({ kind: "rows", items: [], cards: true, empty: "no finished turns yet" })

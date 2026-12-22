@@ -75,17 +75,21 @@ normally, warning from 90%, danger at 100% or when the host marks the meter
 limited. The monthly forecast card carries the projected percentage even past
 the limit (`~113% at reset`), the cycle's average pace (`Averaging 3.5% a day`)
 and, when the allowance runs out early, the exhaustion instant. The compact Go
-block in Turns insights colours each of the three meter values independently.
+block in Turns insights colours each of the three meter values independently and
+opens the `go` view in Usage insights when clicked.
 
 ![The tokens view in OpenCode Desktop: merged Context section, live host categories, Setup & rules per request and growth/re-read, start cost and advice](images/desktop-tokens.png)
 
 **Turns insights** shows the current session's history in the native layout:
-the Go block, the session summary (same totals as the header badge), a native
-tokens-per-turn chart with the shared `⚠ cache loss` marker and one compact
-native card per turn (header, hit bar, tokens, rates, Δ and any
-`⚠ cache expired` warning). `/usage-insights turns` opens the same native
-history inside Usage insights, where the session/all-sessions scope is
-available and turn rows open their details. Both panels link to each other:
+the Go block, the session summary (same totals as the header badge, with
+`first` and `last` and hover help on every value), a native tokens-per-turn
+chart with the shared `⚠ cache loss` marker and per-column hover detail (turn
+span, prompt, hit, cost and losses) and one compact native card per turn
+(header with the cost on the right, hit bar, tokens, rates, Δ and any
+`⚠ cache expired` warning). Turn stats keep fixed slots so values align across
+cards, and each stat explains itself on hover. `/usage-insights turns` opens the
+same native history inside Usage insights, where the session/all-sessions scope
+is available and turn rows open their details. Both panels link to each other:
 **Open turns insights** in the Usage insights footer, **Open usage insights**
 in Turns insights.
 
