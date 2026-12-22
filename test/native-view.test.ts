@@ -263,16 +263,20 @@ describe("native view models", () => {
     expect(coverage.help).toContain("complete")
     const byItem = new Map(coverage.rows.map((row) => [row.cells[0]?.text, row]))
     // Providers coverage is real: 1 missing out of 10 steps is 90%.
+    expect(byItem.get("Models")?.cells[2]?.text).toBe("2 models · 1 step missing (10.0%)")
     expect(byItem.get("Providers")?.cells[1]?.text).toBe("90.0%")
-    expect(byItem.get("Providers")?.cells[2]?.text).toBe("2 distinct · unknown 10.0%")
+    expect(byItem.get("Providers")?.cells[2]?.text).toBe("2 providers · 1 step missing (10.0%)")
     expect(byItem.get("Providers")?.cells[1]?.help).toContain("Known provider on 90.0% of 10 steps")
-    // TPS timing is the row formerly labelled Unsettled.
     expect(byItem.get("TPS timing")?.cells[1]?.text).toBe("80.0%")
-    expect(byItem.get("TPS timing")?.cells[2]?.text).toBe("2 unsettled · no tps 20.0%")
+    expect(byItem.get("TPS timing")?.cells[2]?.text).toBe("2 steps missing (20.0%)")
     // TTFT coverage uses TPS-eligible steps (10 - 2 = 8), not all 10.
     expect(byItem.get("TTFT")?.cells[1]?.text).toBe("75.0%")
-    expect(byItem.get("TTFT")?.cells[2]?.text).toBe("2 missing · 25.0%")
+    expect(byItem.get("TTFT")?.cells[2]?.text).toBe("2 of 8 steps missing (25.0%)")
     expect(byItem.get("TTFT")?.cells[1]?.help).toContain("TPS-eligible steps")
+    // Unsettled steps have their own Finished row instead of being mixed into TPS timing.
+    expect(byItem.get("Finished")?.cells[1]?.text).toBe("80.0%")
+    expect(byItem.get("Finished")?.cells[2]?.text).toBe("2 steps unsettled (20.0%)")
+    expect(byItem.get("Finished")?.cells[1]?.help).toContain("finish reason or completion time")
     for (const row of coverage.rows) {
       expect(row.help, `${row.key} row help`).toBeTruthy()
       expect(row.cells.every((cell) => cell.help !== undefined), `${row.key} cells`).toBe(true)

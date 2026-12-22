@@ -449,18 +449,23 @@ function coverageBlock(coverage: CoverageReport): NativeBlock {
   const modelsRatio = ratioOf(coverage.missingModel)
   const modelsHelp = `Known model on ${formatPercent(modelsRatio, 1)} of ${stepsText} (${formatCount(
     coverage.missingModel,
-  )} missing). ${formatCount(coverage.models)} distinct model/variant identities.`
+  )} steps missing). ${formatCount(coverage.models)} distinct model/variant identities.`
   const providersRatio = ratioOf(coverage.missingProvider)
   const providersHelp = `Known provider on ${formatPercent(providersRatio, 1)} of ${stepsText} (${formatCount(
     coverage.missingProvider,
-  )} missing). ${formatCount(coverage.providers)} distinct providers.`
+  )} steps missing). ${formatCount(coverage.providers)} distinct providers.`
   const tpsRatio = ratioOf(coverage.missingTps)
   const tpsHelp = `Valid tokens/second timing on ${formatPercent(tpsRatio, 1)} of ${stepsText} (${formatCount(
     coverage.missingTps,
-  )} no tps). ${formatCount(coverage.unsettled)} unsettled steps have no finish reason yet.`
+  )} steps missing): output + reasoning > 0 and a valid created → streamed window.`
   const ttftHelp = `First-token timing on ${formatPercent(ttftRatio, 1)} of ${formatCount(
     eligibleTps,
-  )} TPS-eligible steps (${formatCount(coverage.missingFirstToken)} missing, ${ttftMissingShare}). Steps without TPS timing are excluded.`
+  )} TPS-eligible steps (${formatCount(coverage.missingFirstToken)} steps missing, ${ttftMissingShare}). Steps without TPS timing are excluded.`
+  const settledRatio = ratioOf(coverage.unsettled)
+  const finishedHelp = `Steps with a finish reason or completion time: ${formatPercent(
+    settledRatio,
+    1,
+  )} of ${stepsText} settled; ${formatCount(coverage.unsettled)} steps have no finish reason yet.`
   const windowHelp = `First and last recorded step in the selected range.`
   const rows: NativeTableRow[] = [
     {
@@ -468,7 +473,13 @@ function coverageBlock(coverage: CoverageReport): NativeBlock {
       cells: [
         { text: "Models", help: modelsHelp },
         coverageCell(modelsRatio, formatPercent(modelsRatio, 1), modelsHelp),
-        { text: `${formatCount(coverage.models)} distinct · unknown ${share(coverage.missingModel)}`, help: modelsHelp },
+        {
+          text:
+            coverage.missingModel > 0
+              ? `${count(coverage.models, "model")} · ${count(coverage.missingModel, "step")} missing (${share(coverage.missingModel)})`
+              : count(coverage.models, "model"),
+          help: modelsHelp,
+        },
       ],
       help: modelsHelp,
     },
@@ -480,30 +491,56 @@ function coverageBlock(coverage: CoverageReport): NativeBlock {
         {
           text:
             coverage.missingProvider > 0
-              ? `${formatCount(coverage.providers)} distinct · unknown ${share(coverage.missingProvider)}`
-              : `${formatCount(coverage.providers)} distinct`,
+              ? `${count(coverage.providers, "provider")} · ${count(coverage.missingProvider, "step")} missing (${share(coverage.missingProvider)})`
+              : count(coverage.providers, "provider"),
           help: providersHelp,
         },
       ],
       help: providersHelp,
     },
     {
-      key: "unsettled",
+      key: "tps",
       cells: [
         { text: "TPS timing", help: tpsHelp },
         coverageCell(tpsRatio, formatPercent(tpsRatio, 1), tpsHelp),
-        { text: `${formatCount(coverage.unsettled)} unsettled · no tps ${share(coverage.missingTps)}`, help: tpsHelp },
+        {
+          text:
+            coverage.missingTps > 0
+              ? `${count(coverage.missingTps, "step")} missing (${share(coverage.missingTps)})`
+              : "0 steps missing",
+          help: tpsHelp,
+        },
       ],
       help: tpsHelp,
     },
     {
-      key: "no-ttft",
+      key: "ttft",
       cells: [
         { text: "TTFT", help: ttftHelp },
         coverageCell(ttftRatio, formatPercent(ttftRatio, 1), ttftHelp),
-        { text: `${formatCount(coverage.missingFirstToken)} missing · ${ttftMissingShare}`, help: ttftHelp },
+        {
+          text: `${formatCount(coverage.missingFirstToken)} of ${count(eligibleTps, "step")} missing${
+            eligibleTps > 0 ? ` (${ttftMissingShare})` : ""
+          }`,
+          help: ttftHelp,
+        },
       ],
       help: ttftHelp,
+    },
+    {
+      key: "finished",
+      cells: [
+        { text: "Finished", help: finishedHelp },
+        coverageCell(settledRatio, formatPercent(settledRatio, 1), finishedHelp),
+        {
+          text:
+            coverage.unsettled > 0
+              ? `${count(coverage.unsettled, "step")} unsettled (${share(coverage.unsettled)})`
+              : "0 steps unsettled",
+          help: finishedHelp,
+        },
+      ],
+      help: finishedHelp,
     },
     {
       key: "window",

@@ -1169,7 +1169,9 @@ export function overviewLines(
       coverageLine(
         "models",
         coverage.steps > 0 ? 1 - coverage.missingModel / coverage.steps : 1,
-        `${formatCount(coverage.models)} · unknown ${share(coverage.missingModel)}`,
+        coverage.missingModel > 0
+          ? `${count(coverage.models, "model")} · ${count(coverage.missingModel, "step")} missing ${share(coverage.missingModel)}`
+          : count(coverage.models, "model"),
       ),
     )
     lines.push(
@@ -1177,15 +1179,17 @@ export function overviewLines(
         "providers",
         coverage.steps > 0 ? 1 - coverage.missingProvider / coverage.steps : 1,
         coverage.missingProvider > 0
-          ? `${formatCount(coverage.providers)} · unknown ${share(coverage.missingProvider)}`
-          : formatCount(coverage.providers),
+          ? `${count(coverage.providers, "provider")} · ${count(coverage.missingProvider, "step")} missing ${share(coverage.missingProvider)}`
+          : count(coverage.providers, "provider"),
       ),
     )
     lines.push(
       coverageLine(
         "tps timing",
         coverage.steps > 0 ? 1 - coverage.missingTps / coverage.steps : 1,
-        `${formatCount(coverage.unsettled)} · no tps ${share(coverage.missingTps)}`,
+        coverage.missingTps > 0
+          ? `${count(coverage.missingTps, "step")} missing ${share(coverage.missingTps)}`
+          : "0 steps missing",
       ),
     )
     {
@@ -1196,10 +1200,19 @@ export function overviewLines(
         coverageLine(
           "ttft",
           eligible > 0 ? Math.max(0, 1 - coverage.missingFirstToken / eligible) : 1,
-          eligibleShare,
+          `${formatCount(coverage.missingFirstToken)}/${formatCount(eligible)} steps missing${eligible > 0 ? ` ${eligibleShare}` : ""}`,
         ),
       )
     }
+    lines.push(
+      coverageLine(
+        "finished",
+        coverage.steps > 0 ? 1 - coverage.unsettled / coverage.steps : 1,
+        coverage.unsettled > 0
+          ? `${count(coverage.unsettled, "step")} unsettled ${share(coverage.unsettled)}`
+          : "0 steps unsettled",
+      ),
+    )
     lines.push(
       richLine(
         truncateRich(
