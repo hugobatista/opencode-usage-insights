@@ -108,6 +108,7 @@ describe("coverage", () => {
       models: 2,
       providers: 3,
       missingModel: 0,
+      missingProvider: 0,
       unsettled: 0,
       missingTps: 0,
       missingFirstToken: 6,
@@ -120,7 +121,7 @@ describe("coverage", () => {
   test("counts a missing model, provider, completion and throughput", () => {
     const db = seed()
     recordStep(db, { messageID: "n1", sessionID: "s2", createdAt: BASE + 70 * MIN, input: 10, output: 0, recordedAt: BASE + 70 * MIN })
-    expect(coverageOf(db)).toMatchObject({ steps: 7, providers: 3, missingModel: 1, unsettled: 1, missingTps: 1 })
+    expect(coverageOf(db)).toMatchObject({ steps: 7, providers: 3, missingModel: 1, missingProvider: 1, unsettled: 1, missingTps: 1 })
     db.close()
   })
 

@@ -1,5 +1,6 @@
 import type { OpenCodeClient } from "@opencode/client"
 import {
+  CONTEXT_TOP_ITEMS,
   normalizeSkills,
   fixedContextOfSample,
   fixedContextUsageOf,
@@ -17,11 +18,12 @@ import {
 
 export type FixedContextResult = {
   measurements: FixedContextMeasurement[]
+  sessionMeasurement?: FixedContextMeasurement | undefined
   unavailable: boolean
   error?: string | undefined
 }
 
-type ContextUsageCall = (input: { sessionID: string; topItems?: number }, options?: { signal?: AbortSignal }) => Promise<unknown>
+type ContextUsageCall = (input: { sessionID: string; topItems?: number; includeText?: boolean }, options?: { signal?: AbortSignal }) => Promise<unknown>
 type SkillListCall = (input?: { location?: { directory?: string } }, options?: { signal?: AbortSignal }) => Promise<unknown>
 
 const CALL_TIMEOUT_MS = 15_000
@@ -50,7 +52,11 @@ async function withTimeout<T>(run: (signal: AbortSignal) => Promise<T>, signal: 
 }
 
 export type FixedContextClient = {
-  measure(samples: readonly FixedContextSample[], signal?: AbortSignal): Promise<FixedContextResult>
+  measure(
+    samples: readonly FixedContextSample[],
+    sessionSample?: FixedContextSample | undefined,
+    signal?: AbortSignal,
+  ): Promise<FixedContextResult>
 }
 
 export function createFixedContextClient(client: OpenCodeClient): FixedContextClient {
@@ -96,45 +102,69 @@ export function createFixedContextClient(client: OpenCodeClient): FixedContextCl
     }
   }
 
-  async function measure(samples: readonly FixedContextSample[], signal?: AbortSignal): Promise<FixedContextResult> {
+  async function measure(
+    samples: readonly FixedContextSample[],
+    sessionSample?: FixedContextSample | undefined,
+    signal?: AbortSignal,
+  ): Promise<FixedContextResult> {
     const usageCall = contextUsage()
     if (usageCall === undefined) return { measurements: [], unavailable: true }
-    if (samples.length === 0) return { measurements: [], unavailable: false }
+    if (samples.length === 0 && sessionSample === undefined) return { measurements: [], unavailable: false }
+    const keyOf = (sample: FixedContextSample): string => `${sample.agent}|${sample.directory}|${sample.sessionID}`
+    const targets = new Map<string, FixedContextSample>()
+    for (const sample of samples) targets.set(keyOf(sample), sample)
+    if (sessionSample !== undefined) targets.set(keyOf(sessionSample), sessionSample)
+    const sessionKey = sessionSample === undefined ? undefined : keyOf(sessionSample)
+    const measured = new Map<string, FixedContextMeasurement>()
     const results = await Promise.all(
-      samples.map(async (sample) => {
+      [...targets.entries()].map(async ([key, sample]) => {
         try {
           const raw = await withTimeout(
             (inner) =>
               usageCall.call.call(
                 usageCall.owner,
-                { sessionID: sample.sessionID, topItems: 1 },
+                { sessionID: sample.sessionID, topItems: CONTEXT_TOP_ITEMS, includeText: false },
                 { signal: inner },
               ),
             signal,
             CALL_TIMEOUT_MS,
           )
           const usage: FixedContextUsage | undefined = fixedContextUsageOf(raw)
-          if (usage === undefined) return { error: "unexpected context response" as const }
+          if (usage === undefined) return { key, error: "unexpected context response" as const }
           const skills = await skillsFor(sample.directory, signal)
-          return { measurement: fixedContextOfSample(sample, usage, skills) }
+          return { key, measurement: fixedContextOfSample(sample, usage, skills) }
         } catch (error) {
-          return { error: messageOf(error) }
+          return { key, error: messageOf(error) }
         }
       }),
     )
-    const measurements: FixedContextMeasurement[] = []
     let error: string | undefined
     for (const result of results) {
-      if (result.measurement !== undefined) measurements.push(result.measurement)
-      else if (error === undefined) error = result.error
+      if (result.measurement !== undefined) measured.set(result.key, result.measurement)
+      else if (result.error !== undefined && error === undefined) error = result.error
     }
     if (signal?.aborted === true) return { measurements: [], unavailable: false, error: "cancelled" }
+    const measurements: FixedContextMeasurement[] = []
+    const seen = new Set<string>()
+    for (const sample of samples) {
+      const key = keyOf(sample)
+      if (seen.has(key)) continue
+      seen.add(key)
+      const measurement = measured.get(key)
+      if (measurement !== undefined) measurements.push(measurement)
+    }
+    const sessionMeasurement = sessionKey === undefined ? undefined : measured.get(sessionKey)
+    const unavailable =
+      measurements.length === 0 &&
+      sessionMeasurement === undefined &&
+      error !== undefined &&
+      /\b(404|405|not found|not supported|unsupported)\b/i.test(error)
     return {
       measurements,
-      unavailable: false,
-      ...(measurements.length === 0 && error !== undefined ? { error } : measurements.length > 0 && error !== undefined ? { error } : {}),
+      ...(sessionMeasurement !== undefined ? { sessionMeasurement } : {}),
+      unavailable,
+      ...(error !== undefined && !unavailable ? { error } : {}),
     }
   }
-
   return { measure }
 }

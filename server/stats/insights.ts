@@ -8,7 +8,6 @@ import type {
   ConversationUsage,
   Recommendation,
   SourceAttribution,
-  SourceRow,
   StartCostRow,
 } from "../../gui/lib/types"
 export { billedTokens } from "../../gui/lib/usage"
@@ -18,7 +17,6 @@ export type {
   ConversationUsage,
   Recommendation,
   SourceAttribution,
-  SourceRow,
   StartCostRow,
 } from "../../gui/lib/types"
 export type { FixedContextSample } from "../../gui/lib/fixed-context"
@@ -567,6 +565,26 @@ export function recommend(input: {
  * sample session. A `preferSessionID` (the session the panel was opened in) is
  * used for its own group when it belongs to it.
  */
+/** The open session as a measurement sample, independent of the selected range. */
+export function fixedContextSessionSample(db: Database, sessionID: string): FixedContextSample | undefined {
+  if (sessionID === "") return undefined
+  const session = db.query(`SELECT directory FROM sessions WHERE session_id = ?`).get(sessionID) as { directory: string | null } | null
+  const agentRow = db
+    .query(
+      `SELECT COALESCE(NULLIF(agent, ''), '(unknown)') AS agent, COUNT(*) AS steps
+         FROM steps WHERE session_id = ?
+        GROUP BY agent ORDER BY steps DESC LIMIT 1`,
+    )
+    .get(sessionID) as { agent: string; steps: number } | null
+  if (session === null && agentRow === null) return undefined
+  return {
+    agent: agentRow?.agent ?? "(unknown)",
+    directory: session?.directory ?? "",
+    sessionID,
+    steps: agentRow?.steps ?? 0,
+  }
+}
+
 export function fixedContextSamples(
   db: Database,
   range?: Range,

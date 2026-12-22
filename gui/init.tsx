@@ -15,6 +15,7 @@ import {
   DEFAULT_SETTINGS,
   PANEL_VIEWS,
   defaultSort,
+  desktopViewOrder,
   parseArgs,
   sanitizeSettings,
   type PanelSettings,
@@ -22,11 +23,12 @@ import {
 } from "./lib/panel-data"
 import { quotaNameOf } from "./lib/quota"
 import { errorMessage } from "./lib/text"
+import { VIEW_MENU_ID, renderViewMenu, type ViewPopoverService } from "./view-menu"
 
 const SAVE_DEBOUNCE_SECONDS = 0.2
 const REFRESH_THROTTLE_MS = 300
 
-export default plugin.defineWindow((ctx) => {
+module.exports = plugin.defineWindow((ctx) => {
   const Layout = ctx.GetService("Layout")
   const Sessions = ctx.GetService("Sessions")
   const Servers = ctx.GetService("Servers")
@@ -37,6 +39,13 @@ export default plugin.defineWindow((ctx) => {
   const Dialog = ctx.GetService("Dialog")
   const Toast = ctx.GetService("Toast")
   const System = ctx.GetService("System")
+  let Popover: ViewPopoverService | undefined
+  try {
+    Popover = ctx.GetService("Popover") as unknown as ViewPopoverService
+  } catch {
+    Popover = undefined
+  }
+  const hasViewPopover = Popover !== undefined && typeof ctx.AddPopover === "function"
 
   const changed = ctx.CreateSignal()
   const panelStore = Store.Value("panel", DEFAULT_SETTINGS)
@@ -457,7 +466,28 @@ export default plugin.defineWindow((ctx) => {
     bumpRefresh,
     openUsage,
     openTurns,
+    ...(hasViewPopover ? { popover: Popover } : {}),
   })
+
+  if (hasViewPopover && Popover !== undefined) {
+    const popover = Popover
+    ctx.AddPopover({
+      id: VIEW_MENU_ID,
+      title: t("panel.view"),
+      width: 240,
+      render: () =>
+        renderViewMenu({
+          views: desktopViewOrder(views()),
+          current: getPanelSettings().view,
+          title: t("panel.view"),
+          labelOf: (view) => t(`view.${view}`),
+          onPick: (view) => {
+            panels.selectView(view)
+            popover.Close()
+          },
+        }),
+    })
+  }
 
   settingsPage = createSettingsPage({
     server: Server,
@@ -481,7 +511,7 @@ export default plugin.defineWindow((ctx) => {
   // Shared events
   // -------------------------------------------------------------------------
 
-  usageApi.onRecorded(() => bumpRefresh(), { server: "*" })
+  usageApi.onRecorded(() => bumpRefresh())
   settingsApi.onUpdated((next) => {
     if (saving || saveTimer !== undefined) {
       skippedSettingsEvent = true
@@ -491,13 +521,13 @@ export default plugin.defineWindow((ctx) => {
     applyEnvelope(next, true)
   })
 
-  Server.OnEvent("session.status", { server: "*" }).Connect(() => {
+  Server.OnEvent("session.status").Connect(() => {
     changed.Fire()
   })
-  Server.OnEvent("session.idle", { server: "*" }).Connect(() => {
+  Server.OnEvent("session.idle").Connect(() => {
     changed.Fire()
   })
-  Server.OnEvent("model.updated", { server: "*" }).Connect(() => {
+  Server.OnEvent("model.updated").Connect(() => {
     panels.invalidatePriceTables()
   })
 

@@ -9,7 +9,8 @@
 import { MAX_HISTORY_WIDTH, MAX_PANEL_WIDTH, MAX_TURNS } from "./limits"
 import type { LineFormatOptions, PanelLine, PanelRow, PanelSettings } from "./panel-data"
 import type { DbInfo, FilterOption } from "./types"
-import type { FixedContextSample } from "./fixed-context"
+import type { ContextGrowthRow, FixedContextSample } from "./fixed-context"
+import type { NativeView } from "./view-model"
 import { MAX_LABEL_LENGTH, MAX_QUOTA_NAME_LENGTH } from "./settings"
 
 export type PanelInput = {
@@ -18,15 +19,24 @@ export type PanelInput = {
   detail?: PanelRow | undefined
   width: number
   busy?: boolean | undefined
+  /** Also return the structured native view model for the Desktop GUI. */
+  native?: boolean | undefined
 }
 
 export type PanelOutput = {
   lines: PanelLine[]
+  /** Structured view model, only when the request asked for `native`. */
+  view?: NativeView | undefined
   database?: DbInfo | undefined
   /** Agent+directory samples for the client-side fixed-context measurement. */
   fixedContext?: FixedContextSample[] | undefined
   /** Total steps in the period the samples cover. */
   fixedContextSteps?: number | undefined
+  /** The open session, measured live separately from the range samples. */
+  fixedContextSession?: FixedContextSample | undefined
+  /** Growth/re-read attribution rolled up to the native context categories. */
+  contextGrowth?: ContextGrowthRow[] | undefined
+  contextGrowthTruncated?: boolean | undefined
 }
 
 
@@ -40,11 +50,15 @@ export type TurnsInput = {
   sessionID: string
   limit: number
   width: number
+  /** Also return the structured native view model for the Desktop GUI. */
+  native?: boolean | undefined
 }
 
 export type TurnsOutput = {
   summary: PanelLine[]
   history: PanelLine[]
+  /** Structured view model, only when the request asked for `native`. */
+  view?: NativeView | undefined
 }
 
 export type SessionTotalsInput = {
@@ -97,7 +111,7 @@ export type RecordedEvent = {
 
 export type UsageFormat = LineFormatOptions
 
-const Tone = { type: "string", enum: ["base", "muted", "warning", "danger", "accent"] } as const
+const Tone = { type: "string", enum: ["base", "muted", "warning", "danger", "accent", "success"] } as const
 
 const PanelRowSchema = {
   type: "object",
@@ -127,14 +141,25 @@ const PanelRowSchema = {
   additionalProperties: false,
 } as const
 
+const PanelPartSchema = {
+  type: "object",
+  properties: {
+    text: { type: "string" },
+    tone: Tone,
+  },
+  required: ["text"],
+  additionalProperties: false,
+} as const
+
 const PanelLineSchema = {
   type: "object",
   properties: {
     text: { type: "string" },
     tone: Tone,
+    parts: { type: "array", items: PanelPartSchema },
     hint: { type: "boolean" },
     row: PanelRowSchema,
-    slot: { type: "string", enum: ["fixedContext"] },
+    slot: { type: "string", enum: ["fixedContext", "contextGrowth"] },
   },
   required: ["text"],
   additionalProperties: false,
@@ -285,6 +310,231 @@ const errors = {
   invalid: ErrorSchema,
 } as const
 
+// Structured native view model returned to OpenCode Desktop when
+// `input.native` is true. The TUI and older clients keep reading `lines`.
+const ViewToneSchema = {
+  type: "string",
+  enum: ["base", "muted", "accent", "success", "warning", "danger"],
+} as const
+
+const ViewMetricSchema = {
+  type: "object",
+  properties: {
+    label: { type: "string" },
+    text: { type: "string" },
+    value: { type: "number" },
+    tone: ViewToneSchema,
+    help: { type: "string" },
+  },
+  required: ["label", "text"],
+  additionalProperties: false,
+} as const
+
+const ViewSegmentSchema = {
+  type: "object",
+  properties: {
+    value: { type: "number" },
+    tone: ViewToneSchema,
+    help: { type: "string" },
+  },
+  required: ["value"],
+  additionalProperties: false,
+} as const
+
+const ViewLegendSchema = {
+  type: "object",
+  properties: {
+    label: { type: "string" },
+    tone: ViewToneSchema,
+    loss: { type: "boolean" },
+    help: { type: "string" },
+  },
+  required: ["label"],
+  additionalProperties: false,
+} as const
+
+const ViewChartColumnSchema = {
+  type: "object",
+  properties: {
+    label: { type: "string" },
+    value: { type: "number" },
+    tone: ViewToneSchema,
+    segments: { type: "array", items: ViewSegmentSchema },
+    loss: { type: "boolean" },
+  },
+  additionalProperties: false,
+} as const
+
+const ViewAxisLabelSchema = {
+  type: "object",
+  properties: {
+    index: { type: "number" },
+    text: { type: "string" },
+  },
+  required: ["index", "text"],
+  additionalProperties: false,
+} as const
+
+const ViewBandSchema = {
+  type: "object",
+  properties: {
+    p50: { type: "number" },
+    p90: { type: "number" },
+    p99: { type: "number" },
+    max: { type: "number" },
+    tone: ViewToneSchema,
+  },
+  required: ["max"],
+  additionalProperties: false,
+} as const
+
+const ViewStatSchema = {
+  type: "object",
+  properties: {
+    label: { type: "string" },
+    text: { type: "string" },
+    tone: ViewToneSchema,
+    meter: { type: "number" },
+    meterTone: ViewToneSchema,
+    meterWidth: { type: "number" },
+    width: { type: "number" },
+    band: ViewBandSchema,
+    help: { type: "string" },
+  },
+  required: ["label", "text"],
+  additionalProperties: false,
+} as const
+
+const ViewRowSchema = {
+  type: "object",
+  properties: {
+    key: { type: "string" },
+    title: { type: "string" },
+    subtitle: { type: "string" },
+    swatch: ViewToneSchema,
+    tone: ViewToneSchema,
+    stats: { type: "array", items: ViewStatSchema },
+    statRows: { type: "array", items: { type: "array", items: ViewStatSchema } },
+    trailing: { type: "array", items: ViewStatSchema },
+    note: { type: "string" },
+    noteTone: ViewToneSchema,
+    badge: { type: "string" },
+    badgeTone: ViewToneSchema,
+    loss: { type: "boolean" },
+    help: { type: "string" },
+    row: PanelRowSchema,
+  },
+  required: ["key", "title"],
+  additionalProperties: false,
+} as const
+
+const ViewPairSchema = {
+  type: "object",
+  properties: {
+    label: { type: "string" },
+    value: { type: "string" },
+    tone: ViewToneSchema,
+    help: { type: "string" },
+  },
+  required: ["label", "value"],
+  additionalProperties: false,
+} as const
+
+const ViewTableColumnSchema = {
+  type: "object",
+  properties: {
+    key: { type: "string" },
+    label: { type: "string" },
+    align: { type: "string", enum: ["left", "right"] },
+    grow: { type: "number" },
+    hideBelow: { type: "number" },
+    help: { type: "string" },
+  },
+  required: ["key", "label"],
+  additionalProperties: false,
+} as const
+
+const ViewTableCellSchema = {
+  type: "object",
+  properties: {
+    text: { type: "string" },
+    tone: ViewToneSchema,
+    swatch: ViewToneSchema,
+    meter: { type: "number" },
+    meterTone: ViewToneSchema,
+    band: ViewBandSchema,
+    badge: { type: "string" },
+    badgeTone: ViewToneSchema,
+    help: { type: "string" },
+  },
+  required: ["text"],
+  additionalProperties: false,
+} as const
+
+const ViewTableRowSchema = {
+  type: "object",
+  properties: {
+    key: { type: "string" },
+    cells: { type: "array", items: ViewTableCellSchema },
+    row: PanelRowSchema,
+    tone: ViewToneSchema,
+    note: { type: "string" },
+    noteTone: ViewToneSchema,
+    emphasis: { type: "boolean" },
+    help: { type: "string" },
+  },
+  required: ["key", "cells"],
+  additionalProperties: false,
+} as const
+
+const NativeBlockSchema = {
+  type: "object",
+  properties: {
+    kind: {
+      type: "string",
+      enum: ["heading", "metrics", "composition", "chart", "rows", "kv", "table", "text", "callout", "slot"],
+    },
+    title: { type: "string" },
+    caption: { type: "string" },
+    tone: ViewToneSchema,
+    ratio: { type: "number" },
+    ratioText: { type: "string" },
+    ratioTone: ViewToneSchema,
+    segments: { type: "array", items: ViewSegmentSchema },
+    legend: { type: "array", items: ViewLegendSchema },
+    columns: { type: "array", items: ViewChartColumnSchema },
+    max: { type: "number" },
+    axis: { type: "array", items: ViewAxisLabelSchema },
+    lossCount: { type: "number" },
+    lossLabel: { type: "string" },
+    badge: { type: "string" },
+    badgeTone: ViewToneSchema,
+    items: { type: "array", items: ViewRowSchema },
+    cards: { type: "boolean" },
+    empty: { type: "string" },
+    more: { type: "string" },
+    metrics: { type: "array", items: ViewMetricSchema },
+    text: { type: "string" },
+    pairs: { type: "array", items: ViewPairSchema },
+    fields: { type: "array", items: ViewTableColumnSchema },
+    rows: { type: "array", items: ViewTableRowSchema },
+    help: { type: "string" },
+    slot: { type: "string", enum: ["fixedContext"] },
+  },
+  required: ["kind"],
+  additionalProperties: false,
+} as const
+
+const NativeViewSchema = {
+  type: "object",
+  properties: {
+    title: { type: "string" },
+    blocks: { type: "array", items: NativeBlockSchema },
+  },
+  required: ["blocks"],
+  additionalProperties: false,
+} as const
+
 export const usageContract = {
   id: "usage-insights",
   methods: {
@@ -297,6 +547,7 @@ export const usageContract = {
           detail: PanelRowSchema,
           width: { type: "number", minimum: 20, maximum: MAX_PANEL_WIDTH },
           busy: { type: "boolean" },
+          native: { type: "boolean" },
         },
         required: ["sessionID", "settings", "width"],
         additionalProperties: false,
@@ -305,9 +556,26 @@ export const usageContract = {
         type: "object",
         properties: {
           lines: { type: "array", items: PanelLineSchema },
+          view: NativeViewSchema,
           database: DbInfoSchema,
           fixedContext: { type: "array", items: FixedContextSampleSchema },
           fixedContextSteps: { type: "number" },
+          fixedContextSession: FixedContextSampleSchema,
+          contextGrowth: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                category: { type: "string", maxLength: 40 },
+                count: { type: "number" },
+                entered: { type: "number" },
+                reread: { type: "number" },
+              },
+              required: ["category", "count", "entered", "reread"],
+              additionalProperties: false,
+            },
+          },
+          contextGrowthTruncated: { type: "boolean" },
         },
         required: ["lines"],
         additionalProperties: false,
@@ -331,6 +599,7 @@ export const usageContract = {
           sessionID: { type: "string", maxLength: 200 },
           limit: { type: "number", minimum: 1, maximum: MAX_TURNS },
           width: { type: "number", minimum: 20, maximum: MAX_HISTORY_WIDTH },
+          native: { type: "boolean" },
         },
         required: ["sessionID", "limit", "width"],
         additionalProperties: false,
@@ -340,6 +609,7 @@ export const usageContract = {
         properties: {
           summary: { type: "array", items: PanelLineSchema },
           history: { type: "array", items: PanelLineSchema },
+          view: NativeViewSchema,
         },
         required: ["summary", "history"],
         additionalProperties: false,

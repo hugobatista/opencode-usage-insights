@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite"
 import { formatCost, formatMoney, formatTokens } from "../gui/lib/core"
+import { textOf, truncateRich } from "../gui/lib/graph"
 import { clampPanelWidth } from "../gui/lib/limits"
 import {
   cacheDropsOf,
@@ -51,6 +52,27 @@ import {
   type Filters,
 } from "./stats/queries"
 import type { DbInfo } from "./stats/maintenance"
+import type { NativeView } from "../gui/lib/view-model"
+import { cleanNativeView } from "../gui/lib/view-model"
+import {
+  agentsView,
+  cacheView,
+  dbView,
+  latencyView,
+  modelDetailView,
+  modelsView,
+  overviewView,
+  periodDetailView,
+  periodsView,
+  providerRowsBlock,
+  providerSummaryView,
+  sessionTurnsDetailView,
+  sessionsView,
+  tokensView,
+  turnsView,
+} from "../gui/lib/view-build"
+import { recommendationDetailView, type RecommendationDetailData } from "../gui/lib/recommendation-view"
+import { RULE_DETAIL } from "../gui/lib/recommendations"
 import {
   agentsLines,
   contextRowNote,
@@ -62,6 +84,7 @@ import {
   tokensSummaryLines,
 } from "../gui/lib/insights-lines"
 import {
+  cacheChartLines,
   cacheLines,
   dbLines,
   formatCount,
@@ -77,6 +100,9 @@ import {
   sessionsLines,
   truncate,
   turnsLines,
+  turnsViewLines,
+  type ActivityPoint,
+  type CacheSeriesPoint,
   type CacheModelRow,
   type DimensionKey,
   type Granularity,
@@ -120,6 +146,8 @@ export type PanelRequest = {
   estimates?: boolean | undefined
   /** What the models view breaks down by. */
   dimension?: DimensionKey | undefined
+  /** `false` hides the maintenance actions from the native database view. */
+  maintenance?: boolean | undefined
   width: number
 }
 
@@ -155,24 +183,59 @@ export function detailLabel(row: PanelRow): string {
 
 /** Build the panel lines for the request. Never throws: a failure is a line. */
 export function buildPanel(request: PanelRequest): PanelLine[] {
+  return buildPanelResult(request, false).lines
+}
+
+/**
+ * Build the panel lines and the structured view model in one query pass.
+ * The TUI and CLI keep calling `buildPanel`; the Desktop asks for both.
+ */
+export function buildPanelView(request: PanelRequest): { lines: PanelLine[]; view: NativeView } {
+  const result = buildPanelResult(request, true)
+  return { lines: result.lines, view: cleanNativeView(result.view ?? { blocks: [] }) }
+}
+
+function buildPanelResult(
+  request: PanelRequest,
+  wantView: boolean,
+): { lines: PanelLine[]; view?: NativeView } {
   // The service clamps before it asks, but this function is also the report's
   // and the tests' entry point: keep the formatters and the final guard on one
   // width whatever the caller used.
   const width = clampPanelWidth(request.width)
+  const fallbackTitle = request.detail === undefined ? undefined : detailLabel(request.detail)
   try {
     // The view formatters fit their tables, but a note or a detail line can
     // still be wider than a very narrow panel. This is the last line of
     // defence: nothing reaches a renderer wider than the width it asked for.
-    return build({ ...request, width }).map((line) =>
-      line.text.length <= width ? line : { ...line, text: truncate(line.text, width) },
-    )
+    const built = build({ ...request, width }, wantView)
+    const lines = built.lines.map((line) => {
+      if (line.text.length <= width) return line
+      if (line.parts !== undefined) {
+        const parts = truncateRich(line.parts, width)
+        return { ...line, text: textOf(parts), parts }
+      }
+      return { ...line, text: truncate(line.text, width) }
+    })
+    return { lines, ...(built.view !== undefined ? { view: built.view } : {}) }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    return [{ text: truncate(`stats query failed: ${message}`, width), tone: "warning" }]
+    const text = `stats query failed: ${message}`
+    return {
+      lines: [{ text: truncate(text, width), tone: "warning" }],
+      ...(wantView
+        ? {
+            view: {
+              ...(fallbackTitle !== undefined ? { title: fallbackTitle } : {}),
+              blocks: [{ kind: "callout" as const, tone: "warning" as const, text }],
+            },
+          }
+        : {}),
+    }
   }
 }
 
-function build(request: PanelRequest): PanelLine[] {
+function build(request: PanelRequest, wantView: boolean): { lines: PanelLine[]; view?: NativeView } {
   const { db, view, now, sessionStart, width } = request
   const estimates = request.estimates !== false
   // The `session` range is the session itself, not "everything recorded after it
@@ -180,7 +243,7 @@ function build(request: PanelRequest): PanelLine[] {
   const scoped = request.range === "session" && request.sessionID !== ""
   const range = scoped ? undefined : request.range === "session" ? (sessionStart === undefined ? undefined : { from: sessionStart }) : rangeForRequest(request.range, now)
   const filters: Filters = scoped ? { ...request.filters, sessionID: request.sessionID } : request.filters
-  if (request.detail !== undefined) return buildDetail(request, range, filters, estimates)
+  if (request.detail !== undefined) return buildDetail(request, range, filters, estimates, wantView)
 
   switch (view) {
     case "overview": {
@@ -195,51 +258,48 @@ function build(request: PanelRequest): PanelLine[] {
       const childIDs = request.sessionID === "" ? [] : childSessionIDs(db, request.sessionID)
       const childFilters: Filters = { ...request.filters, sessionID: undefined }
       const children = childIDs.length === 0 ? [] : sessionUsageOf(db, childIDs, childFilters)
-      return overviewLines(
-        {
-          usage,
-          session: sessionUsage,
-          ...(children.length > 0 ? { subagents: children } : {}),
-          range: request.range,
-          activity: activityOf(db, range, filters, now),
-          coverage: coverageOf(db, { range, filters }),
-          estimates,
-        },
-        width,
-      )
+      const data = {
+        usage,
+        session: sessionUsage,
+        ...(children.length > 0 ? { subagents: children } : {}),
+        range: request.range,
+        activity: activityOf(db, range, filters, now),
+        coverage: coverageOf(db, { range, filters }),
+        estimates,
+      }
+      return {
+        lines: overviewLines(data, width),
+        ...(wantView ? { view: overviewView(data) } : {}),
+      }
     }
     case "models": {
       const dimension = request.dimension ?? "model"
       if (dimension === "provider") {
-        return providerSummaryLines(
-          sortProviders(providerSummaryOf(stepRows(db, { range, filters })), request.sort, request.sortDesc, estimates),
-          width,
-          40,
-          estimates,
-        )
+        const rows = sortProviders(providerSummaryOf(stepRows(db, { range, filters })), request.sort, request.sortDesc, estimates)
+        return {
+          lines: providerSummaryLines(rows, width, 40, estimates),
+          ...(wantView ? { view: providerSummaryView(rows, 40, estimates) } : {}),
+        }
       }
       if (dimension === "agent") {
-        return agentsLines(
-          sortAgents(agents(db, range, filters), request.sort, request.sortDesc, estimates),
-          width,
-          40,
-          estimates,
-        )
+        const rows = sortAgents(agents(db, range, filters), request.sort, request.sortDesc, estimates)
+        return {
+          lines: agentsLines(rows, width, 40, estimates),
+          ...(wantView ? { view: agentsView(rows, 40, estimates) } : {}),
+        }
       }
       const rows = sortModels(models(db, range, filters), request.sort, request.sortDesc, estimates)
       // One read of the pairs serves the reuse table and the switch counts.
       const pairs = cachePairs(db, { range, filters })
       const switches = switchesOf(pairs)
-      return modelsLines(
-        rows,
-        width,
-        {
-          cache: cacheByModel(pairs),
-          switches: switchesByModel(switches.rows),
-        },
-        40,
-        estimates,
-      )
+      const extras = {
+        cache: cacheByModel(pairs),
+        switches: switchesByModel(switches.rows),
+      }
+      return {
+        lines: modelsLines(rows, width, extras, 40, estimates),
+        ...(wantView ? { view: modelsView(rows, extras, 40, estimates) } : {}),
+      }
     }
     case "tokens": {
       // The tokens view ignores model/provider filters: fixed-context and
@@ -253,6 +313,7 @@ function build(request: PanelRequest): PanelLine[] {
       const start = startCost(db, range, tokensFilters)
       const burn = last5hTokens(db, now, tokensFilters)
       const totalTokens = billedTokens(usage)
+      const cacheHit = cacheHitRatio(usage)
       const recommendations = recommend({
         context,
         sources,
@@ -261,98 +322,183 @@ function build(request: PanelRequest): PanelLine[] {
         totalTokens,
       })
       const subagents = convs.reduce((sum, row) => sum + row.subagents, 0)
-      return [
+      const lines = [
         ...tokensSummaryLines({
           tokens: totalTokens,
           steps: usage.steps,
           conversations: convs.length,
           subagents,
-          cacheHit: cacheHitRatio(usage),
+          cacheHit,
           burn,
           width,
         }),
         contextRowNote(context, width),
-        { text: "", tone: "muted" },
-        ...sourceLines(sources, width),
-        { text: "", tone: "muted" },
+        { text: "", tone: "muted" as const },
+        ...sourceLines(sources, width).map((line) => ({ ...line, slot: "contextGrowth" as const })),
+        { text: "", tone: "muted" as const },
         fixedContextSlotLine(),
-        { text: "", tone: "muted" },
+        { text: "", tone: "muted" as const },
         ...startCostLines(start, width),
-        { text: "", tone: "muted" },
+        { text: "", tone: "muted" as const },
         ...recommendationsLines(recommendations, width),
       ]
+      return {
+        lines,
+        ...(wantView
+          ? {
+              view: tokensView({
+                tokens: totalTokens,
+                steps: usage.steps,
+                conversations: convs.length,
+                subagents,
+                cacheHit,
+                burn,
+                context,
+                start,
+                recommendations,
+              }),
+            }
+          : {}),
+      }
     }
     case "cache": {
       // One read of the pairs serves the losses, the TTL bounds and the
       // survival buckets: they are three views of the same comparison.
       const pairs = cachePairs(db, { range, filters })
-      return cacheLines(
-        {
-          drops: cacheDropsOf(db, pairs),
-          evidence: ttlEvidenceOf(pairs),
-          gap: gapReportOf(pairs),
-          models: topCacheModels(pairs),
-        },
-        width,
-      )
+      const drops = cacheDropsOf(db, pairs)
+      const steps = stepRows(db, { range, filters })
+      const lossKeys = new Set(drops.map((drop) => `${drop.sessionID}:${drop.messageID}`))
+      const series: CacheSeriesPoint[] = [...steps]
+        .sort((left, right) => left.at - right.at)
+        .map((step) => {
+          const prompt = step.input + step.cached + step.cacheWrite
+          return {
+            at: step.at,
+            prompt,
+            cached: step.cached,
+            fresh: step.input,
+            write: step.cacheWrite,
+            hit: prompt > 0 ? step.cached / prompt : undefined,
+            loss: lossKeys.has(`${step.sessionID}:${step.messageID}`),
+          }
+        })
+      const data = {
+        drops,
+        evidence: ttlEvidenceOf(pairs),
+        gap: gapReportOf(pairs),
+        models: topCacheModels(pairs),
+        summary: cacheStatsOf(db, { range, filters }),
+        series,
+      }
+      return {
+        lines: cacheLines(data, width),
+        ...(wantView ? { view: cacheView(data) } : {}),
+      }
     }
     case "periods": {
       const rows = periodsOf(stepRows(db, { range, filters }), request.granularity, otherUsageRows(db, range, filters))
       // Summing the per-period distinct session counts counts a session once
       // per period; the total row uses the range's own distinct count.
-      const sessions = overview(db, range, filters).sessions
-      return periodLines(rows, width, request.granularity, 40, estimates, sessions)
+      const sessionsTotal = overview(db, range, filters).sessions
+      return {
+        lines: periodLines(rows, width, request.granularity, 40, estimates, sessionsTotal),
+        ...(wantView ? { view: periodsView(rows, request.granularity, 40, estimates, sessionsTotal) } : {}),
+      }
     }
     case "latency": {
       // One read of the timings serves the overall block and the group table.
       const timings = timingRows(db, { range, filters })
       const by: Dimension = filters.modelID !== undefined ? "provider" : "model"
-      return latencyLines(
-        latencyOf(timings),
-        width,
-        sortLatency(latencyGroupsOf(timings, by), request.sort, request.sortDesc),
-        14,
-        estimates,
-      )
+      const report = latencyOf(timings)
+      const groups = sortLatency(latencyGroupsOf(timings, by), request.sort, request.sortDesc)
+      return {
+        lines: latencyLines(report, width, groups, 14, estimates),
+        ...(wantView ? { view: latencyView(report, groups, 14, estimates) } : {}),
+      }
     }
     case "sessions": {
       const rows = sortSessions(sessions(db, { range, filters, limit: 200 }), request.sort, request.sortDesc, estimates)
       const child = rows.filter((row) => row.parentID !== undefined && rows.some((parent) => parent.sessionID === row.parentID))
       const convs = conversations(db, range, filters)
       const totalTokens = billedTokens(overview(db, range, filters))
-      return [
+      const rollup = {
+        subagentSteps: child.reduce((sum, row) => sum + row.steps, 0),
+        subagentCost: child.reduce((sum, row) => sum + row.cost, 0),
+        subagentListCost: child.reduce((sum, row) => sum + row.listCost, 0),
+      }
+      const lines = [
         ...sessionsLines(rows, width, {
           limit: 20,
           estimates,
-          rollup: {
-            subagentSteps: child.reduce((sum, row) => sum + row.steps, 0),
-            subagentCost: child.reduce((sum, row) => sum + row.cost, 0),
-            subagentListCost: child.reduce((sum, row) => sum + row.listCost, 0),
-          },
+          rollup,
         }),
-        { text: "", tone: "muted" },
+        { text: "", tone: "muted" as const },
         ...conversationLines(convs, width, {
           estimates,
           totalTokens,
         }),
       ]
+      return {
+        lines,
+        ...(wantView
+          ? {
+              view: sessionsView(rows, convs, {
+                limit: 20,
+                estimates,
+                totalTokens,
+                rollup,
+              }),
+            }
+          : {}),
+      }
     }
     case "db":
       // The path and the file's size are the panel's, not the database's: a
       // builder without them says so instead of inventing a location.
-      return request.database === undefined
-        ? [{ text: "the database location is unavailable to this panel", tone: "warning" }]
-        : dbLines({ info: request.database, busy: request.busy, now, estimates }, width)
-    case "go":
+      if (request.database === undefined) {
+        return {
+          lines: [{ text: "the database location is unavailable to this panel", tone: "warning" }],
+          ...(wantView
+            ? {
+                view: {
+                  title: "db",
+                  blocks: [
+                    {
+                      kind: "callout" as const,
+                      tone: "warning" as const,
+                      text: "the database location is unavailable to this panel",
+                    },
+                  ],
+                },
+              }
+            : {}),
+        }
+      }
+      return {
+        lines: dbLines({ info: request.database, busy: request.busy, now, estimates }, width),
+        ...(wantView
+          ? {
+              view: dbView({
+                info: request.database,
+                busy: request.busy,
+                now,
+                estimates,
+                maintenance: request.maintenance !== false,
+              }),
+            }
+          : {}),
+      }
+    case "go": {
       // Quotas are live host state, not database rows. The TUI and Desktop
       // render this view from their own client; a direct RPC caller gets an
       // explanation instead of an empty table.
-      return [
-        {
-          text: "OpenCode Go quota is read by the TUI and Desktop from the host; it is not stored in this database.",
-          tone: "muted",
-        },
-      ]
+      const text =
+        "OpenCode Go quota is read by the TUI and Desktop from the host; it is not stored in this database."
+      return {
+        lines: [{ text, tone: "muted" }],
+        ...(wantView ? { view: { title: "go", blocks: [{ kind: "text" as const, text }] } } : {}),
+      }
+    }
     case "turns": {
       // The this-session range is one session; the scope control cannot widen
       // it, even when a persisted setting still says "all sessions".
@@ -363,7 +509,11 @@ function build(request: PanelRequest): PanelLine[] {
         scope === "all"
           ? new Map(sessions(db, { range, filters, limit: 200 }).map((row) => [row.sessionID, row.title ?? row.sessionID]))
           : undefined
-      return turnsLines(rows.slice(0, 60), width, { ...request.format, estimates, sessionTitles: titles })
+      const options = { ...request.format, estimates, sessionTitles: titles, sort: request.sort }
+      return {
+        lines: turnsViewLines(rows, width, options),
+        ...(wantView ? { view: turnsView(rows, options) } : {}),
+      }
     }
   }
 }
@@ -393,7 +543,8 @@ function buildDetail(
   range: { from?: number | undefined; to?: number | undefined } | undefined,
   filters: Filters,
   estimates: boolean,
-): PanelLine[] {
+  wantView: boolean,
+): { lines: PanelLine[]; view?: NativeView } {
   const row = request.detail!
   const db = request.db
   const width = request.width
@@ -409,7 +560,10 @@ function buildDetail(
     const stats = cacheStatsOf(db, { range, filters: scoped })
     // One read of the steps serves the provider breakdown and the latency.
     const steps = stepRows(db, { range, filters: scoped })
-    return [
+    const providers = providerBreakdownOf(steps)
+    const report = latencyOf(steps)
+    const groups = latencyGroupsOf(steps, "provider")
+    const lines = [
       head,
       // One pair per line at a narrow width, two when they fit: the stats head
       // used to be a single 87-column line that a 68-column panel cut.
@@ -425,19 +579,43 @@ function buildDetail(
         ],
         width,
       ),
-      { text: "", tone: "muted" },
-      ...providerLines(providerBreakdownOf(steps), width, 40, estimates),
-      { text: "", tone: "muted" },
+      { text: "", tone: "muted" as const },
+      ...providerLines(providers, width, 40, estimates),
+      { text: "", tone: "muted" as const },
       // One model, so its latency is worth reading per provider: that is what
       // the model's own identity no longer separates.
-      ...latencyLines(latencyOf(steps), width, latencyGroupsOf(steps, "provider"), 14, estimates),
-      { text: "", tone: "muted" },
+      ...latencyLines(report, width, groups, 14, estimates),
+      { text: "", tone: "muted" as const },
       back,
     ]
+    return {
+      lines,
+      ...(wantView
+        ? {
+            view: modelDetailView(head.text, stats, [
+              providerRowsBlock(providers, "Providers", 40, estimates),
+              ...latencyView(report, groups, 14, estimates, "By provider").blocks,
+            ]),
+          }
+        : {}),
+    }
   }
   if (row.kind === "session" || row.kind === "conversation" || row.kind === "turn") {
-    const rows = turns(db, { sessionID: row.value, limit: 80 })
-    return [head, { text: "", tone: "muted" }, ...turnsLines(rows, width, { ...request.format, estimates }), { text: "", tone: "muted" }, back]
+    const fetched = turns(db, { sessionID: row.value, limit: 81 })
+    const rows = fetched.slice(0, 80)
+    const more = fetched.length > 80 ? "… more turns · showing the latest 80" : undefined
+    const options = { ...request.format, estimates }
+    return {
+      lines: [
+        head,
+        { text: "", tone: "muted" },
+        ...turnsLines(rows, width, options),
+        ...(more !== undefined ? [{ text: more, tone: "muted" as const }] : []),
+        { text: "", tone: "muted" },
+        back,
+      ],
+      ...(wantView ? { view: sessionTurnsDetailView(head.text, rows, options, more) } : {}),
+    }
   }
   if (row.kind === "provider") {
     // A provider detail: every model it served, then its latency.
@@ -445,7 +623,10 @@ function buildDetail(
     // One read of the steps serves the reuse line and the latency block.
     const steps = stepRows(db, { range, filters: scoped })
     const stats = cacheStatsOf(db, { range, filters: scoped })
-    return [
+    const providers = providerBreakdownOf(steps)
+    const report = latencyOf(steps)
+    const groups = latencyGroupsOf(steps, "model")
+    const lines = [
       head,
       ...kvGrid(
         [
@@ -458,16 +639,27 @@ function buildDetail(
         ],
         width,
       ),
-      { text: "", tone: "muted" },
-      ...providerLines(providerBreakdownOf(steps), width, 40, estimates),
-      { text: "", tone: "muted" },
-      ...latencyLines(latencyOf(steps), width, latencyGroupsOf(steps, "model"), 14, estimates),
-      { text: "", tone: "muted" },
+      { text: "", tone: "muted" as const },
+      ...providerLines(providers, width, 40, estimates),
+      { text: "", tone: "muted" as const },
+      ...latencyLines(report, width, groups, 14, estimates),
+      { text: "", tone: "muted" as const },
       back,
     ]
+    return {
+      lines,
+      ...(wantView
+        ? {
+            view: modelDetailView(head.text, stats, [
+              providerRowsBlock(providers, "Models", 40, estimates),
+              ...latencyView(report, groups, 14, estimates, "By model").blocks,
+            ]),
+          }
+        : {}),
+    }
   }
   if (row.kind === "recommendation") {
-    return recommendationDetail(request, range, filters, estimates, row.value, head, back)
+    return recommendationDetail(request, range, filters, estimates, row.value, head, back, wantView)
   }
   if (row.kind === "period") {
     // The bucket is one row of the period report: the providers must be the
@@ -481,49 +673,56 @@ function buildDetail(
     const to =
       period === undefined ? 0 : Math.min(periodEnd(period.at, request.granularity), range?.to ?? Number.POSITIVE_INFINITY)
     const steps = period === undefined ? [] : stepRows(db, { range: { from, to }, filters })
-    return [
+    const periodPairs = cachePairs(db, { range: { from, to }, filters })
+    const periodDrops = cacheDropsOf(db, periodPairs)
+    const lossKeys = new Set(periodDrops.map((drop) => `${drop.sessionID}:${drop.messageID}`))
+    const series = [...steps]
+      .sort((left, right) => left.at - right.at)
+      .map((step) => {
+        const prompt = step.input + step.cached + step.cacheWrite
+        return {
+          at: step.at,
+          prompt,
+          cached: step.cached,
+          fresh: step.input,
+          write: step.cacheWrite,
+          hit: prompt > 0 ? step.cached / prompt : undefined,
+          loss: lossKeys.has(`${step.sessionID}:${step.messageID}`),
+        }
+      })
+    const hitChart = cacheChartLines(series, width)
+    const providers = providerSummaryOf(steps)
+    const lines = [
       head,
-      { text: `${formatCount(period?.steps ?? 0)} steps`, tone: "muted" },
-      { text: "", tone: "muted" },
-      ...providerSummaryLines(providerSummaryOf(steps), width, 40, estimates),
-      { text: "", tone: "muted" },
+      { text: `${formatCount(period?.steps ?? 0)} steps`, tone: "muted" as const },
+      ...(hitChart.length > 0 ? [{ text: "", tone: "muted" as const } as PanelLine, ...hitChart] : []),
+      { text: "", tone: "muted" as const },
+      ...providerSummaryLines(providers, width, 40, estimates),
+      { text: "", tone: "muted" as const },
       back,
     ]
+    return {
+      lines,
+      ...(wantView
+        ? { view: periodDetailView(head.text, { steps: period?.steps ?? 0, series, providers, estimates }) }
+        : {}),
+    }
   }
-  return [head, back]
+  return {
+    lines: [head, back],
+    ...(wantView
+      ? {
+          view: {
+            title: head.text,
+            blocks: [{ kind: "text" as const, text: "detail is not available for this row" }],
+          },
+        }
+      : {}),
+  }
 }
 
 function percent(value: number | undefined): string {
   return value === undefined ? "–" : `${(value * 100).toFixed(1)}%`
-}
-
-const RULE_DETAIL: Record<string, { why: string; action: string; setting?: string | undefined }> = {
-  "long-context": {
-    why: "the context sits above 300k tokens on a meaningful share of steps, so every request re-sends a large prompt and compaction is happening late.",
-    action: "Set compaction.buffer lower so compaction triggers earlier.",
-    setting: "compaction.buffer",
-  },
-  "shell-output": {
-    why: "shell output is imported into the context and then re-read by later steps; trimming it reduces every subsequent prompt.",
-    action: "Trim the output of tools with tool_output.max_bytes or tool_output.max_lines.",
-    setting: "tool_output.max_bytes or tool_output.max_lines",
-  },
-  "subagent-reports": {
-    why: "sub-agent final reports enter the parent context and are re-read by the steps that follow.",
-    action: "Ask sub-agents for shorter final reports.",
-  },
-  "unused-skill": {
-    why: "a skill catalog entry or activation is loaded repeatedly but accounts for very little of the re-read cost; the catalog itself is part of every request.",
-    action: "Remove unused skills from the catalog or disable their auto-invocation.",
-  },
-  "heavy-start": {
-    why: "new sessions of an agent start with a large fixed prompt because of the tools, instructions and skills it inherits.",
-    action: "Review the tools and instructions that the agent inherits.",
-  },
-  "long-conversation": {
-    why: "conversations kept open for more than 24 hours accumulate turns and re-read older context; a fresh conversation per task keeps each context smaller and the cache healthier.",
-    action: "Start a new conversation for each task.",
-  },
 }
 
 function wrapTone(text: string, width: number, tone: PanelLine["tone"] = "muted"): PanelLine[] {
@@ -551,12 +750,19 @@ function recommendationDetail(
   rule: string,
   head: PanelLine,
   back: PanelLine,
-): PanelLine[] {
+  wantView: boolean,
+): { lines: PanelLine[]; view?: NativeView } {
   const db = request.db
   const width = request.width
   const info = RULE_DETAIL[rule]
   const lines: PanelLine[] = [head]
-  if (info === undefined) return [...lines, { text: "no detail is available for this rule", tone: "muted" }, { text: "", tone: "muted" }, back]
+  if (info === undefined) {
+    return {
+      lines: [...lines, { text: "no detail is available for this rule", tone: "muted" }, { text: "", tone: "muted" }, back],
+      ...(wantView ? { view: recommendationDetailView(head.text, rule, undefined, estimates) } : {}),
+    }
+  }
+  let payload: RecommendationDetailData | undefined
   lines.push(...wrapTone(info.why, width))
   lines.push(...wrapTone(info.action, width, "base"))
   if (info.setting !== undefined) lines.push({ text: truncate(`setting: ${info.setting}`, width), tone: "muted" })
@@ -568,10 +774,14 @@ function recommendationDetail(
 
   if (rule === "long-context") {
     const stats = contextStats(db, range, scoped)
+    payload = { rule: "long-context", stats }
     lines.push({ text: truncate(`mean context ${formatTokens(stats.meanContext)} · max ${formatTokens(stats.maxContext)} · ${formatCount(stats.stepsOver300k)} of ${formatCount(stats.steps)} steps over 300k`, width), tone: "base" })
     lines.push({ text: truncate("threshold: max context > 300k and mean context at least ~300k (2 × 150k)", width), tone: "muted" })
   } else if (rule === "shell-output" || rule === "subagent-reports" || rule === "unused-skill") {
     const sources = sourceAttribution(db, range, scoped)
+    if (rule === "shell-output") payload = { rule, attribution: sources }
+    else if (rule === "subagent-reports") payload = { rule, attribution: sources }
+    else payload = { rule: "unused-skill", attribution: sources }
     if (sources.truncated) {
       lines.push({ text: "the period is too large to attribute sources without truncation", tone: "warning" })
     } else {
@@ -621,6 +831,7 @@ function recommendationDetail(
     }
   } else if (rule === "heavy-start") {
     const rows = startCost(db, range, scoped?.sessionID !== undefined ? { sessionID: scoped.sessionID } : undefined)
+    payload = { rule: "heavy-start", start: rows }
     for (const entry of rows.slice(0, 20)) {
       const heavy = entry.median > 40_000 ? " · above 40k" : ""
       lines.push({
@@ -632,6 +843,7 @@ function recommendationDetail(
     lines.push({ text: truncate("threshold: median first request above 40k tokens", width), tone: "muted" })
   } else if (rule === "long-conversation") {
     const convs = conversations(db, range, scoped)
+    payload = { rule: "long-conversation", conversations: convs }
     const total = convs.reduce((sum, entry) => sum + billedTokens(entry.usage), 0)
     const long = convs.filter((entry) => entry.spanMs > 86_400_000).sort((a, b) => billedTokens(b.usage) - billedTokens(a.usage))
     if (long.length === 0) {
@@ -650,7 +862,10 @@ function recommendationDetail(
   }
   lines.push({ text: "", tone: "muted" })
   lines.push(back)
-  return lines
+  return {
+    lines,
+    ...(wantView ? { view: recommendationDetailView(head.text, rule, payload, estimates) } : {}),
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -783,7 +998,7 @@ function activityOf(
   range: { from?: number | undefined; to?: number | undefined } | undefined,
   filters: Filters | undefined,
   now: number,
-): number[] {
+): ActivityPoint[] {
   // The sparkline is part of the filtered overview: a session or model view
   // must not draw the activity of every other session. The range and filters
   // are the same ones the step aggregates use.
@@ -800,17 +1015,29 @@ function activityOf(
   const bucket = ladder.find((size) => span / size <= 48) ?? ladder[ladder.length - 1]!
   const rows = db
     .query(
-      `SELECT CAST(${STEP_TIME} / ? AS INTEGER) AS bucket, COUNT(*) AS steps
+      `SELECT CAST(${STEP_TIME} / ? AS INTEGER) AS bucket,
+              COUNT(*) AS steps,
+              COALESCE(SUM(input_tokens), 0) AS fresh,
+              COALESCE(SUM(cache_read), 0) AS cached,
+              COALESCE(SUM(cache_write), 0) AS write
          FROM steps ${filter.where}
         GROUP BY bucket ORDER BY bucket`,
     )
-    .all(bucket, ...filter.params) as { bucket: number; steps: number }[]
+    .all(bucket, ...filter.params) as Array<{ bucket: number; steps: number; fresh: number; cached: number; write: number }>
   if (rows.length === 0) return []
   const first = Math.floor(from / bucket)
   const last = rows[rows.length - 1]!.bucket
-  const series: number[] = []
+  const series: ActivityPoint[] = []
   for (let index = first; index <= last; index += 1) {
-    series.push(rows.find((row) => row.bucket === index)?.steps ?? 0)
+    const row = rows.find((entry) => entry.bucket === index)
+    series.push({
+      at: index * bucket,
+      bucketMs: bucket,
+      steps: row?.steps ?? 0,
+      fresh: row?.fresh ?? 0,
+      cached: row?.cached ?? 0,
+      write: row?.write ?? 0,
+    })
   }
   return series
 }

@@ -14,18 +14,22 @@ function fakeClient() {
   let envelope: UsageSettingsEnvelope = defaultSettingsEnvelope()
   let handler: EventHandler | undefined
   const calls: Array<{ method: string; input?: unknown }> = []
+  const optionCalls: Array<{ method: string; options: unknown }> = []
   const rpc = {
-    get: async () => {
+    get: async (_input?: unknown, options?: unknown) => {
       calls.push({ method: "get" })
+      optionCalls.push({ method: "get", options })
       return envelope
     },
-    set: async (input: { patch: UsageSettingsPatch }) => {
+    set: async (input: { patch: UsageSettingsPatch }, options?: unknown) => {
       calls.push({ method: "set", input })
+      optionCalls.push({ method: "set", options })
       envelope = { ...envelope, settings: mergeUsageSettings(envelope.settings, input.patch) }
       return envelope
     },
-    reset: async () => {
+    reset: async (_input?: unknown, options?: unknown) => {
       calls.push({ method: "reset" })
+      optionCalls.push({ method: "reset", options })
       envelope = { ...envelope, settings: defaultSettingsEnvelope().settings }
       return envelope
     },
@@ -44,6 +48,7 @@ function fakeClient() {
   return {
     client,
     calls,
+    optionCalls,
     emit: (next: UsageSettingsEnvelope) => handler?.({ data: next }),
     subscribed: () => handler !== undefined,
   }
@@ -163,6 +168,54 @@ describe("the shared settings client", () => {
     sync.connect()
     await settle()
     expect(errors).toEqual(["unavailable"])
+  })
+
+  test("passes the active location on get, set and reset", async () => {
+    const server = fakeClient()
+    const sync = createSettingsSync({
+      client: () => server.client,
+      location: () => ({ directory: "/workspace" }),
+      set: () => {},
+    })
+    sync.connect()
+    await settle()
+    await sync.update({ pricing: false })
+    await sync.reset()
+    expect(server.optionCalls.map((call) => call.method)).toEqual(["get", "set", "reset"])
+    for (const call of server.optionCalls) {
+      expect(call.options).toEqual({ location: { directory: "/workspace" } })
+    }
+  })
+
+  test("plain object rejections reach error callbacks as messages", async () => {
+    const loadErrors: string[] = []
+    const saveErrors: string[] = []
+    let getCalls = 0
+    const client = {
+      rpc: () => ({
+        get: async () => {
+          getCalls += 1
+          if (getCalls === 1) throw { type: "rpc", message: "settings unavailable" }
+          return defaultSettingsEnvelope()
+        },
+        set: async () => {
+          throw { type: "rpc", message: "write failed" }
+        },
+        reset: async () => defaultSettingsEnvelope(),
+        events: { on: () => () => {} },
+      }),
+    } as unknown as OpenCodeClient
+    const sync = createSettingsSync({
+      client: () => client,
+      set: () => {},
+      onLoadError: (message) => loadErrors.push(message),
+      onSaveError: (message) => saveErrors.push(message),
+    })
+    sync.connect()
+    await settle()
+    await sync.update({ pricing: false })
+    expect(loadErrors).toEqual(["settings unavailable"])
+    expect(saveErrors).toEqual(["write failed"])
   })
 
   test("a missing rpc client degrades to defaults and reports it", async () => {

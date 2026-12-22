@@ -92,8 +92,8 @@ describe("buildPanel", () => {
   test("overview: totals, this session and the data coverage", () => {
     const db = seed()
     const lines = buildPanel(request(db, { view: "overview" }))
-    expect(lines[0]!.text).toContain("all time")
-    expect(lines[0]!.text).toContain("7 steps")
+    expect(lines[0]!.text).toBe("overview · all time")
+    expect(text(lines)).toContain("steps 7")
     expect(text(lines)).toContain("this session")
     expect(text(lines)).toContain("data coverage")
     expect(text(lines)).toContain("providers")
@@ -108,11 +108,14 @@ describe("buildPanel", () => {
     const block = body.slice(body.indexOf("this session"))
     // s1 alone: m1, m2, m3 and the unfinished m6 — 4 steps, 24.4k uncached
     // (14.9k fresh + 9.5k written) and a 275.4k prompt.
-    expect(block).toContain("in         24.4k")
-    expect(block).toContain("prompt     275.4k")
+    expect(block).toContain("in 24.4k")
+    expect(block).toContain("prompt 275.4k")
+    expect(block).toContain("cached 251k")
+    expect(block).toContain("fresh 14.9k")
+    expect(block).toContain("write 9.5k")
     // The subagent that started later (s2, two steps) is only in the all-time
     // block above.
-    expect(body.slice(0, body.indexOf("this session"))).toContain("in         26.5k")
+    expect(body.slice(0, body.indexOf("this session"))).toContain("in 26.5k")
     expect(block).toContain("subagents")
     expect(block).toContain("their own sessions")
     db.close()
@@ -131,14 +134,17 @@ describe("buildPanel", () => {
   test("the session range covers the session, not the window after it started", () => {
     const db = seed()
     const lines = buildPanel(request(db, { view: "overview", range: "session", sessionID: "s1", sessionStart: BASE }))
-    expect(lines[0]!.text).toBe("this session · 4 steps · 1 session · 2 prompts")
+    expect(lines[0]!.text).toBe("overview · this session")
+    expect(text(lines)).toContain("steps 4")
+    expect(text(lines)).toContain("sessions 1")
     db.close()
   })
 
   test("the session scope is ignored when there is no session to scope to", () => {
     const db = seed()
     const lines = buildPanel(request(db, { view: "overview", range: "session", sessionID: "", sessionStart: undefined }))
-    expect(lines[0]!.text).toContain("7 steps")
+    expect(text(lines)).toContain("steps 7")
+    expect(text(lines)).toContain("sessions 3")
     db.close()
   })
 
@@ -287,7 +293,7 @@ describe("buildPanel", () => {
       })
     }
     const lines = buildPanel(request(db, { view: "periods", granularity: "day" }))
-    const header = lines.find((line) => line.text.startsWith("period"))!
+    const header = lines.find((line) => line.text.startsWith("period") && line.text.includes("prompt") && line.text.includes("cached"))!
     const total = lines.find((line) => line.text.startsWith("total"))!
     // The period column grows with the panel, so the columns are located by
     // their header instead of by a hard-coded offset.
@@ -771,7 +777,7 @@ describe("the responsive panel", () => {
   test("a wide panel lets the model name and the providers through", () => {
     const db = seed()
     const lines = buildPanel(request(db, { view: "models", width: 120 }))
-    const header = lines[0]!.text
+    const header = lines.find((line) => line.text.includes("model") && line.text.includes("steps") && line.text.includes("prompt"))!.text
     expect(header).toContain("model")
     expect(header).toContain("providers")
     expect(text(lines)).toContain("model-a")

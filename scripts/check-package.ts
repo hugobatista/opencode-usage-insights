@@ -8,8 +8,8 @@
  * package manifest or a forgotten build step; `verify-migration.mjs` checks
  * the GUI static rules.
  */
-import { existsSync, readFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
+import { join, relative } from "node:path"
 
 const root = join(import.meta.dir, "..")
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
@@ -65,6 +65,25 @@ for (const required of [
 }
 if (existsSync(join(root, "dist", "gui-experimental.cjs"))) {
   fail("legacy dist/gui-experimental.cjs is still present")
+}
+
+function walk(dir: string, out: string[] = []): string[] {
+  for (const name of readdirSync(dir)) {
+    if (name === "node_modules" || name.startsWith(".")) continue
+    const path = join(dir, name)
+    if (statSync(path).isDirectory()) walk(path, out)
+    else if (/\.(?:ts|tsx|js|jsx)$/.test(name)) out.push(path)
+  }
+  return out
+}
+
+for (const file of walk(join(root, "gui"))) {
+  const source = readFileSync(file, "utf8")
+  if (/\bserver\s*:\s*["']\*["']|\ballServers\s*:\s*true\b/.test(source)) {
+    fail(
+      `GUI must not subscribe to or request every server (server: "*" / allServers); omit the filter (a server-delivered plugin is pinned to its origin) and filter event.serverId: ${relative(root, file)}`,
+    )
+  }
 }
 
 console.log(

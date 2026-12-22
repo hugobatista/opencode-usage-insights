@@ -894,18 +894,35 @@ describe("the tokens view and its clients", () => {
   const fixedContextFixture = {
     prompt: {
       source: "live",
-      system: [
-        { label: "Agent prompt: build", source: "agent/build", tokens: 100 },
-        { label: "/code/AGENTS.md", source: "core/instructions", tokens: 200 },
-        { label: "skills", source: "core/skill-guidance", tokens: 50 },
-        { label: "base", source: "core/system", tokens: 400 },
-      ],
+      system: [{ label: "base", source: "core/system", tokens: 300 }],
       tools: [
         { label: "shell", source: "tool", tokens: 300 },
         { label: "read", source: "tool", tokens: 100 },
       ],
     },
-    window: { measured: 1_150, limit: 200_000, compactionTrigger: 160_000 },
+    window: {
+      measured: 1_150,
+      limit: 200_000,
+      compactionTrigger: 160_000,
+      reserve: 20_000,
+      lastOutput: 100,
+      lastReasoning: 50,
+      model: { id: "model-a", providerID: "opencode" },
+    },
+    cache: { session: { input: 300, cacheRead: 800, cacheWrite: 50 } },
+    buckets: [
+      { id: "shell", tokens: 300, count: 2, items: [{ label: "bash", tokens: 200 }, { label: "grep", tokens: 100 }] },
+      { id: "cm_catalog", tokens: 400, count: 2, items: [{ label: "shell", tokens: 300 }, { label: "read", tokens: 100 }] },
+      { id: "skills", tokens: 50, count: 1, items: [{ label: "frontend", tokens: 50 }] },
+      { id: "mcp", tokens: 100, count: 1, items: [{ label: "fs", tokens: 100 }] },
+      { id: "baseline", tokens: 300, count: 1, items: [{ label: "base", tokens: 300 }] },
+      { id: "agents_local", tokens: 200, count: 1, items: [{ label: "AGENTS.md", tokens: 200 }] },
+    ],
+    steps: [{ seq: 1, prompt: 1_150, delta: 1_150, primary: "baseline", label: "base" }],
+    throughSeq: 7,
+    compacted: false,
+    compactionCount: 0,
+    estimatedTotal: 1_150,
   }
   const skillsFixture = {
     data: [{ id: "frontend", name: "frontend", description: "Build web frontends", autoinvoke: true }],
@@ -944,14 +961,15 @@ describe("the tokens view and its clients", () => {
       await harness.settle()
       await setup.renderOnce()
       const text = treeText(setup)
-      expect(text).toContain("what every request carries")
-      expect(text).toContain("Tools (2)")
+      expect(text).toContain("context")
+      expect(text).toContain("Tool catalog")
+      expect(text).toContain("Skills")
       expect(text).toContain("cost to start a session")
       expect(text).toContain("AGENTS.md")
       expect(
         harness.fixedContextCalls().some((call) => (call as { sessionID?: string }).sessionID === "ses_tokens"),
       ).toBe(true)
-      expect(harness.fixedContextCalls()).toContainEqual({ sessionID: "ses_tokens", topItems: 1 })
+      expect(harness.fixedContextCalls()).toContainEqual({ sessionID: "ses_tokens", topItems: 20, includeText: false })
       expect(harness.skillCalls()).toContainEqual({ location: { directory: "/code/app" } })
       expect(harness.command("usage-insights.hidden")).toBeUndefined()
 
@@ -960,8 +978,8 @@ describe("the tokens view and its clients", () => {
       await setup.renderOnce()
       await harness.settle()
       await setup.renderOnce()
-      expect(treeText(setup)).toContain("fixed context · Tools")
-      expect(treeText(setup)).toContain("shell")
+      expect(treeText(setup)).toContain("context · Shell")
+      expect(treeText(setup)).toContain("bash")
       const callsBeforeRange = harness.fixedContextCalls().length
       harness.command("usage-insights.range.next")!.run()
       await setup.renderOnce()
@@ -969,11 +987,11 @@ describe("the tokens view and its clients", () => {
       await setup.renderOnce()
       await harness.settle()
       await setup.renderOnce()
-      expect(treeText(setup)).toContain("fixed context · Tools")
+      expect(treeText(setup)).toContain("context · Shell")
       expect(harness.fixedContextCalls().length).toBeGreaterThan(callsBeforeRange)
       harness.command("usage-insights.back")!.run()
       await setup.renderOnce()
-      expect(treeText(setup)).toContain("what every request carries")
+      expect(treeText(setup)).toContain("Tool catalog")
     } finally {
       await setup.dispose()
     }
@@ -1246,9 +1264,11 @@ describe("history", () => {
       // The model is named at the ends of the block, so the history reads
       // without any scroll.
       expect(text).toContain(MODEL.id)
-      // Three lines per turn: volumes with the cache hit, then both rates and
-      // the cost. The session block carries the same rates.
-      expect(text).toContain("in 1.62k · out 1.06k · hit 99.6%")
+      // Compact graphical card: composition bar, tokens and the rates.
+      expect(text).toContain("hit 99.6%")
+      expect(text).toContain("in 1.62k (427.3k)")
+      expect(text).toContain("cached 425.7k")
+      expect(text).toContain("out 1.06k")
       // 1,065 produced tokens over a one-second stream, on both the turn and the session.
       expect(text).toContain("1065 tps")
       expect(text).toContain("1065 rtps")
