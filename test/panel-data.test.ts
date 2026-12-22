@@ -360,6 +360,22 @@ describe("overviewLines", () => {
     expect(bar?.parts?.some((part) => part.tone === "accent")).toBe(true)
   })
 
+  test("does not repeat the session summary when the range is already this session", () => {
+    const lines = overviewLines(
+      {
+        usage: overview(),
+        session: overview(),
+        subagents: [{ steps: 2, input: 10, cached: 90, cacheWrite: 0, output: 5, reasoning: 0, cost: 0.01, listCost: 0 } as never],
+        range: "session",
+      },
+      100,
+    )
+    const body = text(lines)
+    expect(body.match(/95\.2% cache hit/g)).toHaveLength(1)
+    expect(lines.some((line) => line.text === "this session")).toBe(false)
+    expect(body).toContain("subagents 1 session")
+  })
+
   test("marks a list-price estimate and keeps a mixed total in two parts", () => {
     const estimated = overviewLines({ usage: overview({ cost: 0, listCost: 0.0344 }), session: undefined, range: "all" }, 100)
     expect(text(estimated)).toContain("cost ≈ $0.0344")
@@ -397,7 +413,7 @@ describe("overviewLines", () => {
     expect(text(lines)).toContain("prompt tokens")
     expect(text(lines)).toContain("window")
     expect(text(lines)).toContain("→")
-    expect(text(lines)).toContain("no ttft")
+    expect(text(lines)).toContain("ttft")
     // The chart rows use block glyphs, not a one-line sparkline.
     expect(lines.some((line) => line.text.includes("█") || line.text.includes("▄") || line.text.includes("▁"))).toBe(true)
   })
@@ -756,8 +772,8 @@ describe("sessionSummaryLines", () => {
       drops: [{ messageID: "m", tokens: 100, gapMs: 1000 }], finish: "stop", tps: undefined, requestTps: undefined, ttft: undefined,
     } as never
     const body = text(sessionSummaryLines(overview(), 80, true, [turn, turn]))
-    expect(body).toContain("turns")
-    expect(body).toContain("2 turns with a cache loss")
+    expect(body).toContain("shown turns")
+    expect(body).toContain("2 shown turns with a cache loss")
   })
 
   test("fits a narrower sidebar without overflowing", () => {

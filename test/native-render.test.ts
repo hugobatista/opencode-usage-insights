@@ -259,6 +259,8 @@ describe("native Desktop renderer", () => {
     expect(heights[3]!.h).toBe(36)
     // The markers are in the row above the bars, not floating at different heights.
     expect(markerRow.children.filter((cell) => texts(cell).includes("⚠"))).toHaveLength(1)
+    const marker = nodes(markerRow, (entry) => entry.type === "text" && entry.props.content === "⚠")[0]!
+    expect(marker.props.help).toContain("cache loss")
     // Hovering a bar shows the column detail; the column also has hover feedback.
     expect(columns[0]!.props.help).toBe("#1 · 12:00 · 1k prompt · 100% hit · $0.01")
     expect(columns[0]!.props.hover).toBe("surface-hover")

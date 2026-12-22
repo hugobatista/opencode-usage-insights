@@ -433,7 +433,15 @@ function chartNode(
       ui.row(
         { key: `${key}-m${index}`, grow: 1, minW: 0, h: 12, align: "center", justify: "center" },
         column.loss === true
-          ? [ui.text("⚠", { size: 8, lineHeight: 12, color: "status-warning", selectable: false })]
+          ? [
+              ui.text("⚠", {
+                size: 8,
+                lineHeight: 12,
+                color: "status-warning",
+                selectable: false,
+                help: column.label ?? "cache loss in this column",
+              }),
+            ]
           : [],
       ),
     )
@@ -743,7 +751,7 @@ function renderBlock(
                     ...(metric.help !== undefined ? { help: metric.help } : {}),
                   })
                 : ui.text(metric.text, {
-                    size: 14,
+                    size: 16,
                     lineHeight: 20,
                     weight: "semibold",
                     color: textColor(metric.tone ?? "base"),

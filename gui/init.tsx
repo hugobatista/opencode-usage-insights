@@ -482,13 +482,8 @@ module.exports = plugin.defineWindow((ctx) => {
           title: t("panel.view"),
           labelOf: (view) => t(`view.${view}`),
           onPick: (view) => {
-            updatePanelSettings((draft) => {
-              draft.view = view
-              draft.sort = defaultSort(view)
-              draft.sortDesc = true
-            })
+            panels.selectView(view)
             popover.Close()
-            changed.Fire()
           },
         }),
     })

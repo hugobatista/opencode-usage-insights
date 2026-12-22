@@ -477,7 +477,13 @@ function coverageBlock(coverage: CoverageReport): NativeBlock {
       cells: [
         { text: "Providers", help: providersHelp },
         coverageCell(providersRatio, formatPercent(providersRatio, 1), providersHelp),
-        { text: `${formatCount(coverage.providers)} distinct · unknown ${share(coverage.missingProvider)}`, help: providersHelp },
+        {
+          text:
+            coverage.missingProvider > 0
+              ? `${formatCount(coverage.providers)} distinct · unknown ${share(coverage.missingProvider)}`
+              : `${formatCount(coverage.providers)} distinct`,
+          help: providersHelp,
+        },
       ],
       help: providersHelp,
     },
@@ -536,21 +542,21 @@ export function overviewView(
   const blocks: NativeBlock[] = [...scopeBlocks(data.usage, "all", estimates)]
   const activity = data.activity === undefined ? undefined : activityBlock(data.activity)
   if (activity !== undefined) blocks.push(activity)
-  if (data.session !== undefined) {
+  if (data.session !== undefined && data.range !== "session") {
     blocks.push({ kind: "heading", title: "This session" })
     blocks.push(...scopeBlocks(data.session, "session", estimates))
-    if (data.subagents !== undefined && data.subagents.length > 0) {
-      const steps = data.subagents.reduce((sum, row) => sum + row.steps, 0)
-      const cost = data.subagents.reduce((sum, row) => sum + row.cost, 0)
-      const listCost = data.subagents.reduce((sum, row) => sum + row.listCost, 0)
-      blocks.push({
-        kind: "text",
-        text: `subagents ${count(data.subagents.length, "session")} · ${count(steps, "step")} · ${formatSpend(
-          cost,
-          estimates ? listCost : 0,
-        )} (their own sessions)`,
-      })
-    }
+  }
+  if (data.session !== undefined && data.subagents !== undefined && data.subagents.length > 0) {
+    const steps = data.subagents.reduce((sum, row) => sum + row.steps, 0)
+    const cost = data.subagents.reduce((sum, row) => sum + row.cost, 0)
+    const listCost = data.subagents.reduce((sum, row) => sum + row.listCost, 0)
+    blocks.push({
+      kind: "text",
+      text: `subagents ${count(data.subagents.length, "session")} · ${count(steps, "step")} · ${formatSpend(
+        cost,
+        estimates ? listCost : 0,
+      )} (their own sessions)`,
+    })
   }
   if (data.coverage !== undefined) blocks.push(coverageBlock(data.coverage))
   return { title: "overview", blocks }
@@ -1793,6 +1799,13 @@ export function dbView(data: {
 
 export type TurnViewOptions = LineFormatOptions & {
   sessionTitles?: Map<string, string> | undefined
+  sort?: string | undefined
+}
+
+function turnsOrderLabel(sort: string | undefined): string {
+  if (sort === "cost") return "by cost"
+  if (sort === "tokens") return "by tokens"
+  return "newest first"
 }
 
 function turnRow(turn: TurnUsage, options: TurnViewOptions): NativeRow {
@@ -2034,7 +2047,7 @@ export function turnsView(rows: readonly TurnUsage[], options: TurnViewOptions =
         {
           kind: "rows",
           title: "Turns",
-          caption: "0 turns · newest first",
+          caption: "0 turns",
           items: [],
           cards: true,
           empty: "no finished turns for this range",
@@ -2063,7 +2076,7 @@ export function turnsView(rows: readonly TurnUsage[], options: TurnViewOptions =
     {
       kind: "heading",
       title: "Turns",
-      caption: `${count(rows.length, "turn")} · newest first${losses > 0 ? ` · ${losses} with a cache loss` : ""}`,
+      caption: `${count(rows.length, "turn")} · ${turnsOrderLabel(options.sort)}${losses > 0 ? ` · ${losses} with a cache loss` : ""}`,
     },
     ...scopeBlocks(aggregate, "session", estimates),
   ]
@@ -2098,7 +2111,7 @@ export function turnsInsightsView(
           ...baseComposition,
           legend: [
             ...(baseComposition.legend ?? []),
-            ...(losses > 0 ? [lossLegend(`${losses} ${losses === 1 ? "turn" : "turns"} with a cache loss`)] : []),
+            ...(losses > 0 ? [lossLegend(`${losses} shown ${losses === 1 ? "turn" : "turns"} with a cache loss`)] : []),
           ],
         }
       : baseComposition
@@ -2108,7 +2121,12 @@ export function turnsInsightsView(
           ...baseMetrics,
           metrics: [
             ...baseMetrics.metrics,
-            { label: "turns", text: formatCount(rows.length), value: rows.length, help: "finished turns in this session" },
+            {
+              label: "shown turns",
+              text: formatCount(rows.length),
+              value: rows.length,
+              help: "finished turns shown in this panel; increase sidebarTurns in settings to show more",
+            },
           ],
         }
       : baseMetrics
@@ -2219,6 +2237,7 @@ export function sessionTurnsDetailView(
   title: string,
   rows: readonly TurnUsage[],
   options: TurnViewOptions = {},
+  more?: string | undefined,
 ): NativeView {
   const losses = rows.filter((turn) => turn.drops.length > 0).length
   return {
@@ -2230,6 +2249,7 @@ export function sessionTurnsDetailView(
         caption: `${count(rows.length, "turn")} · newest first${losses > 0 ? ` · ${count(losses, "turn")} with a cache loss` : ""}`,
         items: turnRows(rows, options),
         cards: true,
+        ...(more !== undefined ? { more } : {}),
         ...(rows.length === 0 ? { empty: "no finished turns for this range" } : {}),
       },
     ],

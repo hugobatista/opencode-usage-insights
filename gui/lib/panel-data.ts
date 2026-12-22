@@ -1133,9 +1133,11 @@ export function overviewLines(
   }
 
   if (data.session !== undefined) {
-    lines.push({ text: "", tone: "muted" })
-    lines.push({ text: truncate("this session", width), tone: HEADER_TONE })
-    pushScope(lines, data.session, "session", width, estimates)
+    if (data.range !== "session") {
+      lines.push({ text: "", tone: "muted" })
+      lines.push({ text: truncate("this session", width), tone: HEADER_TONE })
+      pushScope(lines, data.session, "session", width, estimates)
+    }
     if (data.subagents !== undefined && data.subagents.length > 0) {
       const steps = data.subagents.reduce((sum, row) => sum + row.steps, 0)
       const cost = data.subagents.reduce((sum, row) => sum + row.cost, 0)
@@ -1174,12 +1176,14 @@ export function overviewLines(
       coverageLine(
         "providers",
         coverage.steps > 0 ? 1 - coverage.missingProvider / coverage.steps : 1,
-        `${formatCount(coverage.providers)} · unknown ${share(coverage.missingProvider)}`,
+        coverage.missingProvider > 0
+          ? `${formatCount(coverage.providers)} · unknown ${share(coverage.missingProvider)}`
+          : formatCount(coverage.providers),
       ),
     )
     lines.push(
       coverageLine(
-        "unsettled",
+        "tps timing",
         coverage.steps > 0 ? 1 - coverage.missingTps / coverage.steps : 1,
         `${formatCount(coverage.unsettled)} · no tps ${share(coverage.missingTps)}`,
       ),
@@ -1190,7 +1194,7 @@ export function overviewLines(
         eligible === 0 ? "–" : `${((coverage.missingFirstToken / eligible) * 100).toFixed(1)}%`
       lines.push(
         coverageLine(
-          "no ttft",
+          "ttft",
           eligible > 0 ? Math.max(0, 1 - coverage.missingFirstToken / eligible) : 1,
           eligibleShare,
         ),
@@ -2544,8 +2548,8 @@ export function sessionSummaryLines(
     lines.push(
       ...packParts(
         [
-          stat("turns", formatCount(turns.length)),
-          ...(losses > 0 ? [lossLegendItem().map((item) => ({ ...item, text: item.text.replace("cache loss", `${losses} ${losses === 1 ? "turn" : "turns"} with a cache loss`) }))] : []),
+          stat("shown turns", formatCount(turns.length)),
+          ...(losses > 0 ? [lossLegendItem().map((item) => ({ ...item, text: item.text.replace("cache loss", `${losses} shown ${losses === 1 ? "turn" : "turns"} with a cache loss`) }))] : []),
         ],
         budget,
       ),

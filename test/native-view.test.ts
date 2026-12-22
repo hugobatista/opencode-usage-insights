@@ -210,6 +210,19 @@ describe("native view models", () => {
     db.close()
   })
 
+  test("overview does not repeat the session summary for the session range", () => {
+    const db = seed()
+    const { view } = buildPanelView(request(db, { view: "overview", range: "session" }))
+    expect(blocksOf(view, "composition")).toHaveLength(1)
+    expect(blocksOf(view, "metrics")).toHaveLength(1)
+    expect(blockTitles(view)).not.toContain("This session")
+    expect(textsOf(view)).toContain("subagents")
+    const all = buildPanelView(request(db, { view: "overview", range: "all" })).view
+    expect(blocksOf(all, "composition")).toHaveLength(2)
+    expect(blockTitles(all)).toContain("This session")
+    db.close()
+  })
+
   test("data coverage explains its values and fixes provider and TTFT denominators", () => {
     const usage: Overview = {
       steps: 10,
@@ -749,7 +762,7 @@ describe("native service integration", () => {
     assertSchema(turnsNative.view, viewSchema)
     expect(JSON.stringify(turnsNative.view)).not.toContain("⚠ cache loss")
     const turnsMetrics = (turnsNative.view?.blocks.find((block) => block.kind === "metrics") as Extract<NativeBlock, { kind: "metrics" }>).metrics
-    expect(turnsMetrics.map((metric) => metric.label)).toEqual(expect.arrayContaining(["first", "last", "turns"]))
+    expect(turnsMetrics.map((metric) => metric.label)).toEqual(expect.arrayContaining(["first", "last", "shown turns"]))
     expect(turnsMetrics.find((metric) => metric.label === "first")?.text).not.toBe("–")
     for (const metric of turnsMetrics) {
       expect(metric.help, `${metric.label} help`).toBeTruthy()

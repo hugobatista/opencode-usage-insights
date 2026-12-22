@@ -646,6 +646,18 @@ export function createPanels(deps: PanelsDeps) {
     deps.updatePanelSettings(mutation)
   }
 
+  /** Pick a view from any control, clearing drill-down state from every panel. */
+  function selectView(view: PanelView): void {
+    for (const state of usageStates.values()) {
+      state.detail = undefined
+    }
+    updatePanel((draft) => {
+      draft.view = view
+      draft.sort = defaultSort(view)
+      draft.sortDesc = true
+    })
+  }
+
   async function confirmAction(title: string, body: string, confirmLabel: string, destructive: boolean): Promise<boolean> {
     return deps.dialog.ConfirmAsync({
       title,
@@ -914,13 +926,7 @@ export function createPanels(deps: PanelsDeps) {
           onChange: (event) => {
             const next = event.value as PanelView | undefined
             if (next === undefined) return
-            updatePanel((draft) => {
-              draft.view = next
-              draft.sort = defaultSort(next)
-              draft.sortDesc = true
-            })
-            state.detail = undefined
-            deps.changed.Fire()
+            selectView(next)
           },
         }),
       )
@@ -1601,6 +1607,7 @@ export function createPanels(deps: PanelsDeps) {
     renderUsagePanel,
     renderTurnsPanel,
     renderBadgeSlot,
+    selectView,
     start,
     invalidatePriceTables,
   }

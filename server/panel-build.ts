@@ -509,7 +509,7 @@ function build(request: PanelRequest, wantView: boolean): { lines: PanelLine[]; 
         scope === "all"
           ? new Map(sessions(db, { range, filters, limit: 200 }).map((row) => [row.sessionID, row.title ?? row.sessionID]))
           : undefined
-      const options = { ...request.format, estimates, sessionTitles: titles }
+      const options = { ...request.format, estimates, sessionTitles: titles, sort: request.sort }
       return {
         lines: turnsViewLines(rows, width, options),
         ...(wantView ? { view: turnsView(rows, options) } : {}),
@@ -601,11 +601,20 @@ function buildDetail(
     }
   }
   if (row.kind === "session" || row.kind === "conversation" || row.kind === "turn") {
-    const rows = turns(db, { sessionID: row.value, limit: 80 })
+    const fetched = turns(db, { sessionID: row.value, limit: 81 })
+    const rows = fetched.slice(0, 80)
+    const more = fetched.length > 80 ? "… more turns · showing the latest 80" : undefined
     const options = { ...request.format, estimates }
     return {
-      lines: [head, { text: "", tone: "muted" }, ...turnsLines(rows, width, options), { text: "", tone: "muted" }, back],
-      ...(wantView ? { view: sessionTurnsDetailView(head.text, rows, options) } : {}),
+      lines: [
+        head,
+        { text: "", tone: "muted" },
+        ...turnsLines(rows, width, options),
+        ...(more !== undefined ? [{ text: more, tone: "muted" as const }] : []),
+        { text: "", tone: "muted" },
+        back,
+      ],
+      ...(wantView ? { view: sessionTurnsDetailView(head.text, rows, options, more) } : {}),
     }
   }
   if (row.kind === "provider") {
@@ -701,7 +710,14 @@ function buildDetail(
   }
   return {
     lines: [head, back],
-    ...(wantView ? { view: { title: head.text, blocks: [] } } : {}),
+    ...(wantView
+      ? {
+          view: {
+            title: head.text,
+            blocks: [{ kind: "text" as const, text: "detail is not available for this row" }],
+          },
+        }
+      : {}),
   }
 }
 
