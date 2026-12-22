@@ -1,8 +1,11 @@
 # OpenCode Desktop
 
 The Desktop part is a spend badge in the session header and two side-region
-panels. In OpenCode 2.6 Desktop it is a zero-build Psychoscript folder (`gui/`)
-loaded from the local sidecar only. The window has no Bun, no `bun:sqlite`, no
+panels. In OpenCode 2.6 it is a zero-build Psychoscript folder (`gui/`); OpenCode
+2.6.7+ serves it from the active server (local sidecar for local-path plugins,
+remote `opencode serve` in Desktop, the page server in OpenCode Web), while
+2.6.0 to 2.6.6 load it from the local sidecar only. The window has no Bun, no
+`bun:sqlite`, no
 Node filesystem, no `@opencode/client`, no `effect`, Solid or DOM/CSS: it is
 built from `@opencode/ui` nodes and semantic theme tokens. The recorder,
 database and worker stay in the server, and the window calls the same RPCs the
@@ -138,14 +141,27 @@ the window leaves the old target cached. Stale logs show
 `Unsupported ./gui-experimental target` or
 `ignoring invalid ./gui-experimental export` pointing at the old bundle.
 
-## Remote servers
+## Remote servers, the Web and the hub
 
 The TUI and the plugin's server part work with remote servers: a TUI connected to
-a remote server shows that server's usage over RPC. The Desktop GUI itself is
-loaded by OpenCode Desktop from the local sidecar only; a plugin installed only
-on a remote server provides its server/TUI parts but no Desktop GUI on that
-remote session. The plugin's server part must be installed on the server that
-owns the session. If it is not, the badge stays hidden, the panel explains that
-usage data is unavailable, and the settings editors fall back to defaults.
+a remote server shows that server's usage over RPC. On OpenCode 2.6.7+ the GUI
+is served by the active server: Desktop reads local-path plugins from its local
+sidecar and server-delivered plugins from the active remote server, and OpenCode
+Web loads the page server's copy. On 2.6.0 to 2.6.6 only the local sidecar loads
+it. The plugin's server part must be installed on the server that owns the
+session; if it is not, the badge stays hidden, the panel explains that usage
+data is unavailable, and the settings editors fall back to defaults.
+
+Server-delivered GUI plugins are confined to their originating server (trust,
+settings, RPC/HTTP requests and sessions). The GUI never uses `{ server: "*" }`
+filters; the 2.6.7 host rejects wildcard subscriptions for server-delivered
+plugins and pins subscriptions to the origin. A plugin from the hub/page server
+stays mounted while another server's session is active, but it is confined to
+the hub (`Sessions.Routed()` and `Servers.Current()` are `null`) and cannot read
+or observe that server. Install the plugin on each server for its sessions;
+cross-server live data is not supported in 2.6.7 (`anomalyco/opencode#74029`).
+Local-path plugins configured in Desktop's local `opencode.json(c)` keep access
+across the window's servers.
+
 Server policy and the maintenance switch are in
 [configuration.md](configuration.md#server-policy).

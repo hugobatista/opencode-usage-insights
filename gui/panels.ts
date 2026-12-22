@@ -337,7 +337,7 @@ export function createPanels(deps: PanelsDeps) {
       if (routed?.id === sessionId) return routed
       const direct = deps.sessions.Get(sessionId)
       if (direct !== null && direct !== undefined) return direct
-      return deps.sessions.List({ server: "*" }).find((session) => session.id === sessionId)
+      return deps.sessions.List().find((session) => session.id === sessionId)
     } catch {
       return undefined
     }
@@ -1156,7 +1156,13 @@ export function createPanels(deps: PanelsDeps) {
             name: quotaName,
             now,
             openLabel: t("panel.go.open"),
-            onOpen: (url) => deps.system.OpenExternal(url),
+            onOpen: (url) => {
+              try {
+                deps.system.OpenExternal(url)
+              } catch {
+                // Server-delivered plugins cannot open links while another server is active.
+              }
+            },
           }),
         ])
       } else if (state.latest === undefined) {

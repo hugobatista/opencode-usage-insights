@@ -60,8 +60,10 @@ with the host.
   migration verifier guard that rule. Server/TUI import the kernel with relative
   paths; `server/stats/` stays free of host runtime imports so it remains
   testable without a TUI runtime.
-- `gui/` is a zero-build Psychoscript folder loaded by OpenCode 2.6 Desktop from
-  the local sidecar, not browser code: no npm packages, `@opencode/client`,
+- `gui/` is a zero-build Psychoscript folder loaded by OpenCode 2.6 (local
+  sidecar and, from 2.6.7, served by the active server for Desktop remote
+  sessions and OpenCode Web; server-delivered plugins are scoped to their origin
+  and must not use `{ server: "*" }`/`allServers` filters), not browser code: no npm packages, `@opencode/client`,
   `effect`, `solid-js`, DOM/CSS, Node/Bun APIs, bundler asset queries or Vite.
   It may import only `@opencode/plugin`, `@opencode/ui`, `@rune/signal` and local
   files inside `gui/`. The host-bound `Rpc.define` bindings and worker/TUI

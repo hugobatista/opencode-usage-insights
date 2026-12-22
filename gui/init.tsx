@@ -481,7 +481,7 @@ module.exports = plugin.defineWindow((ctx) => {
   // Shared events
   // -------------------------------------------------------------------------
 
-  usageApi.onRecorded(() => bumpRefresh(), { server: "*" })
+  usageApi.onRecorded(() => bumpRefresh())
   settingsApi.onUpdated((next) => {
     if (saving || saveTimer !== undefined) {
       skippedSettingsEvent = true
@@ -491,13 +491,13 @@ module.exports = plugin.defineWindow((ctx) => {
     applyEnvelope(next, true)
   })
 
-  Server.OnEvent("session.status", { server: "*" }).Connect(() => {
+  Server.OnEvent("session.status").Connect(() => {
     changed.Fire()
   })
-  Server.OnEvent("session.idle", { server: "*" }).Connect(() => {
+  Server.OnEvent("session.idle").Connect(() => {
     changed.Fire()
   })
-  Server.OnEvent("model.updated", { server: "*" }).Connect(() => {
+  Server.OnEvent("model.updated").Connect(() => {
     panels.invalidatePriceTables()
   })
 

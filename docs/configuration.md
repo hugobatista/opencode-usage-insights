@@ -54,10 +54,13 @@ at startup. Stale logs show `Unsupported ./gui-experimental target` or
 For GUI development, reload the folder directly with
 `opencode-desktop --plugin-dir ./gui --plugin-hot` (or edit and approve the new
 folder hash in the Desktop trust prompt). Saving a GUI file reloads it in place
-and asks for trust approval again when the folder's SHA-256 hash changes. The
-Desktop GUI loads from the local sidecar only; remote servers still serve their
-server/TUI parts. The host's `/usage` command stays the place for Console budget
-details; the plugin command is `/usage-insights`.
+and asks for trust approval again when the folder's SHA-256 hash changes. On
+OpenCode 2.6.7+ the GUI is served by the active server (local sidecar for
+local-path plugins, active remote server in Desktop, page server in OpenCode
+Web), scoped to that server; 2.6.0 to 2.6.6 load it from the local sidecar
+only. See [desktop.md](desktop.md#remote-servers-the-web-and-the-hub) for the
+Web/remote/hub rules. The host's `/usage` command stays the place for Console
+budget details; the plugin command is `/usage-insights`.
 
 Restart OpenCode and send a prompt to verify: the line appears above the
 composer, the Desktop badge appears in the session header, and `/usage-insights`

@@ -55,9 +55,12 @@ Desktop window. A stale cache logs `Unsupported ./gui-experimental target` or
 
 ## Permissions and trust
 
-The Desktop GUI is a local zero-build Psychoscript folder (`gui/`) loaded from
-the local sidecar only. Its manifest (`gui/plugin.toml`) requests one
-capability:
+The Desktop GUI is a zero-build Psychoscript folder (`gui/`). On OpenCode
+2.6.7+ it is served by the active server: Desktop reads local-path plugins from
+its local sidecar and server-delivered plugins from the active remote
+`opencode serve` server, and OpenCode Web loads the page server's copy (2.6.0
+to 2.6.6 load it only from the local sidecar). Its manifest (`gui/plugin.toml`)
+requests one capability:
 
 - `server-write` — allows mutating requests to OpenCode servers, including the
   settings, debug and usage `Server.RpcAsync` calls and the maintenance actions
@@ -67,9 +70,17 @@ OpenCode Desktop's trust prompt lists the manifest folder's provenance and asks
 you to enable the plugin and grant this capability. Approval is tied to the
 SHA-256 hash of the manifest folder's files, so editing any GUI file asks
 again. Disable or remove the plugin in **Settings → Extensions → Plugins** (or
-remove it from `opencode.json(c)`). The server/TUI parts work with remote
-servers; a plugin installed only on a remote server provides its server/TUI
-parts but no Desktop GUI on that remote session.
+remove it from `opencode.json(c)`). Trust approval is requested separately on
+each server. Server-delivered GUI plugins are isolated per originating server
+(trust, settings, RPC/HTTP requests and sessions); the GUI never uses
+`{ server: "*" }` filters because the 2.6.7 host rejects wildcard subscriptions
+for server-delivered plugins. A plugin from the hub/page server stays mounted
+while another server is active but is confined to the hub
+(`Sessions.Routed()` and `Servers.Current()` are `null`) and cannot read or
+observe that server; install the plugin on each server for its sessions.
+Local-path plugins configured in Desktop's local `opencode.json(c)` keep access
+across the window's servers. Cross-server live data is not supported in 2.6.7
+(`anomalyco/opencode#74029`).
 
 ## What you get
 
@@ -93,7 +104,9 @@ parts but no Desktop GUI on that remote session.
   detail. Every Context row opens its items and refs.
 - **Private by design.** SQLite on your server, no prompts or responses stored,
   no third-party requests. TUI and server parts work local or remote; the
-  Desktop GUI loads from the local sidecar. An explicit maintenance action can
+  Desktop GUI works on the local sidecar and, from OpenCode 2.6.7, when served
+  by a remote server in Desktop or by the page server in OpenCode Web (scoped
+  to that server). An explicit maintenance action can
   copy derived agent names, tool names and sizes from OpenCode's own database;
   never its content.
 
