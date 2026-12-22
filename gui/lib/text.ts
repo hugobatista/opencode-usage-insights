@@ -66,7 +66,11 @@ export function formatBytes(bytes: number): string {
 export function errorMessage(cause: unknown): string {
   if (cause instanceof Error && cause.message !== "") return cause.message
   if (cause !== null && typeof cause === "object" && "message" in cause) {
-    return String((cause as { message: unknown }).message)
+    const message = (cause as { message?: unknown }).message
+    if (message !== undefined && message !== null) {
+      const text = String(message)
+      if (text !== "") return text
+    }
   }
   return String(cause)
 }

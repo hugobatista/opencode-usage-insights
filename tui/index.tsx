@@ -35,6 +35,7 @@ import {
 import { TurnsSidebar } from "./sidebar.tsx"
 import { openUsageInsightsSettings, type SettingsDialogState } from "./tui-settings"
 import { createDebugClient, type DebugInfo } from "./debug-client"
+import { errorMessage as formatError } from "../gui/lib/text"
 
 /**
  * TUI side of the plugin. Two contributions:
@@ -92,6 +93,7 @@ export default Plugin.define({
 
     const sync = createSettingsSync({
       client: () => ctx.client,
+      location: () => ctx.location,
       set: (next) => {
         setUsageSettings(next.settings)
         setPolicy(next.policy)
@@ -121,7 +123,7 @@ export default Plugin.define({
     })
     sync.connect()
 
-    const debug = createDebugClient(() => ctx.client)
+    const debug = createDebugClient(() => ctx.client, () => ctx.location)
     let debugInfo: DebugInfo | undefined
     void debug.info().then((info) => {
       debugInfo = info
@@ -184,11 +186,7 @@ export default Plugin.define({
     let priceCache: { table: PriceTable; at: number } | undefined
 
     function errorMessage(cause: unknown): string {
-      if (cause instanceof Error) return cause.message
-      if (cause !== null && typeof cause === "object" && "message" in cause) {
-        return String((cause as { message: unknown }).message)
-      }
-      return "the usage limits request failed"
+      return formatError(cause) || "the usage limits request failed"
     }
 
     /**

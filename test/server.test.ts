@@ -15,7 +15,7 @@ afterAll(() => {
   rmSync(directory, { recursive: true, force: true })
 })
 
-type Handler = (input: unknown, context?: { error: (type: string, message: string) => unknown }) => Promise<unknown>
+type Handler = (input: unknown, context?: { error: (type: string, message: string, data?: unknown) => unknown }) => Promise<unknown>
 type Handlers = Record<string, Handler>
 
 function seed(): void {
@@ -209,9 +209,10 @@ describe("the usage RPC server", () => {
     try {
       const result = (await server.handlers.backfillHost!(
         { confirm: true },
-        { error: (type, message) => ({ type, message }) },
-      )) as { type: string }
+        { error: (type, message, data) => ({ type, message, data }) },
+      )) as { type: string; data?: unknown }
       expect(result.type).toBe("disabled")
+      expect(result.data).toEqual({})
     } finally {
       await server.cleanup()
     }

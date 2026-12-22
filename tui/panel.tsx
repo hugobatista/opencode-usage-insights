@@ -35,6 +35,7 @@ import {
   type FixedContextSample,
 } from "../gui/lib/fixed-context"
 import type { DbInfo } from "../gui/lib/types"
+import { errorMessage } from "../gui/lib/text"
 import { TuiPanelLine } from "./tui-line.tsx"
 
 /**
@@ -161,12 +162,6 @@ export function Panel(props: {
     lastFixedContextScope = scope
     lastFixedContextKey = key
     runFixedContext(samples, sessionSample, clear)
-  }
-
-  function errorMessage(cause: unknown): string {
-    if (cause instanceof Error) return cause.message
-    if (cause !== null && typeof cause === "object" && "message" in cause) return String((cause as { message: unknown }).message)
-    return "usage service unavailable"
   }
 
   const rowKey = (row: PanelRow): string => `${row.kind}:${row.value}${row.variant !== undefined ? `#${row.variant}` : ""}`

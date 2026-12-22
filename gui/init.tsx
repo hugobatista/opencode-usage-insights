@@ -26,7 +26,7 @@ import { errorMessage } from "./lib/text"
 const SAVE_DEBOUNCE_SECONDS = 0.2
 const REFRESH_THROTTLE_MS = 300
 
-export default plugin.defineWindow((ctx) => {
+module.exports = plugin.defineWindow((ctx) => {
   const Layout = ctx.GetService("Layout")
   const Sessions = ctx.GetService("Sessions")
   const Servers = ctx.GetService("Servers")

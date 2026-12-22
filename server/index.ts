@@ -115,12 +115,12 @@ function tryOpen(path: string): Database | undefined {
 }
 
 type ErrorContext = {
-  error: (type: "busy" | "unavailable" | "disabled" | "invalid", message: string) => unknown
+  error: (type: "busy" | "unavailable" | "disabled" | "invalid", message: string, data?: unknown) => unknown
 }
 
 function rpcFailure(context: ErrorContext, error: unknown): unknown {
-  if (error instanceof StatsError || error instanceof ServiceError) return context.error(error.code, error.message)
-  return context.error("unavailable", "the usage database is unavailable")
+  if (error instanceof StatsError || error instanceof ServiceError) return context.error(error.code, error.message, {})
+  return context.error("unavailable", "the usage database is unavailable", {})
 }
 
 function serviceOptionsFor(settings: UsageSettings, policy: ServerPolicy): Omit<ServiceOptions, "path" | "priceTable"> {
@@ -290,7 +290,7 @@ export default Plugin.define({
 
     async function request<T>(method: StatsMethod, input: unknown, context: ErrorContext): Promise<T | unknown> {
       const current = ensureRuntime()
-      if (current === undefined) return context.error("unavailable", "the usage database is unavailable")
+      if (current === undefined) return context.error("unavailable", "the usage database is unavailable", {})
       try {
         return await current.stats.request<T>(method, input)
       } catch (error) {
