@@ -53,7 +53,7 @@ turn · prompt cache survived (the provider and model that ran the turn)
 
 turn · prompt cache expired after an idle gap
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-15:09:00 · Δ 1d0h · opencode/glm-5.3-flash · in 63.7k (76.1k), cached 12.4k, out 4.8k, cost $0.4400 · sess in 121.7k (754.1k), cached 632.4k, out 9.9k, cost $0.7600 · ⚠ cache expired (−607.6k)
+15:09:00 · Δ 1d0h · opencode/glm-5.3-flash · ⚠ cache expired (−607.6k) · in 63.7k (76.1k), cached 12.4k, out 4.8k, cost $0.4400 · sess in 121.7k (754.1k), cached 632.4k, out 9.9k, cost $0.7600
 
 turn · provider changed (opencode → anthropic)
 ────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -285,9 +285,10 @@ describe("lineParts", () => {
     expect(expired.cacheDropTokens).toBe(11_700)
     expect(expired.drops).toEqual([{ messageID: "msg_2", tokens: 11_700, prevCached: 1_530_000, gapMs: 199_000 }])
     const parts = lineParts(expired)
-    const warning = parts[parts.length - 1]!
+    const warning = parts.find((part) => part.text.startsWith("⚠ cache expired"))!
     expect(warning.tone).toBe("warning")
     expect(warning.text).toBe("⚠ cache expired (−11.7k)")
+    expect(parts.indexOf(warning)).toBeLessThan(parts.findIndex((part) => part.text.includes("cost")))
     expect(lineText(lineParts(expired, { fields: { cacheExpiry: false } }))).not.toContain("cache expired")
   })
 

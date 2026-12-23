@@ -699,6 +699,12 @@ export function formatLineSegments(
     if (stats.providerChanged) segments.push({ text: labels.providerChanged, tone: "warning" })
     else if (stats.modelChanged) segments.push({ text: labels.modelChanged, tone: "muted" })
   }
+  // The cache warning comes before the totals so it stays to the left of the
+  // turn and session costs.
+  if (fields.cacheExpiry && stats.cacheExpired) {
+    const count = stats.drops.length > 1 ? `×${stats.drops.length}` : ""
+    segments.push({ text: `⚠ ${labels.cacheExpired} (−${formatTokens(stats.cacheDropTokens)}${count})`, tone: "warning" })
+  }
   if (fields.turn && stats.totals.steps > 0) {
     const totals = turnTotals === "sum" ? stats.totals : stats.latest
     // The tokens follow the view — `latest` is the context the turn ended with
@@ -723,10 +729,6 @@ export function formatLineSegments(
       text: totalsText(labels.session, stats.session, labels, fields, 0, stats.session.cost, stats.session.listCost, estimates),
       tone: "muted",
     })
-  }
-  if (fields.cacheExpiry && stats.cacheExpired) {
-    const count = stats.drops.length > 1 ? `×${stats.drops.length}` : ""
-    segments.push({ text: `⚠ ${labels.cacheExpired} (−${formatTokens(stats.cacheDropTokens)}${count})`, tone: "warning" })
   }
   return segments
 }

@@ -239,6 +239,11 @@ function rowNode(row: NativeRow, index: number, context: RenderContext, card = f
       help: row.help ?? row.title,
     }),
   )
+  // A warning badge sits before the trailing stats so the cost stays the last,
+  // right-aligned figure on the title row.
+  if (row.badge !== undefined) {
+    titleChildren.push(badgeNode(row.badge, row.badgeTone ?? "warning", `${key}-badge`))
+  }
   if (row.trailing !== undefined) {
     row.trailing.forEach((stat, statIndex) => {
       titleChildren.push(
@@ -255,9 +260,6 @@ function rowNode(row: NativeRow, index: number, context: RenderContext, card = f
         }),
       )
     })
-  }
-  if (row.badge !== undefined) {
-    titleChildren.push(badgeNode(row.badge, row.badgeTone ?? "warning", `${key}-badge`))
   }
   const children: UiNode[] = [ui.row({ w: "full", gap: 6, align: "center", minW: 0 }, titleChildren)]
   if (row.subtitle !== undefined && row.subtitle !== "") {

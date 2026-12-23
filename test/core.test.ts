@@ -595,10 +595,12 @@ describe("formatLineSegments", () => {
   test("renders the telemetry line", () => {
     const stats = computeTurn(lineTranscript(), session)!
     expect(formatLine(stats)).toBe(
-      "14:32:07 · Δ 3m12s · opencode/deepseek-v4.1-flash-free · " +
-        "in 85.4k (1.62M), cached 1.53M, out 3.7k · sess in 2.1M (14.5M), cached 12.4M, out 88k · " +
-        "⚠ cache expired (−11.7k)",
+      "14:32:07 · Δ 3m12s · opencode/deepseek-v4.1-flash-free · ⚠ cache expired (−11.7k) · " +
+        "in 85.4k (1.62M), cached 1.53M, out 3.7k · sess in 2.1M (14.5M), cached 12.4M, out 88k",
     )
+    // The warning sits before the totals so it is left of both costs.
+    const line = formatLine(stats)
+    expect(line.indexOf("⚠ cache expired")).toBeLessThan(line.indexOf("in 85.4k"))
   })
 
   test("marks a changed provider in warning tone", () => {
@@ -640,7 +642,7 @@ describe("formatLineSegments", () => {
       fields: { delta: false, session: false, model: false, clock: false },
       labels: { turn: "turno", cached: "cache", output: "saida", cacheExpired: "cache expirada" },
     })
-    expect(line).toBe("opencode · turno in 85.4k (1.62M), cache 1.53M, saida 3.7k · ⚠ cache expirada (−11.7k)")
+    expect(line).toBe("opencode · ⚠ cache expirada (−11.7k) · turno in 85.4k (1.62M), cache 1.53M, saida 3.7k")
   })
 
   test("adds reasoning on request, with the cost already there", () => {

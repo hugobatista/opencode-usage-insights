@@ -393,6 +393,10 @@ describe("native Desktop renderer", () => {
     expect(costText.props.help).toContain("every step")
     const titleRow = nodes(cards[0]!, (entry) => entry.type === "row" && entry.children.some((child) => child === costText))[0]!
     expect(titleRow).toBeDefined()
+    // The warning badge sits before the trailing cost, never to its right.
+    const badge = nodes(titleRow, (entry) => entry.type === "box" && texts(entry).includes("⚠ cache expired"))[0]!
+    expect(badge).toBeDefined()
+    expect(titleRow.children.indexOf(badge)).toBeLessThan(titleRow.children.indexOf(costText))
     // Fixed-width stat slots align values across cards and carry hover help.
     const hitStat = nodes(cards[0]!, (entry) => entry.type === "row" && entry.props.w === 132)[0]!
     expect(hitStat.props.help).toBe("cached / prompt")

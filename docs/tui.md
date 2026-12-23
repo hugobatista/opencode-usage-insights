@@ -7,7 +7,7 @@ place means the same in the others. More screenshots in [demo.md](demo.md).
 ## The line
 
 ```text
-14:32:07 · Δ 3m12s · opencode-go/deepseek-v4.1-flash max · in 85.4k (1.62M), cached 1.53M, out 3.7k, cost $0.21 · sess in 2.1M (14.5M), cached 12.4M, out 88k, cost $1.90 · ⚠ cache expired (−11.7k)
+14:32:07 · Δ 3m12s · opencode-go/deepseek-v4.1-flash max · ⚠ cache expired (−11.7k) · in 85.4k (1.62M), cached 1.53M, out 3.7k, cost $0.21 · sess in 2.1M (14.5M), cached 12.4M, out 88k, cost $1.90
 ```
 
 | Segment | Meaning |
