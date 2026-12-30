@@ -16,8 +16,8 @@ import type {
   PruneInput,
   SessionTotalsInput,
   SessionTotalsOutput,
-  TurnsInput,
-  TurnsOutput,
+  SessionInsightsInput,
+  SessionInsightsOutput,
   VacuumInput,
   VacuumOutput,
   WipeInput,
@@ -127,8 +127,8 @@ export function apiUsage(server: ServerService) {
     panel(input: PanelInput, options?: RpcOptions): Promise<PanelOutput> {
       return rpcCall<PanelOutput>(server, id, "panel", input, options)
     },
-    turns(input: TurnsInput, options?: RpcOptions): Promise<TurnsOutput> {
-      return rpcCall<TurnsOutput>(server, id, "turns", input, options)
+    sessionInsights(input: SessionInsightsInput, options?: RpcOptions): Promise<SessionInsightsOutput> {
+      return rpcCall<SessionInsightsOutput>(server, id, "sessionInsights", input, options)
     },
     sessionTotals(input: SessionTotalsInput, options?: RpcOptions): Promise<SessionTotalsOutput> {
       return rpcCall<SessionTotalsOutput>(server, id, "sessionTotals", input, options)

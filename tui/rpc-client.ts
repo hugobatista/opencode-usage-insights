@@ -10,8 +10,8 @@ import type {
   RecordedEvent,
   SessionTotalsInput,
   SessionTotalsOutput,
-  TurnsInput,
-  TurnsOutput,
+  SessionInsightsInput,
+  SessionInsightsOutput,
   VacuumInput,
   VacuumOutput,
   WipeInput,
@@ -41,8 +41,8 @@ export function usageApi(client: OpenCodeClient, location?: UsageLocation | unde
   return {
     panel: (input: PanelInput, signal?: AbortSignal) =>
       rpc.panel(input, options(signal)) as Promise<PanelOutput>,
-    turns: (input: TurnsInput, signal?: AbortSignal) =>
-      rpc.turns(input, options(signal)) as Promise<TurnsOutput>,
+    sessionInsights: (input: SessionInsightsInput, signal?: AbortSignal) =>
+      rpc.sessionInsights(input, options(signal)) as Promise<SessionInsightsOutput>,
     sessionTotals: (input: SessionTotalsInput, signal?: AbortSignal) =>
       rpc.sessionTotals(input, options(signal)) as Promise<SessionTotalsOutput>,
     filters: (signal?: AbortSignal) => rpc.filters({}, options(signal)) as Promise<FiltersOutput>,

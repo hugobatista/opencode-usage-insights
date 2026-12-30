@@ -98,6 +98,16 @@ describe("the OpenCode 2.6 migration contract", () => {
     expect(contracts).toMatch(/version:\s*\{\s*input:/)
   })
 
+  test("each Desktop panel registers its launcher once through AddPanel", () => {
+    const entry = readFileSync(join(root, "gui", "init.tsx"), "utf8")
+    expect(entry).not.toContain('menu: "session.panel"')
+    expect(entry.match(/ctx\.AddPanel\(/g) ?? []).toHaveLength(2)
+    expect(entry).toContain("id: USAGE_PANEL_ID")
+    expect(entry).toContain("id: SESSION_PANEL_ID")
+    expect(entry).toContain('description: t("panel.usage.description")')
+    expect(entry).toContain('description: t("panel.sessionInsights.description")')
+  })
+
   test("the RPC bindings stay host-side while the contracts are shared", () => {
     for (const file of ["server/rpc.ts", "server/settings-rpc.ts", "server/debug-rpc.ts"]) {
       const text = readFileSync(join(root, file), "utf8")

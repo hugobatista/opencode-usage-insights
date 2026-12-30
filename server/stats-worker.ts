@@ -5,7 +5,7 @@ import type {
   BackfillInput,
   PanelInput,
   PruneInput,
-  TurnsInput,
+  SessionInsightsInput,
   VacuumInput,
   WipeInput,
 } from "./rpc"
@@ -28,7 +28,7 @@ type WorkerRequest = {
   id: number
   method:
     | "panel"
-    | "turns"
+    | "sessionInsights"
     | "sessionTotals"
     | "filters"
     | "dbInfo"
@@ -95,8 +95,8 @@ function run(request: WorkerRequest): unknown {
     switch (request.method) {
       case "panel":
         return service.panel(request.input as PanelInput)
-      case "turns":
-        return service.turnHistory(request.input as TurnsInput)
+      case "sessionInsights":
+        return service.sessionInsights(request.input as SessionInsightsInput)
       case "sessionTotals":
         return service.sessionTotals(request.input as { sessionID: string })
       case "filters":

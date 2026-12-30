@@ -4,17 +4,17 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "so
 import { goSidebarLines, type PanelLine, type PanelTone } from "../gui/lib/panel-data"
 import type { QuotaFetch } from "../gui/lib/quota"
 import { usageApi } from "./rpc-client"
-import type { TurnsOutput } from "../gui/lib/contracts"
+import type { SessionInsightsOutput } from "../gui/lib/contracts"
 import { TuiPanelLine } from "./tui-line.tsx"
 
 /**
- * Sidebar history: the session's accumulated usage, then the last finished
+ * Session sidebar: the session's accumulated usage, then the last finished
  * turns — when and through which provider, the model when it changed, and the
  * prompt volumes. The lines are formatted by the server's RPC from the same
  * database the panel uses; the sidebar only renders them.
  */
 
-export type TurnsSidebarDeps = {
+export type SessionSidebarDeps = {
   /** Bumped by the TUI when a step or an execution ends. */
   refresh: () => number
   /** How many turns to show, read reactively so a settings edit applies. */
@@ -23,16 +23,16 @@ export type TurnsSidebarDeps = {
   budget?: number | undefined
 }
 
-export function TurnsSidebar(props: {
+export function SessionSidebar(props: {
   readonly sessionID: string
   readonly ctx: Context
-  readonly deps: TurnsSidebarDeps
+  readonly deps: SessionSidebarDeps
   /** Live Go allowance; omitted when the shared allowance setting is off. */
   readonly quota?: (() => QuotaFetch | undefined) | undefined
   /** Full subscription label. */
   readonly quotaName?: string | undefined
 }) {
-  const [data, setData] = createSignal<TurnsOutput | undefined>(undefined)
+  const [data, setData] = createSignal<SessionInsightsOutput | undefined>(undefined)
   const [error, setError] = createSignal<unknown>(undefined)
   const [loading, setLoading] = createSignal(false)
   let generation = 0
@@ -49,7 +49,7 @@ export function TurnsSidebar(props: {
     onCleanup(() => controller.abort())
     setLoading(true)
     void usageApi(props.ctx.client, props.ctx.location)
-      .turns(input, controller.signal)
+      .sessionInsights(input, controller.signal)
       .then((result) => {
         if (current !== generation) return
         setData(result)

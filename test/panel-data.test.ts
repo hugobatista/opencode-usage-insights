@@ -3,8 +3,8 @@ import { formatClock } from "../gui/lib/core"
 import type { TurnUsage } from "../server/stats/queries"
 import {
   CLIENT_VIEWS,
-  DEFAULT_SETTINGS,
-  PANEL_NAME,
+  DEFAULT_PANEL_SETTINGS,
+  USAGE_PANEL_ID,
   PANEL_VIEWS,
   RANGE_KEYS,
   cacheLines,
@@ -32,10 +32,10 @@ import {
   rangeFor,
   rangeLabel,
   reduceSeries,
-  sanitizeSettings,
+  sanitizePanelSettings,
   sessionSummaryLines,
   sessionsLines,
-  sidebarLines,
+  turnHistoryLines,
   sparkline,
   truncate,
   truncateMiddle,
@@ -144,7 +144,7 @@ describe("parseArgs", () => {
   })
 
   test("exposes the view and range catalogue", () => {
-    expect(PANEL_NAME).toBe("usage-insights")
+    expect(USAGE_PANEL_ID).toBe("usage-insights")
     expect(PANEL_VIEWS).toContain("overview")
     expect(RANGE_KEYS).toEqual(["session", "today", "7d", "30d", "all"])
   })
@@ -880,8 +880,8 @@ describe("turnsLines", () => {
     expect(turnsChartLines([turn()], 120)).toEqual([])
   })
 
-  test("sidebarLines gives each turn a compact card with a hit bar and all fields", () => {
-    const lines = sidebarLines([turn({ steps: 2 })], { budget: 60 })
+  test("turnHistoryLines gives each turn a compact card with a hit bar and all fields", () => {
+    const lines = turnHistoryLines([turn({ steps: 2 })], { budget: 60 })
     const body = text(lines)
     expect(body).toContain("opencode-go/deepseek-v4.1-flash max")
     expect(body).toContain("2 steps")
@@ -897,30 +897,30 @@ describe("turnsLines", () => {
     expect(body).toContain("Δ 1s")
     expect(lines.some((line) => line.parts?.some((part) => part.tone === "success"))).toBe(true)
     for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(60)
-    expect(sidebarLines([], {})).toEqual([{ text: "no finished turns yet", tone: "muted" }])
+    expect(turnHistoryLines([], {})).toEqual([{ text: "no finished turns yet", tone: "muted" }])
   })
 
-  test("sidebarLines keeps every line inside a narrow budget", () => {
-    const lines = sidebarLines([turn({ steps: 2 }), turn({ steps: 2 })], { budget: 34 })
+  test("turnHistoryLines keeps every line inside a narrow budget", () => {
+    const lines = turnHistoryLines([turn({ steps: 2 }), turn({ steps: 2 })], { budget: 34 })
     for (const line of lines) expect(line.text.length).toBeLessThanOrEqual(34)
     expect(text(lines)).toContain("50 tps")
     expect(text(lines)).toContain("opencode-go")
     expect(text(lines)).toContain("$0.0100")
   })
 
-  test("sidebarLines shows reasoning only when the field is on", () => {
-    expect(text(sidebarLines([turn({ steps: 2 })], { budget: 60 }))).not.toContain("reason 631")
-    expect(text(sidebarLines([turn({ steps: 2 })], { budget: 60, fields: { reasoning: true } }))).toContain("reason 631")
+  test("turnHistoryLines shows reasoning only when the field is on", () => {
+    expect(text(turnHistoryLines([turn({ steps: 2 })], { budget: 60 }))).not.toContain("reason 631")
+    expect(text(turnHistoryLines([turn({ steps: 2 })], { budget: 60, fields: { reasoning: true } }))).toContain("reason 631")
   })
 
-  test("sidebarLines warns on a lost cache with the shared marker", () => {
-    const lines = sidebarLines([turn({ steps: 2, drops: [{ messageID: "m", tokens: 1_000, gapMs: 60_000 }] })], { budget: 60 })
+  test("turnHistoryLines warns on a lost cache with the shared marker", () => {
+    const lines = turnHistoryLines([turn({ steps: 2, drops: [{ messageID: "m", tokens: 1_000, gapMs: 60_000 }] })], { budget: 60 })
     expect(text(lines)).toContain("⚠ cache expired (−1k)")
     expect(lines.some((line) => line.tone === "warning" && line.text.includes("⚠"))).toBe(true)
   })
 
-  test("sidebarLines marks a changed provider", () => {
-    const lines = sidebarLines([turn({ providerChanged: true, providerID: "deepseek", modelID: "deepseek-flash", variant: undefined })], { budget: 60 })
+  test("turnHistoryLines marks a changed provider", () => {
+    const lines = turnHistoryLines([turn({ providerChanged: true, providerID: "deepseek", modelID: "deepseek-flash", variant: undefined })], { budget: 60 })
     const body = text(lines)
     expect(body).toContain("deepseek/deepseek-flash")
     expect(body).toContain("changed")

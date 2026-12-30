@@ -12,7 +12,7 @@ import { RGBA } from "@opentui/core"
 import solid from "@opentui/solid/bun-plugin"
 import { createSignal } from "solid-js"
 import type { Database } from "bun:sqlite"
-import { DEFAULT_SETTINGS, type PanelSettings } from "../gui/lib/panel-data"
+import { DEFAULT_PANEL_SETTINGS, type UsagePanelSettings } from "../gui/lib/panel-data"
 import type { RuntimeMessage, RuntimeModelRef, RuntimeTokenUsage } from "../gui/lib/line"
 import { priceTable, type ModelInfoLike } from "../gui/lib/pricing"
 import { createService } from "../server/service"
@@ -142,8 +142,8 @@ export function createHarness(config: HarnessConfig = {}) {
   // store. The mock mirrors it with a signal-backed proxy: property reads track
   // and a mutation replaces the draft, exactly like the host's store does for
   // the plugin.
-  const [panelSettings, setPanelSettings] = createSignal<PanelSettings>({ ...DEFAULT_SETTINGS }, { equals: false })
-  const settingsProxy = new Proxy({} as PanelSettings, {
+  const [panelSettings, setPanelSettings] = createSignal<UsagePanelSettings>({ ...DEFAULT_PANEL_SETTINGS }, { equals: false })
+  const settingsProxy = new Proxy({} as UsagePanelSettings, {
     get: (_target, key) => (panelSettings() as Record<string | symbol, unknown>)[key],
     set: () => true,
     // A spread reads own keys, not properties: without these two traps the
@@ -220,7 +220,7 @@ export function createHarness(config: HarnessConfig = {}) {
   }
   const dataRpc = {
     panel: (input: unknown) => Promise.resolve().then(() => currentService().panel(input as never)),
-    turns: (input: unknown) => Promise.resolve().then(() => currentService().turnHistory(input as never)),
+    sessionInsights: (input: unknown) => Promise.resolve().then(() => currentService().sessionInsights(input as never)),
     sessionTotals: (input: unknown) => Promise.resolve().then(() => currentService().sessionTotals(input as never)),
     filters: () => Promise.resolve().then(() => currentService().filters()),
     dbInfo: () => Promise.resolve().then(() => currentService().dbInfo()),
@@ -365,7 +365,7 @@ export function createHarness(config: HarnessConfig = {}) {
     storage: {
       store: () => [
         settingsProxy,
-        (mutation: (draft: PanelSettings) => void) => {
+        (mutation: (draft: UsagePanelSettings) => void) => {
           const draft = { ...panelSettings() }
           mutation(draft)
           setPanelSettings(draft)

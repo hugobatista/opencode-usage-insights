@@ -195,7 +195,7 @@ different rules on purpose:
   list estimate is `SUM(list_cost)` over the plugin's recorded steps, fetched
   over the RPC and cached by the client, invalidated on every write event. The
   Desktop badge uses the recorded totals instead (see below), so it matches the
-  Turns insights session block.
+  Session insights session block.
 - **A zero cost is left out.** A free model reads as free instead of repeating
   `$0`; `fields.cost: false` hides both charged cost and estimate.
 - **A list estimate is labelled.** OpenCode 2.2.0 trusts a reported `cost: 0`
@@ -207,7 +207,7 @@ different rules on purpose:
   segment applies the same rule: the host's charged total plus the estimate
   summed from the recorded steps, so a Go session shows its list cost there
   too. The Desktop badge reads the recorded session totals, including the
-  non-step usage, so its value is the one the Turns insights summary shows.
+  non-step usage, so its value is the one the Session insights summary shows.
 - **Switches the line warns about are between turns.** A provider change against
   the previous prompt is `changed`, a model change inside one provider is
   `model changed`; the same comparison between *steps* is what the `models`
@@ -411,7 +411,7 @@ OpenCode also has its own **Usage** dialog: Desktop's **View usage** lists
 the Go meters and Console budgets; the TUI `/usage` lists Console budgets and
 per-model remaining. The plugin does not duplicate the Console budget section;
 it adds the forecast, the average pace, the exact renewal, the TUI sidebar
-block, the Desktop Turns block and the panel bars. The
+block, the Desktop Session insights block and the panel bars. The
 plugin's command is `/usage-insights` (alias `/insights`) so the host keeps
 `/usage`.
 

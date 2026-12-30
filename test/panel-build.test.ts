@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
 import { buildPanel, detailLabel, type PanelRequest } from "../server/panel-build"
 import { defaultSort, nextSort, sortKeys } from "../gui/lib/panel-data"
-import { PANEL_VIEWS, sanitizeSettings, type PanelLine, type PanelView } from "../gui/lib/panel-data"
+import { PANEL_VIEWS, sanitizePanelSettings, type PanelLine, type PanelView } from "../gui/lib/panel-data"
 import { openStatsDb, recordPrompt, recordStep, recordUsage, upsertSession } from "../server/stats/db"
 import { dbInfo, type DbInfo } from "../server/stats/maintenance"
 
@@ -620,7 +620,7 @@ describe("view plumbing", () => {
   })
 
   test("sanitizes state that came from an older version", () => {
-    const settings = sanitizeSettings({ view: "nope", range: "nope", granularity: "nope", turnsScope: "all", modelID: "m" } as never)
+    const settings = sanitizePanelSettings({ view: "nope", range: "nope", granularity: "nope", turnsScope: "all", modelID: "m" } as never)
     expect(settings.view).toBe("overview")
     expect(settings.range).toBe("all")
     expect(settings.granularity).toBe("day")

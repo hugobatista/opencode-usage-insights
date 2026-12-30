@@ -1125,7 +1125,7 @@ function goMeterNode(label: string, meter: GoMeter, key: string): UiNode {
 }
 
 /**
- * Compact native Go allowance card for the Desktop Turns insights sidebar.
+ * Compact native Go allowance card for the Desktop Session insights sidebar.
  * Mirrors `goSidebarLines` without characters: meters, forecast and renewal.
  */
 export function renderGoCompactView(options: {

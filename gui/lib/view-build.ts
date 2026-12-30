@@ -2128,7 +2128,7 @@ export function turnsView(rows: readonly TurnUsage[], options: TurnViewOptions =
   return { title: "turns", blocks }
 }
 
-export function turnsInsightsView(
+export function sessionInsightsView(
   usage: ScopeUsage,
   rows: readonly TurnUsage[],
   options: LineFormatOptions & { budget?: number | undefined } = {},
@@ -2162,7 +2162,7 @@ export function turnsInsightsView(
               label: "shown turns",
               text: formatCount(rows.length),
               value: rows.length,
-              help: "finished turns shown in this panel; increase sidebarTurns in settings to show more",
+              help: "finished turns shown in this panel; increase Turns shown in settings to show more",
             },
           ],
         }
@@ -2175,7 +2175,7 @@ export function turnsInsightsView(
   } else {
     blocks.push({ kind: "rows", items: turnRows(rows, options), cards: true })
   }
-  return { title: "turns", blocks }
+  return { title: "session-insights", blocks }
 }
 
 // ---------------------------------------------------------------------------

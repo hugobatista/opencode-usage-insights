@@ -87,9 +87,9 @@ Both editors show the installed plugin version in their **About** entry. When th
 | `turnTotals` | `"latest"` | `latest` shows the prompt size the turn ended with; `sum` adds every step of the turn. |
 | `fields` | all on except `reasoning` | Which segments the telemetry line shows. The `session` field also controls the Desktop badge: on shows the session total, off shows the finished turn (and hides the badge while a turn runs). |
 | `labels` | the built-in English labels | Text shown for each line segment. An empty label hides it. |
-| `panel` | `true` | Show the `/usage-insights` statistics panel and its commands. |
-| `sidebar` | `true` | TUI only: show the session summary and per-prompt history in the sidebar. The Desktop history is the Turns insights tab. |
-| `sidebarTurns` | `8` | How many turns the TUI sidebar and the Desktop Turns insights tab show (`1`–`50`; values outside are clamped). |
+| `panel` | `true` | Show the Usage insights and Session insights panels and their commands. |
+| `sidebar` | `true` | TUI only: show the session summary and recent turns in the session sidebar. The Desktop history is the Session insights panel. |
+| `turnsShown` | `8` | How many turns the TUI sidebar and the Desktop Session insights panel show (`1`–`50`; values outside are clamped). |
 | `quota` | `true` | Read the host's OpenCode Go meters and show the `go` view, sidebar block and forecast. Off makes no usage-limits request. |
 | `quotaName` | empty | Full subscription label. Empty uses the provider display name, then `OpenCode Go`. |
 | `debug` | `false` | Write `[usage-insights]` diagnostic lines to the plugin log file on the server. |

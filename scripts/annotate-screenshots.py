@@ -5,7 +5,7 @@
 
 Reads the raw captures in docs/images and writes *-annotated.png next to them.
 The raw files stay untouched; the README and the docs use the annotated copies.
-The Turns capture also gets the compact Go block the real panel renders when the
+The Session insights capture also gets the compact Go block the real panel renders when the
 allowance is on. Coordinates match the current 1168x768 Desktop captures; adjust
 them if a screenshot is recaptured. Requires Pillow (python3 -m pip install pillow).
 """
@@ -122,7 +122,7 @@ def annotate(source: str, target: str, callouts, legend, legend_font_size: int =
 
 
 def with_go_block(source: str = "desktop-turns.png", target: str = "desktop-turns-go.png") -> None:
-    """Insert the compact Go block the real Turns panel renders above the summary.
+    """Insert the compact Go block the real Session insights panel renders above the summary.
 
     The demo capture predates the allowance fixture, so the block is rendered in
     the same mono font and theme, and the session content moves down by its

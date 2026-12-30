@@ -53,7 +53,7 @@ authentication. They are not new unauthenticated endpoints, but they are a new
 authenticated surface: any client that can call the server API can call them,
 and the RPC handler has no caller identity.
 
-- **Read-only by default for queries.** `panel`, `turns`, `sessionTotals`, `filters`
+- **Read-only by default for queries.** `panel`, `sessionInsights`, `sessionTotals`, `filters`
   and `dbInfo` run on the worker's read-only SQLite connection. The only writes
   are `prune`, `wipe`, `vacuum`, `backfill` and `backfillHost`, gated by the
   maintenance policy and an explicit confirmation.

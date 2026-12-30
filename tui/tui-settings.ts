@@ -6,7 +6,7 @@ import { PLUGIN_VERSION } from "./version"
 import {
   MAX_LABEL_LENGTH,
   MAX_QUOTA_NAME_LENGTH,
-  parseSidebarTurns,
+  parseTurnsShown,
   type ServerPolicy,
   type UsageSettings,
   type UsageSettingsPatch,
@@ -40,7 +40,7 @@ type MainChoice =
   | "labels"
   | "panel"
   | "sidebar"
-  | "sidebarTurns"
+  | "turnsShown"
   | "quota"
   | "quotaName"
   | "debug"
@@ -176,21 +176,21 @@ export async function openUsageInsightsSettings(ctx: Context, state: SettingsDia
           category: "Line",
         },
         {
-          title: "Panel",
+          title: "Insights panels",
           value: "panel",
           description: onOff(current.panel),
           category: "Surfaces",
         },
         {
-          title: "Sidebar history",
+          title: "Session sidebar",
           value: "sidebar",
           description: onOff(current.sidebar),
           category: "Surfaces",
         },
         {
-          title: "Sidebar turns",
-          value: "sidebarTurns",
-          description: String(current.sidebarTurns),
+          title: "Turns shown",
+          value: "turnsShown",
+          description: String(current.turnsShown),
           category: "Surfaces",
         },
         {
@@ -290,8 +290,8 @@ export async function openUsageInsightsSettings(ctx: Context, state: SettingsDia
       case "sidebar":
         await state.update({ sidebar: !current.sidebar })
         break
-      case "sidebarTurns":
-        await editSidebarTurns(ctx, state, current)
+      case "turnsShown":
+        await editTurnsShown(ctx, state, current)
         break
       case "quota":
         await state.update({ quota: !current.quota })
@@ -384,14 +384,14 @@ async function editLabels(ctx: Context, state: SettingsDialogState, current: Usa
   await state.update({ labels: { [key]: sanitizeText(value, MAX_LABEL_LENGTH) } })
 }
 
-async function editSidebarTurns(ctx: Context, state: SettingsDialogState, current: UsageSettings): Promise<void> {
+async function editTurnsShown(ctx: Context, state: SettingsDialogState, current: UsageSettings): Promise<void> {
   const value = await ctx.ui.dialog.prompt({
-    title: "Sidebar turns",
-    description: "How many turns the TUI sidebar and the Desktop Turns tab show (1-50).",
-    value: String(current.sidebarTurns),
+    title: "Turns shown",
+    description: "How many turns the TUI sidebar and the Desktop Session insights panel show (1-50).",
+    value: String(current.turnsShown),
   })
   if (value === undefined) return
-  const turns = parseSidebarTurns(value)
+  const turns = parseTurnsShown(value)
   if (turns === undefined) {
     await ctx.ui.dialog.alert({
       title: "Invalid number of turns",
@@ -399,7 +399,7 @@ async function editSidebarTurns(ctx: Context, state: SettingsDialogState, curren
     })
     return
   }
-  await state.update({ sidebarTurns: turns })
+  await state.update({ turnsShown: turns })
 }
 
 async function editQuotaName(ctx: Context, state: SettingsDialogState, current: UsageSettings): Promise<void> {

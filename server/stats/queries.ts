@@ -88,7 +88,7 @@ export function hasEstimate(usage: Pick<Usage, "listCost">): boolean {
 /**
  * The recorded totals of one session: every assistant step plus the host's
  * non-step usage (compaction/title). It is the same aggregate `overview`
- * reports for a session, and feeds the Desktop badge and the Turns insights
+ * reports for a session, and feeds the Desktop badge and the Session insights
  * summary.
  */
 export function sessionTotalsOf(db: Database, sessionID: string): Usage {

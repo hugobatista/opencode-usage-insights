@@ -2,16 +2,16 @@ import type { Database } from "bun:sqlite"
 import { basename } from "node:path"
 import { clampPanelWidth, clampTurnsLimit, MAX_HISTORY_WIDTH } from "../gui/lib/limits"
 import { buildPanel, buildPanelView, type PanelRequest } from "./panel-build"
-import { turnsInsightsView } from "../gui/lib/view-build"
+import { sessionInsightsView } from "../gui/lib/view-build"
 import { cleanNativeView } from "../gui/lib/view-model"
 import {
   defaultSort,
   sessionSummaryLines,
   turnsChartLines,
-  sidebarLines,
-  sanitizeSettings,
+  turnHistoryLines,
+  sanitizePanelSettings,
   type LineFormatOptions,
-  type PanelSettings,
+  type UsagePanelSettings,
 } from "../gui/lib/panel-data"
 import { costOf, type PriceTable } from "../gui/lib/pricing"
 import { openStatsDbWrite } from "./stats/db"
@@ -40,8 +40,8 @@ import type {
   PruneInput,
   SessionTotalsInput,
   SessionTotalsOutput,
-  TurnsInput,
-  TurnsOutput,
+  SessionInsightsInput,
+  SessionInsightsOutput,
   VacuumInput,
   VacuumOutput,
   WipeInput,
@@ -112,7 +112,7 @@ function redact(info: DbInfo, exposePaths: boolean): DbInfo {
   return { ...info, path: basename(info.path) }
 }
 
-function filtersOf(settings: PanelSettings): Filters {
+function filtersOf(settings: UsagePanelSettings): Filters {
   return {
     ...(settings.modelID !== "" ? { modelID: settings.modelID } : {}),
     ...(settings.providerID !== "" ? { provider: settings.providerID } : {}),
@@ -133,7 +133,7 @@ function writeDb<T>(path: string, run: (db: Database) => T): T {
 }
 
 export function createService(db: () => Database, options: ServiceOptions) {
-  const settingsOf = (input: PanelInput): PanelSettings => sanitizeSettings(input.settings)
+  const settingsOf = (input: PanelInput): UsagePanelSettings => sanitizePanelSettings(input.settings)
 
   function infoOf(): DbInfo {
     return redact(dbInfo(db(), options.path), options.exposePaths)
@@ -210,7 +210,7 @@ export function createService(db: () => Database, options: ServiceOptions) {
     }
   }
 
-  function turnHistory(input: TurnsInput): TurnsOutput {
+  function sessionInsights(input: SessionInsightsInput): SessionInsightsOutput {
     const handle = db()
     const width = clamp(input.width, 20, MAX_HISTORY_WIDTH)
     const limit = clampTurnsLimit(input.limit)
@@ -221,7 +221,7 @@ export function createService(db: () => Database, options: ServiceOptions) {
       ...sessionSummaryLines(usage, width, options.pricing, rows),
       ...(chart[0]?.text === "" ? chart.slice(1) : chart),
     ]
-    const history = sidebarLines(rows, {
+    const history = turnHistoryLines(rows, {
       ...options.format,
       estimates: options.pricing,
       budget: width,
@@ -232,7 +232,7 @@ export function createService(db: () => Database, options: ServiceOptions) {
       ...(input.native === true
         ? {
             view: cleanNativeView(
-              turnsInsightsView(usage, rows, { ...options.format, estimates: options.pricing }),
+              sessionInsightsView(usage, rows, { ...options.format, estimates: options.pricing }),
             ),
           }
         : {}),
@@ -302,7 +302,7 @@ export function createService(db: () => Database, options: ServiceOptions) {
 
   return {
     panel,
-    turnHistory,
+    sessionInsights,
     sessionTotals,
     filters,
     dbInfo: infoOf,

@@ -27,7 +27,7 @@ export class StatsError extends Error {
 
 export type StatsMethod =
   | "panel"
-  | "turns"
+  | "sessionInsights"
   | "sessionTotals"
   | "filters"
   | "dbInfo"
@@ -167,8 +167,8 @@ export class StatsClient {
     switch (method) {
       case "panel":
         return service.panel(input as never)
-      case "turns":
-        return service.turnHistory(input as never)
+      case "sessionInsights":
+        return service.sessionInsights(input as never)
       case "sessionTotals":
         return service.sessionTotals(input as never)
       case "filters":

@@ -7,7 +7,7 @@
  * `Server.RpcAsync` and `Server.OnEvent`.
  */
 import { MAX_HISTORY_WIDTH, MAX_PANEL_WIDTH, MAX_TURNS } from "./limits"
-import type { LineFormatOptions, PanelLine, PanelRow, PanelSettings } from "./panel-data"
+import type { LineFormatOptions, PanelLine, PanelRow, UsagePanelSettings } from "./panel-data"
 import type { DbInfo, FilterOption } from "./types"
 import type { ContextGrowthRow, FixedContextSample } from "./fixed-context"
 import type { NativeView } from "./view-model"
@@ -15,7 +15,7 @@ import { MAX_LABEL_LENGTH, MAX_QUOTA_NAME_LENGTH } from "./settings"
 
 export type PanelInput = {
   sessionID: string
-  settings: PanelSettings
+  settings: UsagePanelSettings
   detail?: PanelRow | undefined
   width: number
   busy?: boolean | undefined
@@ -46,7 +46,7 @@ export type HostBackfillOutput = {
   contextItems: number
 }
 
-export type TurnsInput = {
+export type SessionInsightsInput = {
   sessionID: string
   limit: number
   width: number
@@ -54,7 +54,7 @@ export type TurnsInput = {
   native?: boolean | undefined
 }
 
-export type TurnsOutput = {
+export type SessionInsightsOutput = {
   summary: PanelLine[]
   history: PanelLine[]
   /** Structured view model, only when the request asked for `native`. */
@@ -165,7 +165,7 @@ const PanelLineSchema = {
   additionalProperties: false,
 } as const
 
-const PanelSettingsSchema = {
+const UsagePanelSettingsSchema = {
   type: "object",
   properties: {
     view: { type: "string", enum: ["overview", "models", "tokens", "cache", "periods", "latency", "sessions", "turns", "db", "go"] },
@@ -543,7 +543,7 @@ export const usageContract = {
         type: "object",
         properties: {
           sessionID: { type: "string", maxLength: 200 },
-          settings: PanelSettingsSchema,
+          settings: UsagePanelSettingsSchema,
           detail: PanelRowSchema,
           width: { type: "number", minimum: 20, maximum: MAX_PANEL_WIDTH },
           busy: { type: "boolean" },
@@ -592,7 +592,7 @@ export const usageContract = {
       output: HostBackfillResultSchema,
       errors,
     },
-    turns: {
+    sessionInsights: {
       input: {
         type: "object",
         properties: {
@@ -765,12 +765,12 @@ const Settings = {
     labels: LineLabels,
     panel: { type: "boolean" },
     sidebar: { type: "boolean" },
-    sidebarTurns: { type: "number", minimum: 1, maximum: 50 },
+    turnsShown: { type: "number", minimum: 1, maximum: 50 },
     quota: { type: "boolean" },
     quotaName: { type: "string", maxLength: MAX_QUOTA_NAME_LENGTH },
     debug: { type: "boolean" },
   },
-  required: ["enabled", "capture", "pricing", "turnTotals", "fields", "labels", "panel", "sidebar", "sidebarTurns", "quota", "quotaName", "debug"],
+  required: ["enabled", "capture", "pricing", "turnTotals", "fields", "labels", "panel", "sidebar", "turnsShown", "quota", "quotaName", "debug"],
   additionalProperties: false,
 } as const
 
@@ -787,7 +787,7 @@ const Patch = {
     labels: LineLabels,
     panel: { type: "boolean" },
     sidebar: { type: "boolean" },
-    sidebarTurns: { type: "number", minimum: 1, maximum: 50 },
+    turnsShown: { type: "number", minimum: 1, maximum: 50 },
     quota: { type: "boolean" },
     quotaName: { type: "string", maxLength: MAX_QUOTA_NAME_LENGTH },
     debug: { type: "boolean" },

@@ -56,7 +56,7 @@ describe("the desktop line helpers", () => {
     expect(running?.title).toContain("sess in 2k (102k), cached 100k, out 100, cost $0.0400 + ≈ $0.2500")
   })
 
-  test("matches the session block of Turns insights", () => {
+  test("matches the session block of Session insights", () => {
     const badge = badgeForSession({ status: "idle", messages: () => messages, totals: () => session }, options)!
     const usage: Overview = {
       ...session,

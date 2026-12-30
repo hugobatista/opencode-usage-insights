@@ -10,7 +10,7 @@ plugin stores a list-price estimate in `steps.list_cost` (USD per 1M tokens).
 | Server recorder and backfill | `ctx.model.list()` |
 | Live line (TUI and Desktop tooltip) | `data.location.model.list(location)` |
 | Panel, sidebar, NDJSON, CLI | stored `steps.list_cost` |
-| Desktop badge | stored `steps.cost` + `usage.cost` and `steps.list_cost`, the same as the Turns insights session block |
+| Desktop badge | stored `steps.cost` + `usage.cost` and `steps.list_cost`, the same as the Session insights session block |
 | `sess` segment (TUI) | `listCost` over the `sessionTotals` RPC |
 
 The host resolves provider config/overrides. The plugin does not read

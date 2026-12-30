@@ -26,7 +26,7 @@ import { sessions, turns } from "../server/stats/queries"
 import { cacheDropsOf, cachePairs, cacheStatsOf, coverageOf, periodsOf, stepRows } from "../server/stats/aggregates"
 import { createRecorder, type RecorderEvent } from "../server/recorder"
 import { buildPanel, type PanelRequest } from "../server/panel-build"
-import { DEFAULT_SETTINGS, PANEL_VIEWS, type PanelView } from "../gui/lib/panel-data"
+import { DEFAULT_PANEL_SETTINGS, PANEL_VIEWS, type PanelView } from "../gui/lib/panel-data"
 import { createService } from "../server/service"
 import { defaultDbPath, resolveDbPath } from "../server/stats/paths"
 
@@ -117,9 +117,9 @@ function main(): void {
         exposePaths: false,
         format: { estimates: true },
       })
-      const panel = service.panel({ sessionID: "ses_check", settings: DEFAULT_SETTINGS, width: 80 })
+      const panel = service.panel({ sessionID: "ses_check", settings: DEFAULT_PANEL_SETTINGS, width: 80 })
       assert(panel.lines.length > 0, "the service panel returned no lines")
-      const history = service.turnHistory({ sessionID: "ses_check", limit: 4, width: 40 })
+      const history = service.sessionInsights({ sessionID: "ses_check", limit: 4, width: 40 })
       assert(history.summary.length > 0, "the service summary is empty")
       assert(history.history.length > 0, "the service history is empty")
       const totals = service.sessionTotals({ sessionID: "ses_check" })

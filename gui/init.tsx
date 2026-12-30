@@ -12,13 +12,15 @@ import {
 } from "./lib/settings"
 import {
   CLIENT_VIEWS,
-  DEFAULT_SETTINGS,
+  DEFAULT_PANEL_SETTINGS,
   PANEL_VIEWS,
+  SESSION_PANEL_ID,
+  USAGE_PANEL_ID,
   defaultSort,
   desktopViewOrder,
   parseArgs,
-  sanitizeSettings,
-  type PanelSettings,
+  sanitizePanelSettings,
+  type UsagePanelSettings,
   type PanelView,
 } from "./lib/panel-data"
 import { quotaNameOf } from "./lib/quota"
@@ -48,7 +50,7 @@ module.exports = plugin.defineWindow((ctx) => {
   const hasViewPopover = Popover !== undefined && typeof ctx.AddPopover === "function"
 
   const changed = ctx.CreateSignal()
-  const panelStore = Store.Value("panel", DEFAULT_SETTINGS)
+  const panelStore = Store.Value("panel", DEFAULT_PANEL_SETTINGS)
 
   function t(key: string, args?: Record<string, any>): string {
     return I18n.T(key, args)
@@ -67,12 +69,12 @@ module.exports = plugin.defineWindow((ctx) => {
     return settings.enabled && settings.quota ? CLIENT_VIEWS : PANEL_VIEWS
   }
 
-  function getPanelSettings(): PanelSettings {
-    return sanitizeSettings(panelStore.Get() as Partial<PanelSettings>, views())
+  function getPanelSettings(): UsagePanelSettings {
+    return sanitizePanelSettings(panelStore.Get() as Partial<UsagePanelSettings>, views())
   }
 
-  function updatePanelSettings(mutation: (draft: PanelSettings) => void): void {
-    const draft = sanitizeSettings({ ...(panelStore.Get() as Partial<PanelSettings>) }, views())
+  function updatePanelSettings(mutation: (draft: UsagePanelSettings) => void): void {
+    const draft = sanitizePanelSettings({ ...(panelStore.Get() as Partial<UsagePanelSettings>) }, views())
     mutation(draft)
     panelStore.Set({ ...draft })
     changed.Fire()
@@ -146,11 +148,11 @@ module.exports = plugin.defineWindow((ctx) => {
     return settings.enabled && settings.panel
   }
 
-  function openTurns(sessionId: string): void {
-    Layout.OpenPanel("turns", { sessionId, mode: "select" })
+  function openSessionInsights(sessionId: string): void {
+    Layout.OpenPanel(SESSION_PANEL_ID, { sessionId, mode: "select" })
   }
 
-  function openUsage(sessionId: string, view?: PanelView, toggle = false): void {
+  function openUsageInsights(sessionId: string, view?: PanelView, toggle = false): void {
     if (view !== undefined) {
       updatePanelSettings((draft) => {
         draft.view = view
@@ -159,13 +161,13 @@ module.exports = plugin.defineWindow((ctx) => {
       })
     }
     if (toggle) {
-      const state = Layout.PanelState("usage", sessionId)
+      const state = Layout.PanelState(USAGE_PANEL_ID, sessionId)
       if (state === "visible" || state === "selected") {
-        Layout.ClosePanel("usage", { sessionId })
+        Layout.ClosePanel(USAGE_PANEL_ID, { sessionId })
         return
       }
     }
-    Layout.OpenPanel("usage", { sessionId, mode: "select" })
+    Layout.OpenPanel(USAGE_PANEL_ID, { sessionId, mode: "select" })
   }
 
   function runCommand(input?: string): void {
@@ -185,7 +187,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (parsed.dimension !== undefined) draft.dimension = parsed.dimension
       })
     }
-    openUsage(session.id, undefined, (input ?? "").trim() === "")
+    openUsageInsights(session.id, undefined, (input ?? "").trim() === "")
   }
 
   function currentServerKey(): string {
@@ -464,8 +466,8 @@ module.exports = plugin.defineWindow((ctx) => {
     getQuotaName,
     refreshToken: getRefreshToken,
     bumpRefresh,
-    openUsage,
-    openTurns,
+    openUsageInsights,
+    openSessionInsights,
     ...(hasViewPopover ? { popover: Popover } : {}),
   })
 
@@ -605,9 +607,9 @@ module.exports = plugin.defineWindow((ctx) => {
 
   contributions.push(
     ctx.AddPanel({
-      id: "usage",
+      id: USAGE_PANEL_ID,
       title: t("panel.title"),
-      description: t("command.description"),
+      description: t("panel.usage.description"),
       icon: "usage",
       width: 520,
       order: 50,
@@ -620,46 +622,15 @@ module.exports = plugin.defineWindow((ctx) => {
 
   contributions.push(
     ctx.AddPanel({
-      id: "turns",
-      title: t("panel.turns"),
+      id: SESSION_PANEL_ID,
+      title: t("panel.sessionInsights"),
+      description: t("panel.sessionInsights.description"),
       icon: "usage",
       width: 520,
       order: 51,
-      mobile: { title: t("panel.turns"), order: 51, kind: "tab", icon: "usage", cached: true },
+      mobile: { title: t("panel.sessionInsights"), order: 51, kind: "tab", icon: "usage", cached: true },
       enabled: () => panelEnabled(),
-      render: (view, props) => panels.renderTurnsPanel(view, props),
-    }),
-  )
-
-  contributions.push(
-    ctx.AddMenuItem({
-      menu: "session.panel",
-      id: "usage",
-      title: t("panel.title"),
-      icon: "usage",
-      order: 50,
-      when: () => panelEnabled(),
-      opened: (sessionId) => Layout.PanelState("usage", sessionId) !== "closed",
-      run: (target) => {
-        const sessionId = target ?? Sessions.Routed()?.id
-        if (sessionId !== undefined) openUsage(sessionId)
-      },
-    }),
-  )
-
-  contributions.push(
-    ctx.AddMenuItem({
-      menu: "session.panel",
-      id: "turns",
-      title: t("panel.turns"),
-      icon: "usage",
-      order: 51,
-      when: () => panelEnabled(),
-      opened: (sessionId) => Layout.PanelState("turns", sessionId) !== "closed",
-      run: (target) => {
-        const sessionId = target ?? Sessions.Routed()?.id
-        if (sessionId !== undefined) openTurns(sessionId)
-      },
+      render: (view, props) => panels.renderSessionInsightsPanel(view, props),
     }),
   )
 
@@ -671,7 +642,7 @@ module.exports = plugin.defineWindow((ctx) => {
       render: (view, props) => {
         const sessionId = props.sessionId
         if (sessionId === undefined || sessionId === "") return null
-        return panels.renderBadgeSlot(view, sessionId, props.directory ?? "", props.compact === true, () => openTurns(sessionId))
+        return panels.renderBadgeSlot(view, sessionId, props.directory ?? "", props.compact === true, () => openSessionInsights(sessionId))
       },
     }),
   )
@@ -680,7 +651,8 @@ module.exports = plugin.defineWindow((ctx) => {
     [
       { id: "usage-settings-pricing", key: "pricing", keywords: "pricing estimates cost" },
       { id: "usage-settings-panel", key: "panel", keywords: "panel command surface" },
-      { id: "usage-settings-sidebar", key: "sidebar", keywords: "sidebar history turns" },
+      { id: "usage-settings-sidebar", key: "sidebar", keywords: "session sidebar turns" },
+      { id: "usage-settings-turns-shown", key: "turnsShown", keywords: "turns shown history depth sidebar session insights" },
       { id: "usage-settings-quota", key: "quota", keywords: "go allowance quota forecast" },
       { id: "usage-settings-maintenance", key: "maintenance", keywords: "maintenance prune wipe vacuum backfill server policy" },
       { id: "usage-settings-db", key: "db", keywords: "database path sqlite server policy" },

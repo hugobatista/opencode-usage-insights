@@ -111,6 +111,7 @@ import {
   type PanelRow,
   type PanelView,
   type RangeKey,
+  type TurnsScope,
 } from "../gui/lib/panel-data"
 
 /**
@@ -119,8 +120,6 @@ import {
  * every view can be asserted from an in-memory database, exactly as the CLI
  * report renders it.
  */
-
-export type TurnsScope = "session" | "all"
 
 /** Everything the panel shows, in one request object. */
 export type PanelRequest = {

@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
 import { usageContract } from "../gui/lib/contracts"
-import { DEFAULT_SETTINGS, PANEL_VIEWS, type PanelRow, type PanelView } from "../gui/lib/panel-data"
+import { DEFAULT_PANEL_SETTINGS, PANEL_VIEWS, type PanelRow, type PanelView } from "../gui/lib/panel-data"
 import { LOSS_BADGE, replaceContextSlot, type NativeBlock, type NativeView } from "../gui/lib/view-model"
 import { NATIVE_CHART_COLUMNS, cacheView, overviewView, turnsView } from "../gui/lib/view-build"
 import type { CacheSeriesPoint } from "../gui/lib/panel-data"
@@ -609,7 +609,7 @@ describe("native view models", () => {
     expect(turnChart.columns.at(-1)?.label).toContain("⚠ 1 cache loss")
   })
 
-  test("turns insights cards show the shared cache-loss badge and schema-valid history", () => {
+  test("session insights cards show the shared cache-loss badge and schema-valid history", () => {
     const usage = { steps: 2, input: 1000, cached: 3000, cacheWrite: 100, output: 200, reasoning: 0, cost: 0.2, listCost: 0.3 }
     const turn = (endAt: number, drop: boolean): TurnUsage => ({
       sessionID: "s1",
@@ -748,7 +748,7 @@ describe("native service integration", () => {
       exposePaths: true,
       format: {},
     })
-    const settings = { ...DEFAULT_SETTINGS, view: "overview" as const }
+    const settings = { ...DEFAULT_PANEL_SETTINGS, view: "overview" as const }
     const base = { sessionID: "s1", settings, width: 100 }
     const native = service.panel({ ...base, native: true })
     expect(native.view?.blocks.length).toBeGreaterThan(0)
@@ -761,7 +761,7 @@ describe("native service integration", () => {
     expect(tokens.view?.blocks.some((block) => block.kind === "slot")).toBe(true)
     expect(tokens.fixedContextSteps).toBeGreaterThan(0)
 
-    const turnsNative = service.turnHistory({ sessionID: "s1", limit: 5, width: 80, native: true })
+    const turnsNative = service.sessionInsights({ sessionID: "s1", limit: 5, width: 80, native: true })
     expect(turnsNative.view?.blocks.length).toBeGreaterThan(0)
     assertSchema(turnsNative.view, viewSchema)
     expect(JSON.stringify(turnsNative.view)).not.toContain("⚠ cache loss")
@@ -771,7 +771,7 @@ describe("native service integration", () => {
     for (const metric of turnsMetrics) {
       expect(metric.help, `${metric.label} help`).toBeTruthy()
     }
-    const turnsPlain = service.turnHistory({ sessionID: "s1", limit: 5, width: 80 })
+    const turnsPlain = service.sessionInsights({ sessionID: "s1", limit: 5, width: 80 })
     expect("view" in turnsPlain).toBe(false)
     expect(turnsPlain.history).toEqual(turnsNative.history)
     db.close()

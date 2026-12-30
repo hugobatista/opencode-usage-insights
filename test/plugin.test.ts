@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { testRender } from "@opentui/solid"
 import { TextAttributes, type RGBA } from "@opentui/core"
 import { formatClock } from "../gui/lib/core"
-import { PANEL_NAME } from "../gui/lib/panel-data"
+import { USAGE_PANEL_ID } from "../gui/lib/panel-data"
 import { openStatsDb, recordPrompt, recordStep, upsertSession } from "../server/stats/db"
 import { resolveDbPath } from "../server/stats/paths"
 import { createHarness, pluginModule as mod, type RuntimeMessage, type RuntimeModel, type RuntimeTokens, type SessionSeed } from "./harness"
@@ -198,7 +198,7 @@ describe("slots", () => {
 
   test("cleanup releases every slot and subscription", () => {
     const harness = init({ sessions: [session({ id: "ses_cleanup" })] })
-    // The line, the panel and the sidebar history.
+    // The line, the panel and the session sidebar.
     expect(harness.claims).toHaveLength(3)
     expect(harness.events.length).toBeGreaterThan(0)
     harness.cleanup!()
@@ -416,7 +416,7 @@ describe("stats command", () => {
     const harness = init({ sessions: [session({ id: "ses_command_args" })] })
     const command = harness.command("usage-insights.stats")!
     command.run("models 7d")
-    expect(harness.opened).toEqual([PANEL_NAME])
+    expect(harness.opened).toEqual([USAGE_PANEL_ID])
     expect(harness.state()).toEqual({ view: "models", range: "7d" })
     command.run("bogus")
     expect(harness.state()).toEqual({ view: "models", range: "7d" })
@@ -443,15 +443,15 @@ describe("stats command", () => {
     const harness = init({ sessions: [session({ id: "ses_command_toggle" })] })
     const command = harness.command("usage-insights.stats")!
     command.run(undefined)
-    expect(harness.panel()?.name).toBe(PANEL_NAME)
-    expect(harness.opened).toEqual([PANEL_NAME])
+    expect(harness.panel()?.name).toBe(USAGE_PANEL_ID)
+    expect(harness.opened).toEqual([USAGE_PANEL_ID])
     // A slash command declared with `arguments: true` receives its raw input,
     // command token included.
     command.run("/usage-insights")
     expect(harness.panel()).toBeUndefined()
     // Running it again reopens the panel.
     command.run(undefined)
-    expect(harness.opened).toEqual([PANEL_NAME, PANEL_NAME])
+    expect(harness.opened).toEqual([USAGE_PANEL_ID, USAGE_PANEL_ID])
   })
 
   test("arguments keep the panel open", () => {
@@ -461,7 +461,7 @@ describe("stats command", () => {
     command.run("/usage-insights cache 7d")
     // Unknown tokens are ignored, not treated as "close".
     command.run("/usage-insights bogus")
-    expect(harness.panel()?.name).toBe(PANEL_NAME)
+    expect(harness.panel()?.name).toBe(USAGE_PANEL_ID)
     expect(harness.state()).toEqual({ view: "cache", range: "7d" })
   })
 
@@ -746,7 +746,7 @@ describe("rendering", () => {
 
     const harness = init({ sessions: [session({ id: "ses_render_panel" })] })
     const claim = harness.claim("session.panel")!
-    const input = { name: PANEL_NAME, sessionID: "ses_render_panel", width: 110, presentation: "panel", focused: false }
+    const input = { name: USAGE_PANEL_ID, sessionID: "ses_render_panel", width: 110, presentation: "panel", focused: false }
     const setup = await testRender(() => claim.render(input as never) as never, { width: 120, height: 40 })
     try {
       await setup.renderOnce()
@@ -765,7 +765,7 @@ describe("rendering", () => {
     const harness = init({ sessions: [session({ id: "ses_render_go" })], quota: quotaFixture() })
     harness.command("usage-insights.stats")!.run("go")
     const claim = harness.claim("session.panel")!
-    const input = { name: PANEL_NAME, sessionID: "ses_render_go", width: 110, presentation: "panel", focused: false }
+    const input = { name: USAGE_PANEL_ID, sessionID: "ses_render_go", width: 110, presentation: "panel", focused: false }
     const setup = await testRender(() => claim.render(input as never) as never, { width: 120, height: 30 })
     try {
       await setup.renderOnce()
@@ -808,7 +808,7 @@ describe("rendering", () => {
     const harness = init({ sessions: [session({ id: "ses_panel_cursor" })] })
     harness.command("usage-insights.stats")!.run("db")
     const claim = harness.claim("session.panel")!
-    const input = { name: PANEL_NAME, sessionID: "ses_panel_cursor", width: 110, presentation: "panel", focused: false }
+    const input = { name: USAGE_PANEL_ID, sessionID: "ses_panel_cursor", width: 110, presentation: "panel", focused: false }
     const setup = await testRender(() => claim.render(input as never) as never, { width: 120, height: 30 })
     try {
       await setup.renderOnce()
@@ -841,7 +841,7 @@ describe("rendering", () => {
     const closed: string[] = []
     const fullscreen: string[] = []
     const input = {
-      name: PANEL_NAME,
+      name: USAGE_PANEL_ID,
       sessionID: "ses_panel_keys",
       width: 110,
       presentation: "panel",
@@ -872,7 +872,7 @@ describe("rendering", () => {
   test("updates the panel in place when the view changes", async () => {
     const harness = init({ sessions: [session({ id: "ses_render_panel_view" })] })
     const claim = harness.claim("session.panel")!
-    const input = { name: PANEL_NAME, sessionID: "ses_render_panel_view", width: 110, presentation: "panel", focused: false }
+    const input = { name: USAGE_PANEL_ID, sessionID: "ses_render_panel_view", width: 110, presentation: "panel", focused: false }
     const setup = await testRender(() => claim.render(input as never) as never, { width: 120, height: 40 })
     try {
       await setup.renderOnce()
@@ -952,7 +952,7 @@ describe("the tokens view and its clients", () => {
     })
     harness.command("usage-insights.stats")!.run("tokens")
     const claim = harness.claim("session.panel")!
-    const input = { name: PANEL_NAME, sessionID: "ses_tokens", width: 120, presentation: "panel", focused: false }
+    const input = { name: USAGE_PANEL_ID, sessionID: "ses_tokens", width: 120, presentation: "panel", focused: false }
     const setup = await testRender(() => claim.render(input as never) as never, { width: 130, height: 60 })
     try {
       await setup.renderOnce()
@@ -1002,7 +1002,7 @@ describe("the tokens view and its clients", () => {
     const harness = init({ sessions: [session({ id: "ses_tokens" })] })
     harness.command("usage-insights.stats")!.run("models")
     const claim = harness.claim("session.panel")!
-    const input = { name: PANEL_NAME, sessionID: "ses_tokens", width: 110, presentation: "panel", focused: false }
+    const input = { name: USAGE_PANEL_ID, sessionID: "ses_tokens", width: 110, presentation: "panel", focused: false }
     const setup = await testRender(() => claim.render(input as never) as never, { width: 120, height: 30 })
     try {
       await setup.renderOnce()
@@ -1048,7 +1048,7 @@ describe("the db view's maintenance", () => {
     const harness = init({ sessions: [session({ id: sessionID })], confirm: true })
     harness.command("usage-insights.stats")!.run("db")
     const claim = harness.claim("session.panel")!
-    const input = { name: PANEL_NAME, sessionID, width: 110, presentation: "panel", focused: false }
+    const input = { name: USAGE_PANEL_ID, sessionID, width: 110, presentation: "panel", focused: false }
     const setup = await testRender(() => claim.render(input as never) as never, { width: 120, height: 30 })
     await setup.renderOnce()
     return { harness, setup }
@@ -1129,7 +1129,7 @@ describe("the db view's maintenance", () => {
 
     harness.command("usage-insights.stats")!.run("db")
     const claim = harness.claim("session.panel")!
-    const input = { name: PANEL_NAME, sessionID: "ses_panel_backfill", width: 110, presentation: "panel", focused: false }
+    const input = { name: USAGE_PANEL_ID, sessionID: "ses_panel_backfill", width: 110, presentation: "panel", focused: false }
     const setup = await testRender(() => claim.render(input as never) as never, { width: 120, height: 30 })
     try {
       await setup.renderOnce()
@@ -1172,7 +1172,7 @@ describe("the db view's maintenance", () => {
     await harness.settle()
     harness.command("usage-insights.stats")!.run("db")
     const claim = harness.claim("session.panel")!
-    const input = { name: PANEL_NAME, sessionID: "ses_panel_no_backfill", width: 110, presentation: "panel", focused: false }
+    const input = { name: USAGE_PANEL_ID, sessionID: "ses_panel_no_backfill", width: 110, presentation: "panel", focused: false }
     const setup = await testRender(() => claim.render(input as never) as never, { width: 120, height: 30 })
     try {
       await setup.renderOnce()
@@ -1209,7 +1209,7 @@ describe("the db view's maintenance", () => {
     const harness = init({ sessions: [session({ id: "ses_panel_prune" })], confirm: false })
     harness.command("usage-insights.stats")!.run("db")
     const claim = harness.claim("session.panel")!
-    const input = { name: PANEL_NAME, sessionID: "ses_panel_prune", width: 110, presentation: "panel", focused: false }
+    const input = { name: USAGE_PANEL_ID, sessionID: "ses_panel_prune", width: 110, presentation: "panel", focused: false }
     const setup = await testRender(() => claim.render(input as never) as never, { width: 120, height: 30 })
     try {
       await setup.renderOnce()
@@ -1246,7 +1246,7 @@ describe("history", () => {
     db.close()
   }
 
-  test("registers the sidebar history and renders the finished turns", async () => {
+  test("registers the session sidebar and renders the finished turns", async () => {
     seedHistory()
     const harness = init({ sessions: [session({ id: "ses_history" })] })
     const claim = harness.claim("sidebar.content")!
@@ -1288,7 +1288,7 @@ describe("history", () => {
     seedHistory()
     const harness = init({ sessions: [session({ id: "ses_history" })] })
     const claim = harness.claim("session.panel")!
-    const input = { name: PANEL_NAME, sessionID: "ses_history", width: 120, presentation: "panel", focused: false }
+    const input = { name: USAGE_PANEL_ID, sessionID: "ses_history", width: 120, presentation: "panel", focused: false }
     const setup = await testRender(() => claim.render(input as never) as never, { width: 140, height: 30 })
     try {
       harness.command("usage-insights.stats")!.run("turns")

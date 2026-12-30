@@ -7,8 +7,8 @@ import { sanitizeText } from "./lib/text"
 import {
   MAX_LABEL_LENGTH,
   MAX_QUOTA_NAME_LENGTH,
-  isValidSidebarTurns,
-  parseSidebarTurns,
+  isValidTurnsShown,
+  parseTurnsShown,
   type ServerPolicy,
   type UsageSettings,
   type UsageSettingsEnvelope,
@@ -37,7 +37,7 @@ export type SettingsPageDeps = {
 
 export function createSettingsPage(deps: SettingsPageDeps) {
   const initial = deps.getEnvelope().settings
-  const sidebarTurnsEditor = deps.createEditor(String(initial.sidebarTurns))
+  const turnsShownEditor = deps.createEditor(String(initial.turnsShown))
   const quotaNameEditor = deps.createEditor(initial.quotaName)
   const labelEditors = {} as Record<keyof LineLabels, Editor>
   for (const key of LABEL_KEYS) labelEditors[key] = deps.createEditor(String(initial.labels[key]))
@@ -56,11 +56,11 @@ export function createSettingsPage(deps: SettingsPageDeps) {
     return deps.i18n.T(key, args)
   }
 
-  sidebarTurnsEditor.Changed.Connect((value) => {
-    if (syncing.has(sidebarTurnsEditor)) return
-    const parsed = parseSidebarTurns(value)
-    if (parsed !== undefined && parsed !== deps.getEnvelope().settings.sidebarTurns) {
-      deps.updateSettings({ sidebarTurns: parsed })
+  turnsShownEditor.Changed.Connect((value) => {
+    if (syncing.has(turnsShownEditor)) return
+    const parsed = parseTurnsShown(value)
+    if (parsed !== undefined && parsed !== deps.getEnvelope().settings.turnsShown) {
+      deps.updateSettings({ turnsShown: parsed })
     }
     deps.changed.Fire()
   })
@@ -93,12 +93,12 @@ export function createSettingsPage(deps: SettingsPageDeps) {
 
   function syncEditors(force = false): void {
     const settings = deps.getEnvelope().settings
-    setEditor(sidebarTurnsEditor, String(settings.sidebarTurns), force)
+    setEditor(turnsShownEditor, String(settings.turnsShown), force)
     setEditor(quotaNameEditor, settings.quotaName, force)
     for (const key of LABEL_KEYS) setEditor(labelEditors[key], String(settings.labels[key]), force)
   }
 
-  for (const editor of [sidebarTurnsEditor, quotaNameEditor, ...LABEL_KEYS.map((key) => labelEditors[key])]) {
+  for (const editor of [turnsShownEditor, quotaNameEditor, ...LABEL_KEYS.map((key) => labelEditors[key])]) {
     editor.FocusChanged.Connect((focused) => {
       if (!focused) {
         syncEditors()
@@ -225,7 +225,7 @@ export function createSettingsPage(deps: SettingsPageDeps) {
     const revision = [
       deps.changed.Version(),
       deps.i18n.Locale().id,
-      sidebarTurnsEditor.Version(),
+      turnsShownEditor.Version(),
     ].join("|")
     return view.Memo("usage-settings-page", revision, () => {
       loadDebugInfo()
@@ -351,14 +351,14 @@ export function createSettingsPage(deps: SettingsPageDeps) {
               switchNode(t("usageSettings.sidebar"), settings.sidebar, (checked) => deps.updateSettings({ sidebar: checked })),
             ),
             row(
-              "usage-settings-sidebar-turns",
-              t("usageSettings.sidebarTurns"),
-              t("usageSettings.sidebarTurns.description"),
+              "usage-settings-turns-shown",
+              t("usageSettings.turnsShown"),
+              t("usageSettings.turnsShown.description"),
               ui.field({
-                label: t("usageSettings.sidebarTurns"),
-                editor: sidebarTurnsEditor,
+                label: t("usageSettings.turnsShown"),
+                editor: turnsShownEditor,
                 w: 100,
-                invalid: !isValidSidebarTurns(sidebarTurnsEditor.Text()),
+                invalid: !isValidTurnsShown(turnsShownEditor.Text()),
                 size: "small",
               }),
             ),

@@ -81,7 +81,8 @@ import {
  * identity the cursor selects and Enter drills into.
  */
 
-export const PANEL_NAME = "usage-insights"
+export const USAGE_PANEL_ID = "usage-insights"
+export const SESSION_PANEL_ID = "session-insights"
 
 export const PANEL_VIEWS = ["overview", "models", "tokens", "cache", "periods", "latency", "sessions", "turns", "db"] as const
 /**
@@ -243,7 +244,7 @@ export type TurnsScope = "session" | "all"
  * Everything the panel remembers between openings. Stored through the host's
  * durable storage, so the panel reopens where the user left it.
  */
-export type PanelSettings = {
+export type UsagePanelSettings = {
   view: PanelView
   range: RangeKey
   sort: string
@@ -258,7 +259,7 @@ export type PanelSettings = {
   providerID: string
 }
 
-export const DEFAULT_SETTINGS: PanelSettings = {
+export const DEFAULT_PANEL_SETTINGS: UsagePanelSettings = {
   view: "overview",
   range: "all",
   sort: "",
@@ -271,30 +272,30 @@ export const DEFAULT_SETTINGS: PanelSettings = {
 }
 
 /** Merge persisted state with the defaults, dropping anything unrecognized. */
-export function sanitizeSettings(
-  raw: Partial<PanelSettings> | undefined,
+export function sanitizePanelSettings(
+  raw: Partial<UsagePanelSettings> | undefined,
   views: readonly PanelView[] = CLIENT_VIEWS,
-): PanelSettings {
-  const settings = { ...DEFAULT_SETTINGS, ...(raw ?? {}) }
+): UsagePanelSettings {
+  const settings = { ...DEFAULT_PANEL_SETTINGS, ...(raw ?? {}) }
   // The providers view used to be its own tab; persisted state from before
   // the merge lands on the models view with the provider dimension.
   const legacyProvider = (settings.view as string) === "providers"
   const viewValue = legacyProvider ? "models" : settings.view
-  const view = (views as readonly string[]).includes(viewValue) ? (viewValue as PanelView) : DEFAULT_SETTINGS.view
+  const view = (views as readonly string[]).includes(viewValue) ? (viewValue as PanelView) : DEFAULT_PANEL_SETTINGS.view
   const explicitDimension = (raw as { dimension?: unknown } | undefined)?.dimension
   return {
     view,
-    range: (RANGE_KEYS as readonly string[]).includes(settings.range) ? settings.range : DEFAULT_SETTINGS.range,
-    sort: typeof settings.sort === "string" ? settings.sort : DEFAULT_SETTINGS.sort,
+    range: (RANGE_KEYS as readonly string[]).includes(settings.range) ? settings.range : DEFAULT_PANEL_SETTINGS.range,
+    sort: typeof settings.sort === "string" ? settings.sort : DEFAULT_PANEL_SETTINGS.sort,
     sortDesc: settings.sortDesc === true,
-    granularity: (GRANULARITIES as readonly string[]).includes(settings.granularity) ? settings.granularity : DEFAULT_SETTINGS.granularity,
+    granularity: (GRANULARITIES as readonly string[]).includes(settings.granularity) ? settings.granularity : DEFAULT_PANEL_SETTINGS.granularity,
     turnsScope: settings.turnsScope === "all" ? "all" : "session",
     dimension:
       typeof explicitDimension === "string" && (DIMENSIONS as readonly string[]).includes(explicitDimension)
         ? (explicitDimension as DimensionKey)
         : legacyProvider
           ? "provider"
-          : DEFAULT_SETTINGS.dimension,
+          : DEFAULT_PANEL_SETTINGS.dimension,
     modelID: typeof settings.modelID === "string" ? settings.modelID : "",
     providerID: typeof settings.providerID === "string" ? settings.providerID : "",
   }
@@ -932,7 +933,7 @@ export function goQuotaLines(
   return lines.map((line) => ({ ...line, text: truncate(line.text, width) }))
 }
 
-/** The compact block the TUI sidebar and Desktop Turns panel show before the session summary. */
+/** The compact block the TUI sidebar and Desktop Session insights panel show before the session summary. */
 export function goSidebarLines(
   state: QuotaFetch | undefined,
   now: number,
@@ -2363,7 +2364,7 @@ export function compactTurnLine(stats: TurnStats, width: number, options?: LineF
  * than cutting the money off the end of the line.
  */
 /**
- * Chart block for the turns view and the Turns insights panel: one stacked
+ * Chart block for the turns view and the Session insights panel: one stacked
  * column per finished turn (cached/fresh/write) with the shared loss marker.
  */
 export function turnsChartLines(rows: readonly TurnUsage[], width: number): PanelLine[] {
@@ -2433,7 +2434,7 @@ export function turnsChartLines(rows: readonly TurnUsage[], width: number): Pane
 /**
  * Full turns view: a compact aggregate summary, the per-turn chart and the
  * history cards. Used by Usage insights (TUI and Desktop) and `/usage-insights
- * turns`; the Turns insights panel builds its session summary and history with
+ * turns`; the Session insights panel builds its session summary and history with
  * the same helpers.
  */
 export function turnsViewLines(
@@ -2544,7 +2545,7 @@ export function turnsLines(
 }
 
 /**
- * The accumulated usage of one session for the Turns insights summary. It uses
+ * The accumulated usage of one session for the Session insights summary. It uses
  * the same composition bar and complete stats as the Overview, so the numbers
  * reconcile with the live line and the header badge.
  */
@@ -2573,11 +2574,11 @@ export function sessionSummaryLines(
 }
 
 /**
- * The Desktop Turns insights history: compact cards of three text rows plus a
+ * The Session insights history: compact cards of three text rows plus a
  * composition bar and the shared warning line, keeping the provider/model,
  * steps, duration, Δ, tokens, rates, hit and cost of each turn.
  */
-export function sidebarLines(rows: readonly TurnUsage[], options?: LineFormatOptions & { budget?: number | undefined }): PanelLine[] {
+export function turnHistoryLines(rows: readonly TurnUsage[], options?: LineFormatOptions & { budget?: number | undefined }): PanelLine[] {
   const budget = options?.budget ?? 34
   const labels = { ...DEFAULT_LABELS, ...options?.labels }
   const fields = { ...DEFAULT_FIELDS, ...options?.fields }

@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { DEFAULT_SETTINGS } from "../gui/lib/panel-data"
+import { DEFAULT_PANEL_SETTINGS } from "../gui/lib/panel-data"
 import { createService } from "../server/service"
 import { openStatsDb, openStatsDbReadOnly, recordStep, upsertSession } from "../server/stats/db"
 import { StatsClient } from "../server/stats-client"
@@ -83,11 +83,11 @@ describe("the worker client fallback", () => {
       workerUrl: () => undefined,
     })
     try {
-      const panel = (await client.request("panel", { sessionID: "ses_client", settings: DEFAULT_SETTINGS, width: 80 })) as {
+      const panel = (await client.request("panel", { sessionID: "ses_client", settings: DEFAULT_PANEL_SETTINGS, width: 80 })) as {
         lines: unknown[]
       }
       expect(panel.lines.length).toBeGreaterThan(0)
-      const history = (await client.request("turns", { sessionID: "ses_client", limit: 4, width: 40 })) as {
+      const history = (await client.request("sessionInsights", { sessionID: "ses_client", limit: 4, width: 40 })) as {
         history: unknown[]
       }
       expect(history.history.length).toBeGreaterThan(0)
@@ -131,7 +131,7 @@ describe("the worker client lifecycle", () => {
         workerUrl: () => new URL("file:///fake-worker.js"),
         timeouts: { start: 1_000 },
       })
-      const pending = client.request("panel", { sessionID: "ses_client", settings: DEFAULT_SETTINGS, width: 80 })
+      const pending = client.request("panel", { sessionID: "ses_client", settings: DEFAULT_PANEL_SETTINGS, width: 80 })
       expect(instances).toHaveLength(1)
       client.stop()
       await expect(pending).rejects.toMatchObject({ code: "unavailable" })
@@ -149,14 +149,14 @@ describe("the worker client lifecycle", () => {
         workerUrl: () => new URL("file:///fake-worker.js"),
         timeouts: { start: 1_000 },
       })
-      const pending = client.request("panel", { sessionID: "ses_client", settings: DEFAULT_SETTINGS, width: 80 })
+      const pending = client.request("panel", { sessionID: "ses_client", settings: DEFAULT_PANEL_SETTINGS, width: 80 })
       client.reconfigure({ pricing: false, maintenance: false, exposePaths: false, format: { estimates: false } })
       await expect(pending).rejects.toMatchObject({ code: "unavailable" })
       expect(instances[0]!.terminated).toBeGreaterThan(0)
 
       // The next request starts a new worker with the new options rather than
       // silently serving the old ones from the fallback.
-      const next = client.request("panel", { sessionID: "ses_client", settings: DEFAULT_SETTINGS, width: 80 })
+      const next = client.request("panel", { sessionID: "ses_client", settings: DEFAULT_PANEL_SETTINGS, width: 80 })
       await Bun.sleep(1)
       expect(instances.length).toBe(2)
       client.stop()

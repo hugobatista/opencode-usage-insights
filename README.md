@@ -112,9 +112,9 @@ across the window's servers. Cross-server live data is not supported in 2.6.7
 
 ## See it in action
 
-![Annotated Turns insights: Go forecast and renewal, request TPS/TTFT/spend and one line per turn](docs/images/desktop-turns-go-annotated.png)
+![Annotated Session insights: Go forecast and renewal, request TPS/TTFT/spend and one line per turn](docs/images/desktop-turns-go-annotated.png)
 
-*Turns insights: the Go forecast and renewal, the session summary, the tokens-per-turn chart and one compact card per turn with tokens, cache hit, TPS, RTPS, TTFT and cost.*
+*Session insights: the Go forecast and renewal, the session summary, the tokens-per-turn chart and one compact card per turn with tokens, cache hit, TPS, RTPS, TTFT and cost.*
 
 ![The TUI overview: steps, tokens, cache hit rate, TPS, TTFT and cost](docs/images/panel-overview.png)
 
@@ -192,7 +192,7 @@ only import files inside that folder. The server side is in `server/`:
 `server/index.ts`, `server/recorder.ts`, `server/rpc.ts`, `server/settings-rpc.ts`,
 `server/debug-rpc.ts`, `server/service.ts`, `server/stats-client.ts`,
 `server/stats-worker.ts` and `server/stats/`; the TUI is `tui/index.tsx`,
-`tui/panel.tsx`, `tui/sidebar.tsx` and its TUI-only clients.
+`tui/panel.tsx`, `tui/session-sidebar.tsx` and its TUI-only clients.
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the ground rules and the pre-release
 checklist, and [docs/internals.md](docs/internals.md) for the schema, performance

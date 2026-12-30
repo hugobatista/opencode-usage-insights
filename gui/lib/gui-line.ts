@@ -15,7 +15,7 @@ import { sanitizeLabel } from "./text"
 
 /**
  * Pure view helpers for the desktop badge. The badge label is the session's
- * recorded totals, the same aggregation the Turns insights summary shows; the
+ * recorded totals, the same aggregation the Session insights summary shows; the
  * tooltip line is computed from the server-synced transcript exactly like the
  * TUI line.
  */
@@ -50,7 +50,7 @@ export function lineFor(input: GuiLineInput): TurnStats | undefined {
 export type GuiBadgeInput = {
   status: "idle" | "running" | undefined
   messages: () => readonly RuntimeMessage[]
-  /** The session's recorded totals, the same aggregate as Turns insights. */
+  /** The session's recorded totals, the same aggregate as Session insights. */
   totals: () => Totals | undefined
   price?: (() => PriceFn | undefined) | undefined
 }
@@ -61,7 +61,7 @@ function badgeMoney(cost: number, listCost: number, options: GuiLineOptions): st
 
 /**
  * The header badge for a mounted session. The label is the session's
- * accumulated spend in every state, the same number as the Turns insights
+ * accumulated spend in every state, the same number as the Session insights
  * session block; the tooltip keeps the finished turn's details while idle.
  * Turning the session field off restores the old per-turn badge (hidden while
  * a turn runs).

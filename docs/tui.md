@@ -94,7 +94,7 @@ panel reopens where it was left.
 | `sessions` | Each session with steps, prompt, cached, `hit` bar, out, cost, share bar (including compaction/title usage, named on the detail line), its directory and how many models it used; subagent sessions are indented under their parent and rolled up. Below the list, **largest conversations** rolls root sessions and their sub-agents into one row (tokens, share bar, cost, agents); `enter` opens the root session's graphical turn cards. |
 | `turns` | Graphical per-prompt history: aggregate hit/composition summary, a **tokens per turn** column chart with the shared `⚠ cache loss` marker, then compact cards — the live-line row (clock, provider/model, steps, Δ, in/cached/out, cost, cache warning) followed by a hit bar and the turn rates (tps, rtps, ttft). `enter` opens the session/turn detail; `a` widens it to every session, titled. Cost is assistant steps only. |
 | `db` | File name (full path with `OPENCODE_USAGE_INSIGHTS_EXPOSE_PATHS=1`), contents and age, then one **actions** list where every action is a selectable row and the keys `e`/`i`/`v` are shortcuts: `30`/`90`/`365`-day prunes with step counts and cutoff, backfill list-price estimates, backfill from OpenCode's database (agents, prompt sizes and tool-output sizes only — never content), compact database, and wipe everything (all ask first). The Desktop offers the same actions as buttons in the same order. |
-| `go` | Live OpenCode Go allowance: the 5-hour (`rolling`), weekly and monthly meters, their reset countdowns, and a forecast of the monthly percentage at its renewal from the cycle's average pace. It also names the exact renewal instant. Read by the client from the host's usage-limits endpoint; no database rows. The TUI sidebar and the Desktop Turns insights tab carry the compact form, and the Desktop view draws the current-versus-forecast bars. |
+| `go` | Live OpenCode Go allowance: the 5-hour (`rolling`), weekly and monthly meters, their reset countdowns, and a forecast of the monthly percentage at its renewal from the cycle's average pace. It also names the exact renewal instant. Read by the client from the host's usage-limits endpoint; no database rows. The TUI sidebar and the Desktop Session insights tab carry the compact form, and the Desktop view draws the current-versus-forecast bars. |
 
 The panel sums the stored per-step buckets over the selected range, so a number
 read in one place means the same in the other: `prompt` is everything the
@@ -172,7 +172,7 @@ band: default below 90%, warning from 90%, danger at 100% or when the host marks
 the meter limited. The `status` line turns danger when a meter has reached its
 limit.
 
-The TUI sidebar and the Desktop **Turns insights** tab show the compact form:
+The TUI sidebar and the Desktop **Session insights** tab show the compact form:
 
 ```text
 OpenCode Go
@@ -191,6 +191,6 @@ line.
 The values come from the host's local usage-limits endpoint. The plugin never
 reads the Console API key and makes no external request; turning **Allowance
 view** off in Settings hides the view, the TUI sidebar block and the Desktop
-Turns block, and stops the poll. The host payload names the meters but not the
+Session insights block, and stops the poll. The host payload names the meters but not the
 paid plan; the UI uses the provider display name or the **Allowance label**
 setting, and falls back to `OpenCode Go`.

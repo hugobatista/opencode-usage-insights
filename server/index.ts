@@ -3,7 +3,7 @@ import type { Database } from "bun:sqlite"
 import { UsageInsightsDebugRpc } from "./debug-rpc"
 import { clearDebug, debugPath, debugSize, writeDebug } from "./debug"
 import type { LineFormatOptions } from "../gui/lib/panel-data"
-import { UsageInsights, type BackfillInput, type PanelInput, type PruneInput, type SessionTotalsInput, type TurnsInput, type VacuumInput, type WipeInput } from "./rpc"
+import { UsageInsights, type BackfillInput, type PanelInput, type PruneInput, type SessionTotalsInput, type SessionInsightsInput, type VacuumInput, type WipeInput } from "./rpc"
 import { UsageInsightsSettings } from "./settings-rpc"
 import { costOf, priceTable, type PriceFn, type PriceTable } from "../gui/lib/pricing"
 import { createRecorder, type RecorderEvent } from "./recorder"
@@ -301,7 +301,7 @@ export default Plugin.define({
     const dataRegistration = await ctx.rpc
       .register(UsageInsights, {
         panel: (input, context) => request("panel", input as PanelInput, context),
-        turns: (input, context) => request("turns", input as TurnsInput, context),
+        sessionInsights: (input, context) => request("sessionInsights", input as SessionInsightsInput, context),
         sessionTotals: (input, context) => request("sessionTotals", input as SessionTotalsInput, context),
         filters: (_input, context) => request("filters", {}, context),
         dbInfo: (_input, context) => request("dbInfo", {}, context),

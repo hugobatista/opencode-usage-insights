@@ -5,8 +5,8 @@ import { UsageInsights } from "../server/rpc"
 describe("the shared request limits", () => {
   test("match the RPC schemas", () => {
     expect(UsageInsights.methods.panel.input.properties.width.maximum).toBe(MAX_PANEL_WIDTH)
-    expect(UsageInsights.methods.turns.input.properties.width.maximum).toBe(MAX_HISTORY_WIDTH)
-    expect(UsageInsights.methods.turns.input.properties.limit.maximum).toBe(MAX_TURNS)
+    expect(UsageInsights.methods.sessionInsights.input.properties.width.maximum).toBe(MAX_HISTORY_WIDTH)
+    expect(UsageInsights.methods.sessionInsights.input.properties.limit.maximum).toBe(MAX_TURNS)
   })
 
   test("clamp a panel width before the RPC sees it", () => {

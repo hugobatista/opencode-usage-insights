@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import pkg from "../package.json"
-import { DEFAULT_SETTINGS } from "../gui/lib/panel-data"
-import type { PanelInput, PruneInput, SessionTotalsOutput, TurnsInput, WipeInput } from "../server/rpc"
+import { DEFAULT_PANEL_SETTINGS } from "../gui/lib/panel-data"
+import type { PanelInput, PruneInput, SessionTotalsOutput, SessionInsightsInput, WipeInput } from "../server/rpc"
 import { defaultUsageSettings, mergeUsageSettings, type UsageSettings, type UsageSettingsPatch } from "../gui/lib/settings"
 import { openStatsDb, recordPrompt, recordStep, upsertSession } from "../server/stats/db"
 
@@ -150,10 +150,10 @@ async function start(config: StartConfig = {}): Promise<{
   }
 }
 
-const settings = { ...DEFAULT_SETTINGS, view: "overview" as const }
+const settings = { ...DEFAULT_PANEL_SETTINGS, view: "overview" as const }
 
 describe("the usage RPC server", () => {
-  test("serves the panel and the turn history through the worker", async () => {
+  test("serves the panel and the session insights through the worker", async () => {
     seed()
     const server = await start()
     try {
@@ -164,13 +164,13 @@ describe("the usage RPC server", () => {
       } satisfies PanelInput)) as { lines: { text: string }[] }
       expect(panel.lines.some((line) => line.text.includes("usage insights") || line.text.includes("cached"))).toBe(true)
 
-      const turns = (await server.handlers.turns!({
+      const insights = (await server.handlers.sessionInsights!({
         sessionID: "ses_server",
         limit: 8,
         width: 60,
-      } satisfies TurnsInput)) as { summary: { text: string }[]; history: { text: string }[] }
-      expect(turns.summary.length).toBeGreaterThan(0)
-      expect(turns.history.length).toBeGreaterThan(0)
+      } satisfies SessionInsightsInput)) as { summary: { text: string }[]; history: { text: string }[] }
+      expect(insights.summary.length).toBeGreaterThan(0)
+      expect(insights.history.length).toBeGreaterThan(0)
 
       const totals = (await server.handlers.sessionTotals!({ sessionID: "ses_server" })) as SessionTotalsOutput
       expect(totals.steps).toBe(2)

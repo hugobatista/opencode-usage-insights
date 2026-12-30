@@ -7,12 +7,12 @@ import { computeTurn, type TurnStats } from "../gui/lib/core"
 import { lineParts, lineText, sessionTotals, toTranscriptTail, type LinePart, type RuntimeMessage, type RuntimeSessionInfo } from "../gui/lib/line"
 import {
   CLIENT_VIEWS,
-  DEFAULT_SETTINGS,
-  PANEL_NAME,
+  DEFAULT_PANEL_SETTINGS,
+  USAGE_PANEL_ID,
   PANEL_VIEWS,
   parseArgs,
-  sanitizeSettings,
-  type PanelSettings,
+  sanitizePanelSettings,
+  type UsagePanelSettings,
   type PanelView,
   type RangeKey,
 } from "../gui/lib/panel-data"
@@ -32,7 +32,7 @@ import {
   type UsageSettingsEnvelope,
   type UsageSettingsPatch,
 } from "../gui/lib/settings"
-import { TurnsSidebar } from "./sidebar.tsx"
+import { SessionSidebar } from "./session-sidebar.tsx"
 import { openUsageInsightsSettings, type SettingsDialogState } from "./tui-settings"
 import { createDebugClient, type DebugInfo } from "./debug-client"
 import { errorMessage as formatError } from "../gui/lib/text"
@@ -49,7 +49,7 @@ import { errorMessage as formatError } from "../gui/lib/text"
  *   forecast.
  *
  * The line is computed from the host's transcript alone; the panel, the
- * sidebar history and the stored list estimate come from the server's usage
+ * session sidebar and the stored list estimate come from the server's usage
  * RPC. The TUI never opens SQLite, so it works the same against a local or a
  * remote server. When the RPC is unavailable, the line still works and the
  * panel explains itself.
@@ -268,8 +268,8 @@ export default Plugin.define({
     // Panel state lives in the host's durable store, so the view, range, sort,
     // bucket and filters survive a restart and the command palette and the
     // panel keys mutate the same object.
-    const [panelSettings, updatePanelSettings] = ctx.storage.store<PanelSettings>("panel", { initial: DEFAULT_SETTINGS })
-    const patchPanelSettings = (mutation: (draft: PanelSettings) => void): void => {
+    const [panelSettings, updatePanelSettings] = ctx.storage.store<UsagePanelSettings>("panel", { initial: DEFAULT_PANEL_SETTINGS })
+    const patchPanelSettings = (mutation: (draft: UsagePanelSettings) => void): void => {
       void updatePanelSettings(mutation)
     }
     // Bumped when a step or an execution ends: the panel and the sidebar read
@@ -420,7 +420,7 @@ export default Plugin.define({
     const disposePanel = ctx.ui.slot({
       append: "session.panel",
       render: (input) =>
-        input.name === PANEL_NAME && panelEnabled() ? (
+        input.name === USAGE_PANEL_ID && panelEnabled() ? (
           <Panel
             input={input}
             ctx={ctx}
@@ -439,10 +439,10 @@ export default Plugin.define({
       append: "sidebar.content",
       render: (input) =>
         usageSettings().enabled && usageSettings().sidebar ? (
-          <TurnsSidebar
+          <SessionSidebar
             sessionID={input.sessionID}
             ctx={ctx}
-            deps={{ refresh, limit: () => resolved().sidebarTurns }}
+            deps={{ refresh, limit: () => resolved().turnsShown }}
             quota={() => (quotaEnabled() ? quotaState() : undefined)}
             quotaName={quotaName()}
           />
@@ -472,11 +472,11 @@ export default Plugin.define({
         .split(/\s+/)
         .map((token) => token.trim())
         .filter((token) => token !== "" && !token.startsWith("/"))
-      if (tokens.length === 0 && ctx.ui.panel.current()?.name === PANEL_NAME) {
+      if (tokens.length === 0 && ctx.ui.panel.current()?.name === USAGE_PANEL_ID) {
         ctx.ui.panel.close()
         return true
       }
-      return ctx.ui.panel.open(PANEL_NAME)
+      return ctx.ui.panel.open(USAGE_PANEL_ID)
     }
 
     ctx.keymap.layer(() => {
@@ -558,7 +558,7 @@ export default Plugin.define({
     }
     __test.open = open
     __test.state = () => {
-      const current = sanitizeSettings(panelSettings, views())
+      const current = sanitizePanelSettings(panelSettings, views())
       return { view: current.view, range: current.range }
     }
 

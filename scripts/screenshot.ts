@@ -25,7 +25,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { RGBA, type CapturedFrame } from "@opentui/core"
-import { PANEL_NAME } from "../gui/lib/panel-data"
+import { USAGE_PANEL_ID } from "../gui/lib/panel-data"
 import { DEMO_SESSION_ID, demoAt, openDemoDatabase, recorderTurn1, recorderTurn2 } from "./demo-seed"
 
 // Dynamic on purpose: both load Solid, which must resolve to the mocked client
@@ -270,7 +270,7 @@ results.push(
 const panelClaim = harness.claim("session.panel")
 if (panelClaim === undefined) throw new Error("the plugin did not claim the session panel")
 const panelInput = {
-  name: PANEL_NAME,
+  name: USAGE_PANEL_ID,
   sessionID: DEMO_SESSION_ID,
   width: 104,
   presentation: "panel",

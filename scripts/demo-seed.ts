@@ -25,7 +25,7 @@ const BASE = Date.UTC(2026, 9, 12, 8, 0, 0)
 /** A time on the demo clock, in the machine's local zone when rendered. */
 export const demoAt = (hours: number, minutes = 0): number => BASE + (hours * 60 + minutes) * 60 * 1000
 
-/** How many turns the demo sidebar history shows. */
+/** How many turns the demo session sidebar shows. */
 export const DEMO_SIDEBAR_TURNS = 3
 
 /** The session the demo panels open on. */

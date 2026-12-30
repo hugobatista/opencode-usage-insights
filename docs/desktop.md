@@ -34,7 +34,7 @@ line renderer (and any response without `view` falls back to it). All
 drill-down details are native too, except the client-only fixed-context rows
 which the Desktop builds from the same live measurement. The Go forecast bars
 are native `ui.box` tracks and fills with the same severity bands rather than
-CSS gradients; the compact Go block in Turns insights is native as well.
+CSS gradients; the compact Go block in Session insights is native as well.
 
 ![Annotated Usage insights in OpenCode Desktop](images/desktop-overview-annotated.png)
 
@@ -44,17 +44,17 @@ CSS gradients; the compact Go block in Turns insights is native as well.
 
 Next to the peak/off-peak badge, the usage insights badge shows the session's
 accumulated spend (`≈ $1.90` on a Go session; `$0.1200 + ≈ $3.40` when charged
-and covered steps mix). It reads the same recorded totals as the Turns insights
+and covered steps mix). It reads the same recorded totals as the Session insights
 session block, so their cost agrees. When the allowance read is on and any of
 the 5-hour, weekly or monthly meters, or the monthly forecast, leaves the normal
 band, the badge text and icon take the warning or danger colour; danger wins.
-Hovering shows the full telemetry line; clicking it opens **Turns insights**.
+Hovering shows the full telemetry line; clicking it opens **Session insights**.
 The shared line settings apply to the line, the badge label/tooltip and the
 panel: turning off the cost field hides the badge, and turning off the session
 field makes it show the finished turn's spend instead (and hides it while a turn
 runs).
 
-## Usage insights and Turns insights
+## Usage insights and Session insights
 
 `/usage-insights` (alias `/insights`) opens **Usage insights** in the side
 region. It has the same ten views, five ranges, drill-downs, sorting and filters
@@ -76,7 +76,7 @@ forecast: accent normally, warning from 90%, danger at 100% or when the host
 marks the meter limited. The monthly forecast card carries the projected
 percentage even past the limit (`~113% at reset`), the cycle's average pace
 (`Averaging 3.5% a day`) and, when the allowance runs out early, the exhaustion
-instant. The compact Go block in Turns insights colours each of the three meter
+instant. The compact Go block in Session insights colours each of the three meter
 values independently and opens the `go` view in Usage insights when clicked.
 
 Every chart column, composition segment, legend, metric, table header/cell, KV
@@ -89,7 +89,7 @@ providers and TTFT with the correct denominators (TTFT over TPS-eligible steps).
 
 ![The tokens view in OpenCode Desktop: merged Context section, live host categories, Setup & rules per request and growth/re-read, start cost and advice](images/desktop-tokens.png)
 
-**Turns insights** shows the current session's history in the native layout:
+**Session insights** shows the current session's history in the native layout:
 the Go block, the session summary (same totals as the header badge, with
 `first` and `last` and hover help on every value), a native tokens-per-turn
 chart with the shared `⚠ cache loss` marker and per-column hover detail (turn
@@ -99,20 +99,20 @@ span, prompt, hit, cost and losses) and one compact native card per turn
 cards, and each stat explains itself on hover. `/usage-insights turns` opens the
 same native history inside Usage insights, where the session/all-sessions scope
 is available and turn rows open their details. Both panels link to each other:
-**Open turns insights** in the Usage insights footer, **Open usage insights**
-in Turns insights.
+**Open Session insights** in the Usage insights footer, **Open Usage insights**
+in Session insights.
 
 | Where | What it shows |
 | --- | --- |
-| Session header badge | The session spend and the full line on hover; click opens Turns insights. |
-| Turns insights tab | The current session's complete history — graphical summary, tokens-per-turn chart and compact turn cards — with the same compact Go forecast block as the TUI sidebar. `/usage-insights turns` adds the session/all-sessions scope. |
-| Side panel `+` menu | **Usage insights** and **Turns insights** launchers. |
+| Session header badge | The session spend and the full line on hover; click opens Session insights. |
+| Session insights tab | The current session's complete history — graphical summary, tokens-per-turn chart and compact turn cards — with the same compact Go forecast block as the TUI sidebar. `/usage-insights turns` adds the session/all-sessions scope. |
+| Side panel `+` menu | **Usage insights** and **Session insights** launchers, one entry per panel. |
 
 The TUI's always-visible sidebar has no Desktop slot. Panel state is stored
 separately from the TUI: opening the Desktop panel does not move the TUI panel,
 and vice versa.
 
-![Annotated Turns insights in OpenCode Desktop](images/desktop-turns-go-annotated.png)
+![Annotated Session insights in OpenCode Desktop](images/desktop-turns-go-annotated.png)
 
 *1 the Go forecast · 2 the renewal date · 3 request TPS, TTFT and spend ·
 4 one line per turn.*

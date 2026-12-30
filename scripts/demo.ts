@@ -9,7 +9,7 @@ import { rmSync } from "node:fs"
 import { computeTurn, formatLine, type Totals, type TurnTotalsView } from "../gui/lib/core"
 import { toTranscript, type RuntimeMessage } from "../gui/lib/line"
 import { buildPanel, type PanelRequest } from "../server/panel-build"
-import { PANEL_VIEWS, sessionSummaryLines, sidebarLines, type PanelLine } from "../gui/lib/panel-data"
+import { PANEL_VIEWS, sessionSummaryLines, turnHistoryLines, type PanelLine } from "../gui/lib/panel-data"
 import { dbInfo } from "../server/stats/maintenance"
 import { overview, turns } from "../server/stats/queries"
 import {
@@ -77,7 +77,7 @@ section(
   body([
     ...sessionSummaryLines(overview(db, undefined, { sessionID: DEMO_SESSION_ID }), 34),
     { text: "turns", tone: "accent" },
-    ...sidebarLines(turns(db, { sessionID: DEMO_SESSION_ID, limit: DEMO_SIDEBAR_TURNS }), { budget: 34 }),
+    ...turnHistoryLines(turns(db, { sessionID: DEMO_SESSION_ID, limit: DEMO_SIDEBAR_TURNS }), { budget: 34 }),
   ]),
 )
 

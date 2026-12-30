@@ -24,12 +24,12 @@ export type UsageSettings = {
   fields: LineFields
   /** Telemetry line label overrides. */
   labels: LineLabels
-  /** Show the `/usage-insights` panel and its commands. */
+  /** Show the Usage insights and Session insights panels and their commands. */
   panel: boolean
-  /** TUI only: show the per-prompt history in the session sidebar. */
+  /** TUI only: show the session summary and recent turns in the sidebar. */
   sidebar: boolean
-  /** How many turns the TUI sidebar and the Desktop Turns tab show. */
-  sidebarTurns: number
+  /** How many turns the TUI sidebar and the Desktop Session insights panel show. */
+  turnsShown: number
   /** Read the host's OpenCode Go allowance and show the `go` view. */
   quota: boolean
   /** Full subscription label; an empty string uses the host/provider default. */
@@ -51,7 +51,7 @@ export type UsageSettingsPatch = {
   labels?: Partial<LineLabels> | undefined
   panel?: boolean | undefined
   sidebar?: boolean | undefined
-  sidebarTurns?: number | undefined
+  turnsShown?: number | undefined
   quota?: boolean | undefined
   quotaName?: string | undefined
   debug?: boolean | undefined
@@ -83,7 +83,7 @@ export const MAX_LABEL_LENGTH = 80
 /** Longest subscription label the allowance blocks accept. */
 export const MAX_QUOTA_NAME_LENGTH = 120
 /** The default history depth, shared with the previous option's default. */
-export const DEFAULT_SIDEBAR_TURNS = 8
+export const DEFAULT_TURNS_SHOWN = 8
 
 const TURN_TOTALS: readonly TurnTotalsView[] = ["latest", "sum"]
 
@@ -104,7 +104,7 @@ export const DEFAULT_USAGE_SETTINGS: UsageSettings = {
   labels: { ...DEFAULT_LABELS },
   panel: true,
   sidebar: true,
-  sidebarTurns: DEFAULT_SIDEBAR_TURNS,
+  turnsShown: DEFAULT_TURNS_SHOWN,
   quota: true,
   quotaName: "",
   debug: false,
@@ -128,13 +128,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-function sanitizeSidebarTurns(value: unknown): number {
+function sanitizeTurnsShown(value: unknown): number {
   if (typeof value === "number" && Number.isFinite(value)) return clampTurnsLimit(value)
   if (typeof value === "string" && value.trim() !== "") {
     const parsed = Number(value)
     if (Number.isFinite(parsed)) return clampTurnsLimit(parsed)
   }
-  return DEFAULT_SIDEBAR_TURNS
+  return DEFAULT_TURNS_SHOWN
 }
 
 function sanitizeLabels(value: unknown): LineLabels {
@@ -176,7 +176,9 @@ export function sanitizeUsageSettings(value: unknown): UsageSettings {
     labels: sanitizeLabels(value.labels),
     panel: typeof value.panel === "boolean" ? value.panel : DEFAULT_USAGE_SETTINGS.panel,
     sidebar: typeof value.sidebar === "boolean" ? value.sidebar : DEFAULT_USAGE_SETTINGS.sidebar,
-    sidebarTurns: sanitizeSidebarTurns(value.sidebarTurns),
+    // `sidebarTurns` is the pre-refactor key kept in stored settings; read it
+    // once so an upgrade does not reset the user's chosen depth.
+    turnsShown: sanitizeTurnsShown(value.turnsShown ?? value.sidebarTurns),
     quota: typeof value.quota === "boolean" ? value.quota : DEFAULT_USAGE_SETTINGS.quota,
     quotaName:
       typeof value.quotaName === "string"
@@ -217,7 +219,7 @@ export function mergeUsageSettings(current: UsageSettings, patch: UsageSettingsP
     ...(isRecord(patch.labels) ? { labels: { ...current.labels, ...patch.labels } } : {}),
     ...(typeof patch.panel === "boolean" ? { panel: patch.panel } : {}),
     ...(typeof patch.sidebar === "boolean" ? { sidebar: patch.sidebar } : {}),
-    ...(patch.sidebarTurns !== undefined ? { sidebarTurns: patch.sidebarTurns } : {}),
+    ...(patch.turnsShown !== undefined ? { turnsShown: patch.turnsShown } : {}),
     ...(typeof patch.quota === "boolean" ? { quota: patch.quota } : {}),
     ...(typeof patch.quotaName === "string" ? { quotaName: patch.quotaName } : {}),
     ...(typeof patch.debug === "boolean" ? { debug: patch.debug } : {}),
@@ -249,7 +251,7 @@ export type ResolvedUsageSettings = {
     turnTotals: TurnTotalsView
     estimates: boolean
   }
-  sidebarTurns: number
+  turnsShown: number
   quotaName: string | undefined
 }
 
@@ -262,19 +264,19 @@ export function resolveUsageSettings(settings: UsageSettings): ResolvedUsageSett
       turnTotals: settings.turnTotals,
       estimates: settings.pricing,
     },
-    sidebarTurns: clampTurnsLimit(settings.sidebarTurns),
+    turnsShown: clampTurnsLimit(settings.turnsShown),
     quotaName: settings.quotaName.trim() || undefined,
   }
 }
 
 /** A valid history depth typed in a settings editor. */
-export function isValidSidebarTurns(raw: string): boolean {
+export function isValidTurnsShown(raw: string): boolean {
   const value = Number(raw)
   return raw.trim() !== "" && Number.isInteger(value) && value >= 1 && value <= 50
 }
 
-export function parseSidebarTurns(raw: string): number | undefined {
-  if (!isValidSidebarTurns(raw)) return undefined
+export function parseTurnsShown(raw: string): number | undefined {
+  if (!isValidTurnsShown(raw)) return undefined
   return clampTurnsLimit(Number(raw))
 }
 

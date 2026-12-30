@@ -15,11 +15,11 @@ import {
   nextIn,
   nextSort,
   rangeLabel,
-  sanitizeSettings,
+  sanitizePanelSettings,
   viewBar,
   type PanelLine,
   type PanelRow,
-  type PanelSettings,
+  type UsagePanelSettings,
   type PanelView,
 } from "../gui/lib/panel-data"
 import { clampPanelWidth } from "../gui/lib/limits"
@@ -64,8 +64,8 @@ export function Panel(props: {
   readonly input: PanelInput
   readonly ctx: Context
   readonly deps: PanelDeps
-  readonly settings: PanelSettings
-  readonly update: (mutation: (draft: PanelSettings) => void) => void
+  readonly settings: UsagePanelSettings
+  readonly update: (mutation: (draft: UsagePanelSettings) => void) => void
   readonly maintenance?: boolean | undefined
   /** The views this client offers (`go` is omitted when quota is off). */
   readonly views: readonly PanelView[]
@@ -110,8 +110,8 @@ export function Panel(props: {
   // client instead of relying on the service clamp, which runs after the
   // schema has already rejected the request.
   const width = (): number => clampPanelWidth(Math.max(60, props.input.width - 4))
-  const view = (): PanelView => sanitizeSettings(props.settings, props.views).view
-  const settings = (): PanelSettings => sanitizeSettings(props.settings, props.views)
+  const view = (): PanelView => sanitizePanelSettings(props.settings, props.views).view
+  const settings = (): UsagePanelSettings => sanitizePanelSettings(props.settings, props.views)
 
   const api = () => usageApi(props.ctx.client, props.ctx.location)
   const fixedContextClient = createFixedContextClient(props.ctx.client)
@@ -617,39 +617,39 @@ export function Panel(props: {
         command("usage-insights.view.next", "Next view", "]", () => {
           setHelp(false)
           props.update((draft) => {
-            draft.view = nextIn(props.views, sanitizeSettings(draft, props.views).view, 1)
+            draft.view = nextIn(props.views, sanitizePanelSettings(draft, props.views).view, 1)
           })
         }),
         command("usage-insights.view.previous", "Previous view", "[", () => {
           setHelp(false)
           props.update((draft) => {
-            draft.view = nextIn(props.views, sanitizeSettings(draft, props.views).view, -1)
+            draft.view = nextIn(props.views, sanitizePanelSettings(draft, props.views).view, -1)
           })
         }),
         command("usage-insights.range.next", "Next range", "t", () => props.update((draft) => {
-          draft.range = nextIn(RANGE_KEYS, sanitizeSettings(draft).range, 1)
+          draft.range = nextIn(RANGE_KEYS, sanitizePanelSettings(draft).range, 1)
         })),
         command("usage-insights.range.previous", "Previous range", "shift+t", () => props.update((draft) => {
-          draft.range = nextIn(RANGE_KEYS, sanitizeSettings(draft).range, -1)
+          draft.range = nextIn(RANGE_KEYS, sanitizePanelSettings(draft).range, -1)
         })),
         command("usage-insights.sort.cycle", "Cycle sort column", "s", () => props.update((draft) => {
-          const state = sanitizeSettings(draft)
+          const state = sanitizePanelSettings(draft)
           draft.sort = nextSort(state.view, state.sort === "" ? defaultSort(state.view) : state.sort, 1)
         })),
         command("usage-insights.sort.reverse", "Reverse sort", "shift+s", () => props.update((draft) => {
-          draft.sortDesc = !sanitizeSettings(draft).sortDesc
+          draft.sortDesc = !sanitizePanelSettings(draft).sortDesc
         })),
         command("usage-insights.dimension", "Next breakdown dimension", "d", () => props.update((draft) => {
-          const state = sanitizeSettings(draft)
+          const state = sanitizePanelSettings(draft)
           draft.view = "models"
           draft.dimension = nextIn(DIMENSIONS, state.dimension, 1)
         })),
         command("usage-insights.bucket", "Next period bucket", "b", () => props.update((draft) => {
-          draft.granularity = nextIn(GRANULARITIES, sanitizeSettings(draft).granularity, 1)
+          draft.granularity = nextIn(GRANULARITIES, sanitizePanelSettings(draft).granularity, 1)
           draft.view = "periods"
         })),
         command("usage-insights.scope", "Toggle the turns scope", "a", () => props.update((draft) => {
-          const state = sanitizeSettings(draft)
+          const state = sanitizePanelSettings(draft)
           draft.view = "turns"
           // This-session range pins one session; there is no wider scope to
           // switch to, and the footer does not advertise the key either.

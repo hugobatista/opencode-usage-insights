@@ -6,10 +6,10 @@ import {
   MAX_LABEL_LENGTH,
   defaultSettingsEnvelope,
   defaultUsageSettings,
-  isValidSidebarTurns,
+  isValidTurnsShown,
   mergeUsagePatches,
   mergeUsageSettings,
-  parseSidebarTurns,
+  parseTurnsShown,
   resolveUsageSettings,
   sanitizeSettingsEnvelope,
   sanitizeUsageSettings,
@@ -33,7 +33,7 @@ describe("the shared settings model", () => {
       turnTotals: "sum",
       fields: { cost: false, clock: "yes" },
       labels: { turn: "step", delta: 42 },
-      sidebarTurns: 900,
+      turnsShown: 900,
       quotaName: "  Go Plus  ",
     })
     expect(settings.pricing).toBe(false)
@@ -43,14 +43,14 @@ describe("the shared settings model", () => {
     expect(settings.fields.clock).toBe(true)
     expect(settings.labels.turn).toBe("step")
     expect(settings.labels.delta).toBe(DEFAULT_USAGE_SETTINGS.labels.delta)
-    expect(settings.sidebarTurns).toBe(50)
+    expect(settings.turnsShown).toBe(50)
     expect(settings.quotaName).toBe("Go Plus")
   })
 
   test("sanitize keeps an unknown turn total on the default and clamps a low turn count", () => {
-    const settings = sanitizeUsageSettings({ turnTotals: "median", sidebarTurns: -3 })
+    const settings = sanitizeUsageSettings({ turnTotals: "median", turnsShown: -3 })
     expect(settings.turnTotals).toBe("latest")
-    expect(settings.sidebarTurns).toBe(1)
+    expect(settings.turnsShown).toBe(1)
     expect(sanitizeUsageSettings({ debug: true }).debug).toBe(true)
     expect(sanitizeUsageSettings({ debug: "yes" }).debug).toBe(false)
     expect(sanitizeUsageSettings({ enabled: false, capture: false })).toMatchObject({
@@ -78,13 +78,13 @@ describe("the shared settings model", () => {
     const next = mergeUsageSettings(current, {
       fields: { cost: false },
       labels: { turn: "step" },
-      sidebarTurns: 12,
+      turnsShown: 12,
     })
     expect(next.fields.cost).toBe(false)
     expect(next.fields.clock).toBe(true)
     expect(next.labels.turn).toBe("step")
     expect(next.labels.session).toBe("sess")
-    expect(next.sidebarTurns).toBe(12)
+    expect(next.turnsShown).toBe(12)
     expect(next.pricing).toBe(true)
   })
 
@@ -115,24 +115,29 @@ describe("the shared settings model", () => {
   })
 
   test("the resolved view derives the format, the clamped limit and the subscription name", () => {
-    const settings = sanitizeUsageSettings({ pricing: false, sidebarTurns: 99, quotaName: "  " })
+    const settings = sanitizeUsageSettings({ pricing: false, turnsShown: 99, quotaName: "  " })
     const resolved = resolveUsageSettings(settings)
     expect(resolved.format.estimates).toBe(false)
     expect(resolved.format.turnTotals).toBe("latest")
-    expect(resolved.sidebarTurns).toBe(50)
+    expect(resolved.turnsShown).toBe(50)
     expect(resolved.quotaName).toBeUndefined()
   })
 
-  test("sidebar turns validation accepts only whole numbers in range", () => {
-    expect(isValidSidebarTurns("1")).toBe(true)
-    expect(isValidSidebarTurns("50")).toBe(true)
-    expect(isValidSidebarTurns("0")).toBe(false)
-    expect(isValidSidebarTurns("51")).toBe(false)
-    expect(isValidSidebarTurns("")).toBe(false)
-    expect(isValidSidebarTurns("two")).toBe(false)
-    expect(parseSidebarTurns("12")).toBe(12)
-    expect(parseSidebarTurns("12.4")).toBeUndefined()
-    expect(parseSidebarTurns("99")).toBeUndefined()
+  test("an older stored sidebarTurns value still fills turnsShown", () => {
+    expect(sanitizeUsageSettings({ sidebarTurns: 12 }).turnsShown).toBe(12)
+    expect(sanitizeUsageSettings({ sidebarTurns: 12, turnsShown: 5 }).turnsShown).toBe(5)
+  })
+
+  test("turns shown validation accepts only whole numbers in range", () => {
+    expect(isValidTurnsShown("1")).toBe(true)
+    expect(isValidTurnsShown("50")).toBe(true)
+    expect(isValidTurnsShown("0")).toBe(false)
+    expect(isValidTurnsShown("51")).toBe(false)
+    expect(isValidTurnsShown("")).toBe(false)
+    expect(isValidTurnsShown("two")).toBe(false)
+    expect(parseTurnsShown("12")).toBe(12)
+    expect(parseTurnsShown("12.4")).toBeUndefined()
+    expect(parseTurnsShown("99")).toBeUndefined()
   })
 
   test("the settings RPC schema covers every stored setting and line key", () => {

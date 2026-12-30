@@ -9,7 +9,7 @@ import {
   measureFixedContextGui,
   priceFnFromTable,
 } from "./api"
-import type { PanelInput, PanelOutput, TurnsInput, TurnsOutput } from "./lib/contracts"
+import type { PanelInput, PanelOutput, SessionInsightsInput, SessionInsightsOutput } from "./lib/contracts"
 import type { PriceTable } from "./lib/pricing"
 import type { QuotaFetch, QuotaSeverity } from "./lib/quota"
 import { QUOTA_POLL_MS, QUOTA_VIEW, quotaSeverity } from "./lib/quota"
@@ -25,13 +25,13 @@ import {
   filterSummary,
   formatCount,
   goSidebarLines,
-  sanitizeSettings,
+  sanitizePanelSettings,
   sortKeys,
   type DimensionKey,
   type Granularity,
   type PanelLine,
   type PanelRow,
-  type PanelSettings,
+  type UsagePanelSettings,
   type PanelView,
   type RangeKey,
 } from "./lib/panel-data"
@@ -67,14 +67,14 @@ export type PanelsDeps = {
   readonly changed: ScriptSignal<any[]>
   readonly getEnvelope: () => UsageSettingsEnvelope
   readonly settingsLoaded: () => boolean
-  readonly getPanelSettings: () => PanelSettings
-  readonly updatePanelSettings: (mutation: (draft: PanelSettings) => void) => void
+  readonly getPanelSettings: () => UsagePanelSettings
+  readonly updatePanelSettings: (mutation: (draft: UsagePanelSettings) => void) => void
   readonly getViews: () => readonly PanelView[]
   readonly getQuotaName: () => string
   readonly refreshToken: () => number
   readonly bumpRefresh: () => void
-  readonly openUsage: (sessionId: string, view?: PanelView, toggle?: boolean) => void
-  readonly openTurns: (sessionId: string) => void
+  readonly openUsageInsights: (sessionId: string, view?: PanelView, toggle?: boolean) => void
+  readonly openSessionInsights: (sessionId: string) => void
   /** Host popover service; absent on older hosts, which keep the native select. */
   readonly popover?: ViewPopoverService | undefined
 }
@@ -145,9 +145,9 @@ type UsagePanelState = WidthState & {
   fixedContext: FixedContextState
 }
 
-type TurnsPanelState = WidthState & {
+type SessionInsightsPanelState = WidthState & {
   sessionID: string
-  latest?: TurnsOutput
+  latest?: SessionInsightsOutput
   loadedKey?: string
   failedKey?: string
   loading: boolean
@@ -166,7 +166,7 @@ export function createPanels(deps: PanelsDeps) {
   const priceEntries = new Map<string, PriceEntry>()
   const badgeEntries = new Map<string, BadgeEntry>()
   const usageStates = new Map<string, UsagePanelState>()
-  const turnsStates = new Map<string, TurnsPanelState>()
+  const sessionInsightsStates = new Map<string, SessionInsightsPanelState>()
 
   function t(key: string, args?: Record<string, any>): string {
     return deps.i18n.T(key, args)
@@ -642,7 +642,7 @@ export function createPanels(deps: PanelsDeps) {
     return shown.flatMap((line) => (line.slot === "fixedContext" ? replacement : line.slot === "contextGrowth" ? [] : [line]))
   }
 
-  function updatePanel(mutation: (draft: PanelSettings) => void): void {
+  function updatePanel(mutation: (draft: UsagePanelSettings) => void): void {
     deps.updatePanelSettings(mutation)
   }
 
@@ -890,7 +890,7 @@ export function createPanels(deps: PanelsDeps) {
   function applyPanelListControls(
     state: UsagePanelState,
     view: PanelView,
-    settings: PanelSettings,
+    settings: UsagePanelSettings,
     directory: string,
   ): UiNode[] {
     const controls: UiNode[] = []
@@ -1074,7 +1074,7 @@ export function createPanels(deps: PanelsDeps) {
     const settings = settingsEnvelope.settings
     const policy = settingsEnvelope.policy
     const views = deps.getViews()
-    const panelSettings = sanitizeSettings({ ...deps.getPanelSettings() }, views)
+    const panelSettings = sanitizePanelSettings({ ...deps.getPanelSettings() }, views)
     const viewName = panelSettings.view
     const columns = estimateColumns(state.widthPx)
     const revision = [
@@ -1227,9 +1227,9 @@ export function createPanels(deps: PanelsDeps) {
 
       const footerButtons: UiNode[] = [
         toolButton(
-          t("panel.openTurns"),
-          () => deps.openTurns(props.sessionId),
-          { variant: "neutral", key: "usage-open-turns" },
+          t("panel.openSessionInsights"),
+          () => deps.openSessionInsights(props.sessionId),
+          { variant: "neutral", key: "usage-open-session-insights" },
         ),
       ]
       const database = state.latest?.database
@@ -1308,11 +1308,11 @@ export function createPanels(deps: PanelsDeps) {
   }
 
   // -------------------------------------------------------------------------
-  // Turns panel
+  // Session insights panel
   // -------------------------------------------------------------------------
 
-  function turnsStateFor(sessionId: string): TurnsPanelState {
-    let state = turnsStates.get(sessionId)
+  function sessionInsightsStateFor(sessionId: string): SessionInsightsPanelState {
+    let state = sessionInsightsStates.get(sessionId)
     if (state === undefined) {
       state = {
         sessionID: sessionId,
@@ -1322,16 +1322,16 @@ export function createPanels(deps: PanelsDeps) {
         loading: false,
         queued: false,
       }
-      turnsStates.set(sessionId, state)
+      sessionInsightsStates.set(sessionId, state)
     }
     return state
   }
 
-  async function loadTurns(state: TurnsPanelState, input: TurnsInput, requestKey: string, directory: string): Promise<void> {
+  async function loadSessionInsights(state: SessionInsightsPanelState, input: SessionInsightsInput, requestKey: string, directory: string): Promise<void> {
     if (state.loading) return
     state.loading = true
     try {
-      const result = await api.turns(input, requestOptions(state.sessionID, directory))
+      const result = await api.sessionInsights(input, requestOptions(state.sessionID, directory))
       state.latest = result
       state.loadedKey = requestKey
       state.failedKey = undefined
@@ -1345,7 +1345,7 @@ export function createPanels(deps: PanelsDeps) {
     }
   }
 
-  function scheduleTurns(state: TurnsPanelState, input: TurnsInput, requestKey: string, directory: string): void {
+  function scheduleSessionInsights(state: SessionInsightsPanelState, input: SessionInsightsInput, requestKey: string, directory: string): void {
     if (state.loading || state.queued) return
     if (requestKey === state.loadedKey || requestKey === state.failedKey) return
     state.queued = true
@@ -1354,12 +1354,12 @@ export function createPanels(deps: PanelsDeps) {
       target.queued = false
       if (target.loading) return
       if (requestKey === target.loadedKey || requestKey === target.failedKey) return
-      void loadTurns(target, input, requestKey, directory)
+      void loadSessionInsights(target, input, requestKey, directory)
     })
   }
 
-  function renderTurnsPanel(view: View, props: PanelProps): UiNode | null | undefined {
-    const state = turnsStateFor(props.sessionId)
+  function renderSessionInsightsPanel(view: View, props: PanelProps): UiNode | null | undefined {
+    const state = sessionInsightsStateFor(props.sessionId)
     observeWidth(state, props.width)
     const settings = deps.getEnvelope().settings
     const resolved = resolveUsageSettings(settings)
@@ -1375,24 +1375,24 @@ export function createPanels(deps: PanelsDeps) {
       props.placement,
       props.instance ?? "",
       state.widthPx,
-      resolved.sidebarTurns,
+      resolved.turnsShown,
       state.loadedKey ?? "",
       state.failedKey ?? "",
     ].join("|")
 
-    return view.Memo(`turns-panel:${props.sessionId}:${props.instance ?? ""}`, revision, () => {
+    return view.Memo(`session-insights:${props.sessionId}:${props.instance ?? ""}`, revision, () => {
       if (!settings.enabled || !settings.panel) return null
       const refreshKey = String(deps.refreshToken())
       let requestKey: string | undefined
       if (props.active && historyWidth > 0) {
-        const input: TurnsInput = {
+        const input: SessionInsightsInput = {
           sessionID: props.sessionId,
-          limit: resolved.sidebarTurns,
+          limit: resolved.turnsShown,
           width: historyWidth,
           native: true,
         }
         requestKey = `${refreshKey}|${JSON.stringify(input)}`
-        scheduleTurns(state, input, requestKey, props.directory)
+        scheduleSessionInsights(state, input, requestKey, props.directory)
       }
       const quotaEnabled = quotaActive()
       const quotaEntry =
@@ -1408,13 +1408,13 @@ export function createPanels(deps: PanelsDeps) {
               error: quotaEntry.error,
               name: quotaName,
               now,
-              onPress: () => deps.openUsage(props.sessionId, QUOTA_VIEW),
+              onPress: () => deps.openUsageInsights(props.sessionId, QUOTA_VIEW),
             })
           : undefined
 
       const header = ui.col({ w: "full", gap: 8, px: 3, pt: 3, pb: 2 }, [
         ui.row({ w: "full", gap: 8, justify: "between", align: "center", minW: 0 }, [
-          ui.text(t("panel.turns"), { size: 13, lineHeight: 18, weight: "semibold", noWrap: true }),
+          ui.text(t("panel.sessionInsights"), { size: 13, lineHeight: 18, weight: "semibold", noWrap: true }),
           ui.text(state.loading ? "…" : "", { size: 11, lineHeight: 16, color: "text-muted", grow: 1, minW: 0 }),
         ]),
       ])
@@ -1422,7 +1422,7 @@ export function createPanels(deps: PanelsDeps) {
       if (latest?.view !== undefined) {
         body = renderNativeView(latest.view, {
           widthPx: state.widthPx,
-          keyPrefix: `turns-${props.sessionId}`,
+          keyPrefix: `session-insights-${props.sessionId}`,
           ...(quotaCard !== undefined ? { leading: [quotaCard] } : {}),
         })
       } else if (latest === undefined) {
@@ -1438,7 +1438,7 @@ export function createPanels(deps: PanelsDeps) {
           },
           {
             widthPx: state.widthPx,
-            keyPrefix: `turns-loading-${props.sessionId}`,
+            keyPrefix: `session-insights-loading-${props.sessionId}`,
             ...(quotaCard !== undefined ? { leading: [quotaCard] } : {}),
           },
         )
@@ -1464,16 +1464,16 @@ export function createPanels(deps: PanelsDeps) {
           lines,
           `${revision}|${latest.history.length}|${latest.summary.length}|${quotaLines.length}`,
           undefined,
-          "turns",
+          "session-insights",
         )
       }
       const footer = ui.col({ w: "full", gap: 0 }, [
         ui.divider({ w: "full", mx: 0, my: 0 }),
         ui.row({ w: "full", gap: 6, pad: 3, wrap: true, align: "center" }, [
           toolButton(
-            t("panel.openUsage"),
-            () => deps.openUsage(props.sessionId),
-            { variant: "neutral", key: "turns-open-usage" },
+            t("panel.openUsageInsights"),
+            () => deps.openUsageInsights(props.sessionId),
+            { variant: "neutral", key: "session-insights-open-usage" },
           ),
         ]),
       ])
@@ -1605,7 +1605,7 @@ export function createPanels(deps: PanelsDeps) {
 
   return {
     renderUsagePanel,
-    renderTurnsPanel,
+    renderSessionInsightsPanel,
     renderBadgeSlot,
     selectView,
     start,
